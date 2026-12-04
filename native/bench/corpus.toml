@@ -94,13 +94,13 @@ clean = "git clean -fdxq"
 build = "python3 -m build --wheel --no-isolation"
 
 # acola's own Rust workspace. The commit is not public yet: its tree is cloned into place
-# from a bundle of this repository.
+# from a bundle of this repository. The target directory is on the build host.
 [acola]
 src = "acola"
 commit = "7cbc3a2d54bd64d46a046678bb205047833dca45"
 warm = "cd native && cargo fetch"
-clean = "git clean -fdxq"
-build = "cd native && cargo build --release --workspace"
+clean = "git clean -fdxq && cd native && CARGO_TARGET_DIR=$c/target/acola cargo clean"
+build = "cd native && CARGO_TARGET_DIR=$c/target/acola cargo build --release --workspace"
 
 # Mattermost's webapp (npm workspaces; postinstall builds the platform packages, then webpack),
 # built two ways in one shallow checkout. npm installs from its warmed cache; Bun's cache is
@@ -129,6 +129,12 @@ build = "cd webapp && bun install && bun run build"
 tarball = "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.7.tar.xz"
 sha256 = "c4cbb90c12f90d59e49320b9ab0b5e7b7de0c15dd56ede5bc0c81ba16b30e59d"
 build = "make defconfig && make -j$jobs"
+
+# The same tarball, every module: its own tree.
+[linux-modules]
+tarball = "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.7.tar.xz"
+sha256 = "c4cbb90c12f90d59e49320b9ab0b5e7b7de0c15dd56ede5bc0c81ba16b30e59d"
+build = "make allmodconfig && make -j$jobs"
 
 # FreeBSD main, cross-built from Linux with tools/build/make.py and the host's LLVM, in one
 # checkout. The userland builds in its own objdir; the kernel's toolchain and the kernel share

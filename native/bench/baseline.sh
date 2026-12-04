@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # baseline.sh [-n] [-r CMD] [-c CACHE] CORPUS DIR [NAME...]: the corpus's cold builds. Clones each
 # project into DIR at its pinned commit, warms its dependency caches once, then cleans the tree
 # and times the build. Prints "name seconds exit" per project; logs go to DIR/logs.
@@ -110,9 +110,9 @@ for n in "${names[@]}"; do
 		echo "$n - clean"
 		continue
 	}
-	start=$(date +%s.%N)
+	start=$EPOCHREALTIME
 	run "$(field "$n" build)" >"$log.build" 2>&1
 	rc=$?
-	end=$(date +%s.%N)
+	end=$EPOCHREALTIME
 	awk -v n="$n" -v s="$start" -v e="$end" -v rc="$rc" 'BEGIN { printf "%s %.1f %d\n", n, e - s, rc }'
 done
