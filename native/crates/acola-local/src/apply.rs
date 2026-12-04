@@ -893,6 +893,18 @@ impl Applier {
     }
 
     fn close_write(&mut self, object: NodeRef, content: Content, hash: Option<[u8; 32]>) -> Step {
+        let r = self.take_content(object, content, hash);
+        // A hashed upload waits for its answer: one that cannot be applied is not wanted.
+        if r.is_err() && hash.is_some() {
+            self.hashed.push(HashAnswer {
+                content: content.id,
+                have: true,
+            });
+        }
+        r
+    }
+
+    fn take_content(&mut self, object: NodeRef, content: Content, hash: Option<[u8; 32]>) -> Step {
         if let Some(f) = self.broken.remove(&content.id) {
             self.drop_file(object);
             self.mark_failed(object);

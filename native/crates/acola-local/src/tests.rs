@@ -1221,6 +1221,26 @@ fn failed_upload_is_reported_with_its_close_write() {
 }
 
 #[test]
+fn a_hashed_output_that_cannot_be_applied_is_answered() {
+    let t = TempDir::new();
+    let (_, mut a) = applier(&t);
+    // Its directory was never made: the file fails, and its upload is not wanted.
+    a.journal(create(1, NodeRef(R | 9), "big", 1));
+    a.journal(Op {
+        seq: 2,
+        kind: OpKind::CloseWrite {
+            object: NodeRef(R | 1),
+            content: 5,
+            size: 2 << 20,
+            hash: Some([1; 32]),
+        },
+    });
+    let r = a.report();
+    assert_eq!(r.hashed.len(), 1);
+    assert_eq!((r.hashed[0].content, r.hashed[0].have), (5, true));
+}
+
+#[test]
 fn created_file_never_closed_is_a_failure() {
     let t = TempDir::new();
     let (tree, mut a) = applier(&t);
