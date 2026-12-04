@@ -1,0 +1,2 @@
+# cargo output stays on the build host
+target

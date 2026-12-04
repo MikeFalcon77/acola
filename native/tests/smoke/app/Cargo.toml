@@ -1,0 +1,13 @@
+[package]
+name = "smoke-app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "smoke"
+path = "src/main.rs"
+
+[dependencies]
+greet = { path = "../greet" }
+hello-derive = { path = "../hello-derive" }

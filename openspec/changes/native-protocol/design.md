@@ -805,6 +805,11 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   runs in under 2 minutes on builder and after every task that changes behaviour. Corpus runs take
   from tens of minutes to hours, so they run only when the user confirms them (execution plan,
   Rules).
+- `native/tests/smoke.sh sshfs/rbuild builder` passes in 86 s [v] (2026-12-04, from the
+  development Mac, 121 ms RTT): 21 checks pass, the workspace's cold build takes 22 s and Ctrl-C
+  ends the remote build in about 330 ms. One skip: separate stdout and stderr, since the
+  prototype sends the build's stdout to stderr. The workspace checks and the prototype's checks
+  run side by side on separate copies; in sequence the suite takes 160 s.
 
 - Projects that take 5 to 10 minutes to build cold on the development Mac itself, one or more per
   supported tool, pinned by commit in `native/bench/corpus.toml`, plus rbuild building itself.
