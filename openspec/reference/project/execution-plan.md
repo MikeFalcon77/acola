@@ -60,7 +60,7 @@ specs are read, not documents. So the order lives here, in `openspec/reference/`
 | S1 | Groundwork: workspace and Linux build, FUSE checks, Nagle, FSEvents and `notify`, corpus, cipher costs, smoke suite | native-protocol 1.1–1.7 | — | the [?] facts of D3, D4, D10, D11, D14 and D20 checked; the smoke suite passes with `sshfs/acola` (1.7) | corpus chosen and its baseline table recorded (1.5) | approval of the corpus (1.5) |
 | S2 | Wire format | native-protocol 2.1–2.4 | S1's task 1.1 | property tests; 10 minutes of fuzzing without a crash | — | — |
 | S3 | Link: scheduler, compression, pacing, ssh launcher | native-protocol 3.1–3.6 | S2 | unit tests and the link simulator; 3.5's `bench-link` over a WAN link (minutes) | — | — |
-| S4 | Local tree server, local platform layer, tree identity | native-protocol 4.1–4.5 | S2 | tests on case-insensitive APFS and on a case-sensitive volume; the "Tree identity" scenarios | — | — |
+| S4 | Local tree server, local platform layer, tree identity | native-protocol 4.1–4.5 | S2 | tests on case-insensitive APFS, on a case-sensitive volume and on a Linux build host; tree identity in tests (its scenarios end to end: 5.7) | — | — |
 | S5 | Remote file system behind the remote platform layer (Linux); command, output and signals (M1) | native-protocol 5.1–5.9 | S3, S4 | the smoke suite with native acola (5.7) | 5.9: faster than `sshfs/` on every corpus project | — |
 | S6 | Metadata cache and kept outputs (M2) | native-protocol 6.1–6.7 | S5 | the smoke suite, run twice (the second warm) | 6.7 | — |
 | S7 | Predictive push (M3, M4) | native-protocol 7.1–7.7 | S6 | the smoke suite with push on; 7.1, 7.2, 7.4, 7.6, 7.7's tests | 7.3 (M3) and 7.5 | — |

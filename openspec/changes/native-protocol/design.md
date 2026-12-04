@@ -94,6 +94,7 @@ replaces the transport and the filesystem (`sftp-server` and `sshfs`).
   and module searches. Rejected: per-name lookups (SFTP's model), one round trip per name.
 - A directory over 4096 entries is sent in pages, and the page holding the requested name goes
   first. Until the last page arrives, lookups of names not yet seen go upstream (LOOKUP).
+  Entries are sorted by name; pages are numbered from 0, and the highest carries the last flag.
 - A file up to 256 KiB moves whole on its first read. Larger files move in 256 KiB chunks, with
   a sequential readahead window that doubles up to the pacing window (D8).
 - Symlink targets travel with the attributes.
@@ -130,6 +131,18 @@ background and in predicted order (D12).
 - Paths never travel upstream, only NodeRefs and names within a directory. The local side
   resolves NodeRefs from its own tables and opens each name relative to its parent without
   following links (`openat` with `O_NOFOLLOW`, D22), so nothing outside the tree can be addressed.
+- The node table remembers each object's names (parent NodeRef and name, up to 4 for a hard-linked
+  file) as listings and lookups reveal them. A request opens the parent's path below the root in
+  one call that follows no link and crosses no mount (`openat2` with `RESOLVE_BENEATH`,
+  `RESOLVE_NO_SYMLINKS` and `RESOLVE_NO_XDEV` on Linux, one name at a time before 5.6;
+  `O_NOFOLLOW_ANY` and a device check on macOS), then checks the object's (file id, birth time):
+  a NodeRef whose object is gone or replaced gets ESTALE, a name not found any more ENOENT. Names
+  `.`, `..`, empty or with `/` are refused. Mount points get ids with bit 62 set.
+- [v] (`acola-local` tests, 2026-12-04, APFS on the Intel Mac client and XFS and tmpfs on the
+  many-core host): `..` and paths as names are refused; symlinks to `..` and outside the tree are
+  never opened as directories nor read; a directory swapped for a symlink to an outside directory
+  holding the same name is not followed; a replaced file gets ESTALE; with `/` as the tree, `/dev`
+  shows as an empty read-only directory.
 
 ### D4. Transport and lanes
 
@@ -268,6 +281,10 @@ Remote → local:
 - All misses pending at one moment leave in one frame; nothing waits to form a batch.
 - Locally, a pool of I/O threads (2 × cores) serves requests in parallel, and replies enter the
   scheduler as they complete.
+- A listing or read is retried (3 times, then EAGAIN) while the object's version changes under
+  it, so every DIR and DATA carries the version its content was read at. READ is answered at the
+  file's current version, which differs from the one asked for when the file changed: the remote
+  compares them. GETDIR's cached version does not save a listing yet; D11 adds that.
 - For an item announced in a PLAN (D12), the remote sends PROMOTE instead of a request, and the
   local side moves the item to C1/C2: it is sent once.
 
@@ -446,6 +463,25 @@ Scheduling:
     (for example two names that differ only in case, on a case-insensitive Mac).
   - A lost connection exits 255; files already applied are whole.
 - With `-R`, writes fail with EROFS on the remote and nothing goes upstream.
+- Applier (`acola-local`): journal operations apply in sequence order from 1. A file does not
+  hold up the journal while its content arrives: the applier keeps its names, mode and times as
+  later operations change them, writes WDATA to `.acola-<content id>-<random>.tmp` in the target
+  directory (in the root while the CLOSE_WRITE naming it has not arrived), and renames it into
+  place when the last byte is there: with `RENAME_NOREPLACE` (`RENAME_EXCL` on macOS) for a new
+  name, over the old file when the build rewrote one. An unlink or a rename over the file before
+  then drops it, and later WDATA for it is ignored. APPLIED's sequence is the last operation
+  applied with no earlier file still waiting for content.
+- A case collision is found when a create or rename meets EEXIST, or a rename's target exists:
+  another entry of the directory with the same file id under another name. Both paths are
+  reported, and objects whose creation failed are skipped without further errors.
+- [v] (`acola-local` tests, 2026-12-04, case-insensitive APFS and a case-sensitive APFS volume
+  from a disk image on the Intel Mac client, XFS and tmpfs on the many-core host): an output
+  appears only with all its content, mode and mtime; write-then-rename applies once; a file
+  removed before its upload is never written; on case-insensitive APFS `Out.txt` and `out.txt`
+  give one failure naming both, and a rename onto a case twin is refused, while the
+  case-sensitive volume applies both; an applier dropped mid-upload leaves no file.
+- [?] CLOSE_WRITE carries no times: the remote sends SETATTR with the build's mtime after it, and
+  a temporary file left by a killed acola is removed on the next run (task 5.4).
 
 ### D14. Implementation
 
@@ -721,6 +757,14 @@ predictor and applier are the same code everywhere:
 - No Watchman: acola does not depend on an external watcher daemon, even where one runs.
 - Rejected: one portable stat-scan of the whole tree at every start. It costs a full local walk
   before the first compile (1M entries: seconds), which D2 rules out.
+- Mount points: `ATTR_DIR_MOUNTSTATUS` on macOS; on Linux `STATX_ATTR_MOUNT_ROOT` or a mount id
+  (`STATX_MNT_ID`) other than the directory's, which also catches bind mounts of the same device.
+- Errors go on the wire with Linux's errno numbers; the macOS layer maps its own.
+- [v] Listings (`acola-local` tests, 2026-12-04): `getattrlistbulk` on APFS (case-insensitive and
+  case-sensitive) and `getdents64` + `statx` on XFS and tmpfs on the many-core host give the same
+  listing of one sample tree (names, kinds, modes, sizes, mtimes in ns, link counts, symlink
+  targets), and each matches `readdir` + one stat per entry. Symlinks show mode 0755 on APFS and
+  0777 on Linux, as each reports them.
 
 ### D23. Remote platform layer
 
@@ -786,6 +830,20 @@ has is a fast path behind this layer, never something the protocol depends on.
   path is the same in every session, so absolute paths in outputs and in tools' caches stay valid.
 - Host state of a tree unused for 30 days (default) is removed when the agent starts;
   `acola --forget [HOST]` removes it at once.
+- The registry is the file `trees` in the client's data directory (`~/Library/Application
+  Support/acola` on macOS, `$XDG_DATA_HOME/acola` elsewhere), mode 0600, under a lock. The volume
+  id is the APFS volume UUID on macOS and `f_fsid` on Linux (the device where it is 0); whether
+  Linux's stays the same across reboots [?] task 10.2.
+- A moved root cannot be found by file id without privileges (`open_by_handle_at`), so an entry's
+  root counts as gone when its path holds another directory or nothing: a new tree at the path of
+  a tree moved away takes the entry over, and the moved tree gets a new id when it next builds.
+- On the host a tree's last use is the mtime of `~/.acola/work/<tree id>/used`; removal follows
+  no symlink and leaves a mount inside (a session's `src`) in place.
+- [v] (`acola-local` and `acola-remote` tests, 2026-12-04): a renamed tree keeps its id and key;
+  another tree at the old path while the first exists, and the same path in a second registry,
+  get other ids; a tree at the path of a removed root takes its entry over; a subdirectory finds
+  the marker's or the git work tree's root; expired and forgotten host state is removed, symlinks
+  inside not followed.
 - Rejected: the path as identity, as in the prototype (directory name plus a checksum of the
   path). Two machines with the same path would share state on a host, a moved tree would lose it,
   and a new tree at an old path would inherit the old one's scratch outputs.
