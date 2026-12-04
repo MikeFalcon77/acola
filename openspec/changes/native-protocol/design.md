@@ -118,8 +118,8 @@ background and in predicted order (D12).
 - A local object's NodeRef is its file id from the platform layer (D22): the inode number on
   macOS and Linux. Two names with one id are a hard link.
 - APFS does not reuse inode numbers [v] (`native/checks/fsevents/macos`, 2026-12-04: 40,000
-  files created and deleted, singly and in batches, got 40,000 distinct numbers, also across a
-  remount). Birth time detects reuse where freed numbers come back (Linux).
+  files created and deleted, singly and in batches, got 40,000 distinct numbers, and numbering
+  continued after a remount). Birth time detects reuse where freed numbers come back (Linux).
 - Version = the change time (ctime) in nanoseconds; it changes with content or attributes.
 - Objects the build creates get remote ids (top bit set) until the local side has applied them.
 - The tree is one local filesystem; a mount point inside it shows as an empty, read-only
