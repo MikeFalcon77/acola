@@ -1,22 +1,15 @@
-//! `#[derive(Hello)]`: adds `fn hello() -> &'static str` returning the type's name.
+//! `#[derive(Hello)]`: adds `fn hello() -> &'static str` naming the type.
 //! Parses tokens by hand, so no syn or quote.
-use proc_macro::{TokenStream, TokenTree};
+use proc_macro::TokenStream;
 
 #[proc_macro_derive(Hello)]
 pub fn derive_hello(input: TokenStream) -> TokenStream {
-    let mut tokens = input.into_iter();
-    let name = loop {
-        match tokens.next() {
-            Some(TokenTree::Ident(i)) if matches!(i.to_string().as_str(), "struct" | "enum") => {
-                match tokens.next() {
-                    Some(TokenTree::Ident(n)) => break n.to_string(),
-                    _ => panic!("derive(Hello): expected a type name"),
-                }
-            }
-            Some(_) => {}
-            None => panic!("derive(Hello): no struct or enum"),
-        }
-    };
+    let name = input
+        .into_iter()
+        .map(|t| t.to_string())
+        .skip_while(|t| t != "struct" && t != "enum")
+        .nth(1)
+        .expect("derive(Hello): no struct or enum");
     format!("impl {name} {{ pub fn hello() -> &'static str {{ \"from derive({name})\" }} }}")
         .parse()
         .unwrap()
