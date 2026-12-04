@@ -4,7 +4,7 @@ Measured build times. Every row is a clean, cold build with dependency caches wa
 CPU of the builder. The method and the corpus are in
 [native-protocol design.md D27](openspec/changes/native-protocol/design.md#d27-benchmark-corpus-and-smoke-suite);
 the project pins are in [native/bench/corpus.toml](native/bench/corpus.toml). "…" is queued, "—" is not
-run. Percentages compare with the Local column, the baseline (for a range, its midpoint). Measurements from 2026-12-04.
+run. Percentages compare with the Local column, the baseline (for a range, its midpoint). 🟢 marks an acola PoC time faster than reverse sshfs over the same link, 🔴 a slower one. Measurements from 2026-12-04.
 
 ## Machines and links
 
@@ -39,7 +39,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 
 | Project | Build | Mac | Local | LAN reverse sshfs | WAN reverse sshfs | LAN acola PoC | WAN acola PoC |
 |---|---|---|---|---|---|---|---|
-| acola PoC (`native/`) | `cargo build --release` | 96.8 s (+192%) | 33.2 s | 34.1 s (+3%) | … | 33.3 s (+0%) | 38.0 s (+14%) |
+| acola PoC (`native/`) | `cargo build --release` | 96.8 s (+192%) | 33.2 s | 34.1 s (+3%) | … | 🟢 33.3 s (+0%) | 38.0 s (+14%) |
 | curl | configure, make | — | 23.4 s | 31.5 s (+35%) | … | … | … |
 | git | make | — | 12.4 s | 21.9 s (+77%) | … | … | … |
 | Protocol Buffers | CMake | — | 56.0 s | 78.6 s (+40%) | … | … | … |
