@@ -48,9 +48,9 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | Apache Maven | Maven, `-T 1C` | — | 23.4 s | ❌ failed² | … | … | … |
 | JUnit 5 | Gradle, `--parallel` | — | 59.2 s | ⚠️ 74.4 s (+26%)³ | … | … | … |
 | TypeScript | npm, hereby | — | 21.7 s | 25.4 s (+17%) | … | … | … |
-| TypeScript | Bun, hereby | — | … | … | … | … | … |
-| Mattermost webapp (v12.1.1) | Bun | — | … | … | … | … | … |
-| Mattermost webapp (v12.1.1) | npm | — | … | … | … | … | … |
+| TypeScript | Bun, hereby | — | 15.4 s | … | … | … | … |
+| Mattermost webapp (v12.1.1) | Bun | — | ❌ failed⁴ | … | … | … | … |
+| Mattermost webapp (v12.1.1) | npm | — | 115.3 s | … | … | … | … |
 | pydantic-core | maturin wheel | — | 104.8 s | 115.7 s (+10%) | … | … | … |
 | Jellyfin | .NET SDK 11 | — | 9.1–9.8 s | 39.8 s (+321%) | … | … | … |
 | Linux 7.3.7 | `defconfig` | — | 105.2 s | … | … | … | … |
@@ -69,3 +69,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
    sshfs keeps for deleted files still open (the prototype mounts without `hard_remove`).
 3. After a second attempt: the first handed the build to a Gradle daemon left from the local run,
    outside the build's mount namespace, which saw an empty tree.
+4. `bun install` failed the integrity check of the GitHub tarballs of `marked` and
+   `react-bootstrap` (Mattermost's forks) in the migrated lockfile. With `--no-verify`, the
+   install's postinstall failed instead: Bun built `@mattermost/components` before
+   `@mattermost/shared` had built its `dist/`.
