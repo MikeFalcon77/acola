@@ -13,53 +13,130 @@ acola buildhost -- make        # or cargo build, mvn package, npm run build, ./b
 
 - `sshfs/`: the working prototype (POSIX sh, `sftp-server` and `sshfs`). Its examples (C, Go,
   Rust, Java) build on a Linux host today. See [sshfs/README.md](sshfs/README.md).
-- `native/`: the Rust implementation with its own protocol. It is designed, not built yet: the
-  design, specs and tasks are in [openspec/](openspec/), and the order of work is in the
+- `native/`: the Rust implementation with its own protocol, under construction toward milestone
+  M1 (native acola over ssh, demand only). The wire format, the link and the local tree server
+  are built; the remote file system is in progress. The design, specs and tasks are in
+  [openspec/](openspec/), and the order of work is in the
   [execution plan](openspec/reference/project/execution-plan.md).
 
 ## Features
 
-Prototype (now):
+### Prototype (now)
 
 - One ssh connection; nothing to install on the host but the agent script and `sshfs`.
 - The tree is mounted only inside the build's private namespace and disappears afterwards.
 - `.acola-scratch` keeps listed directories (`node_modules`, `target`) on the host's disk.
 - Ctrl-C or a dropped connection kills the whole remote build.
 
-Native version (designed):
+### Native version (planned)
+
+Each group is an OpenSpec change; its `proposal.md` says why, `design.md` how, and `tasks.md`
+how far it is. The milestones are in the
+[execution plan](openspec/reference/project/execution-plan.md#milestones).
+
+**Native protocol** ([native-protocol](openspec/changes/native-protocol/proposal.md), M1–M6)
 
 - **Fast start**: the build starts right after the handshake; nothing is copied first.
-- **Few round trips**: whole directories and small files per reply; requests the build waits on
-  go before predicted data and uploads, in both directions.
-- **Prediction**: metadata and files the build will read are pushed ahead, from traces of earlier
-  runs and from what changed locally.
-- **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (C#, F#) and Python
-  projects build without changes; Meson, Zig, SwiftPM, sbt and Mix follow. With acola's shims on PATH, `ACOLA_HOST=buildhost cargo build` builds remotely and plain
-  `cargo build` locally, as `CC=distcc` switches distcc. Presets keep bulky outputs (`target/`,
-  `node_modules/`) on the host and bring artifacts back.
-- **Checks and scans**: linters, type checkers and security scanners (golangci-lint, govulncheck,
-  clippy, tsc, ESLint, mypy, `dotnet format`, clang-tidy, Trivy, Semgrep) offload the same way, with their output,
-  exit codes and reports unchanged; git hooks and CI scripts that call them keep working.
-- **Large trees**: the Linux kernel, FreeBSD's userland and kernel (on a FreeBSD host, or
-  cross-built from Linux).
-- **Build environments**: a project declares its base image, OS packages, toolchains and cross
-  targets in `.acola.toml`; acola installs them on the host without root, as the agent's user,
-  and reuses them. Cross builds for Rust, Go, C/C++, the kernel and FreeBSD, with examples.
+- **Commands as they are**: the command, stdout and stderr as separate streams, and Ctrl-C over
+  every transport; output is complete before the exit code.
+- **Results**: outputs are written on the host at disk speed, sent back in the background, and
+  applied whole before `acola` exits.
 - **Incremental builds**: a tree keeps its mount path, a persistent scratch directory, an
   encrypted metadata cache and its kept outputs on the host between sessions, identified by a
   local id, not its path.
-- **Results**: outputs are written on the host at disk speed, sent back in the background, and
-  applied whole before `acola` exits; stdout and stderr stay separate.
 - **Transports**: ssh first, with your own ssh configuration and the cheapest cipher for your
   machine; direct TLS sockets without ssh (keys added once on both sides); an explicit trusted mode
   and a LAN profile. Any way in: a custom ssh command, a connect command such as
   `virtctl ssh` or `kubectl exec`, and direct sessions through forwarded ports.
-- **Builders on demand**: a Docker or Podman container, or a Kubernetes pod, started from an image
-  on the first build, reused while warm and removed when idle; work directories kept in volumes.
-- **Modes**: one-shot (default); persistent (a local daemon and a long-lived remote session);
-  a server for several clients of one user, isolated from each other; a cluster whose coordinator picks a server from a fleet.
-- **Observability**: `--stats` per build; Prometheus metrics for the daemon, servers and the
-  coordinator.
+- **Observability**: `--stats` per build.
+
+**Persistent mode** ([persistent-mode](openspec/changes/persistent-mode/proposal.md))
+
+- A local daemon per user and long-lived remote sessions per tree: the mount, metadata, file
+  contents in RAM and tool daemons (Gradle) stay between builds, until an idle limit.
+- Changes are pushed on save; a barrier at each build's start makes sure the build sees them.
+- Several terminals build in one tree at once; one connection per host carries all sessions.
+
+**Server mode** ([server-mode](openspec/changes/server-mode/proposal.md))
+
+- `acola-server` under the user's own account, without root, serving several clients of that
+  user (laptop, desktop, CI runners) at once.
+- Each client isolated (namespaces, cgroups), with limits, a fair queue and drain for maintenance.
+- Prometheus `/metrics`, `/healthz` and `/readyz`; `acola-server check` names missing
+  prerequisites.
+
+**Cluster mode** ([cluster-mode](openspec/changes/cluster-mode/proposal.md))
+
+- A coordinator keeps the fleet's registry and picks a server per session: constraints, affinity
+  to a warm session, load, site. It is never on the data path.
+- Servers and clients register by key over TLS 1.3, without a CA; clients use `@fleet` as the host.
+- Running builds go on when the coordinator is down.
+
+**Tool integration** ([tool-integration](openspec/changes/tool-integration/proposal.md))
+
+- **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (C#, F#) and
+  Python projects build without changes; Meson, Zig, SwiftPM, sbt and Mix follow.
+- **A switch like `CC=distcc`**: with acola's shims on PATH, `ACOLA_HOST=buildhost cargo build`
+  builds remotely and plain `cargo build` locally.
+- **Presets** keep bulky outputs (`target/`, `node_modules/`) on the host and bring artifacts back.
+- **Checks and scans**: linters, type checkers and security scanners (golangci-lint, govulncheck,
+  clippy, tsc, ESLint, mypy, `dotnet format`, clang-tidy, Trivy, Semgrep) offload the same way,
+  with their output, exit codes and reports unchanged; git hooks and CI scripts keep working.
+- **Large trees**: the Linux kernel, FreeBSD's userland and kernel (on a FreeBSD host, or
+  cross-built from Linux), with out-of-tree output directories in the persistent scratch.
+
+**Build environments** ([build-environments](openspec/changes/build-environments/proposal.md))
+
+- A project declares its base image, OS packages, toolchains and cross targets in `.acola.toml`;
+  acola installs them on the host without root, as the agent's user, and reuses them.
+- Cross builds for Rust, Go, C/C++, the kernel and FreeBSD, with examples.
+
+**Container hosts** ([container-hosts](openspec/changes/container-hosts/proposal.md))
+
+- Builders on demand: a Docker or Podman container, or a Kubernetes pod, started from an image on
+  the first build, reused while warm and removed when idle; work directories kept in volumes.
+
+**Windows client** ([windows-client](openspec/changes/windows-client/proposal.md))
+
+- A native client on Windows 10/11 (x86-64 and arm64), trees on NTFS and ReFS, Windows' own
+  OpenSSH; Linux build hosts.
+
+## Optimizations
+
+Planned in [native-protocol's design](openspec/changes/native-protocol/design.md); D-numbers are its
+decisions. The aim: a build over a WAN link waits on the network as little as possible, and on a
+LAN acola costs little more than a local disk.
+
+- **Few round trips** (D1, D10): whole directory listings and small files move in one reply, so
+  open plus read of a small file costs at most one round trip, and the remote answers lookups of
+  missing names itself.
+- **Requests stay in the kernel** (D10, D28): long kernel cache timeouts for entries, attributes
+  and negative lookups, invalidated on local change, so a known file's system calls never reach
+  acola.
+- **Priority classes** (D7): demand traffic always preempts pushes and uploads, in both
+  directions; within a class the shortest job goes first, round-robin across files.
+- **Pacing** (D8): bulk is paced at the bandwidth-delay product from the measured RTT and rate, so
+  it fills the link without queueing ahead of demand.
+- **Compression only where it pays** (D6): per frame, zstd on slow links and LZ4 on fast ones,
+  only when it shortens delivery.
+- **Parallel requests** (D9): a parallel build's requests are in flight together.
+- **Predictive push** (D12): changed files first, then previous runs' access traces, references
+  in the sources and directory structure, filling bandwidth the build does not use.
+- **Metadata cache** (D11): listings and attributes kept on the host per tree, encrypted with a
+  key only your machine holds, and validated from the local change journal in the first flight
+  (FSEvents, USN journal, or a bulk check).
+- **Results in the background** (D13): writes complete on the host's disk, are sent back while
+  the build runs, and are applied atomically at the end.
+- **Kept outputs** (D25): an incremental build reads last build's outputs from the host, not back
+  over the link.
+- **Cheapest cipher** (D20): ranked per crypto library and CPU class, from measurements.
+- **Link setup** (D4, D16): ssh master reuse, optional extra channels for bulk, direct sockets.
+- **LAN profile** (D18): no thread hand-offs on the reply path, larger transfer units, in-memory
+  listings, when the round trip is under 2 ms.
+- **Scale-out and kernel paths** (M6): more lanes and threads where measurements show a gain;
+  overlayfs, `LD_PRELOAD` and QUIC are measured before they are ruled out.
+- **Persistent sessions** ([persistent-mode](openspec/changes/persistent-mode/proposal.md)): no per-build ssh
+  setup, agent start or cold cache; file contents stay in RAM between builds.
 
 ## Platforms
 
