@@ -368,9 +368,14 @@ Scheduling:
   `allow_other`, and FUSE-T fixes; macFUSE's FSKit backend (`backend=fskit`) is merged but not
   released yet. It does not have FUSE over io_uring: `add_capabilities()` refuses
   `FUSE_OVER_IO_URING`, and its issue #380 is open. A contributor's fork has the transport as a
-  stack of pull requests that the project has not taken (only collaborators can open them). For
-  io_uring, rbuild either waits for `fuser`, uses that work, or runs that one transport itself
-  (task 9.2).
+  stack of pull requests that the project has not taken (only collaborators can open them).
+- FUSE over io_uring comes to rbuild as a pull request to `fuser`, never as a transport of rbuild's
+  own: rbuild builds on the existing fork's work where it holds up, agrees the API with `fuser`'s
+  maintainer (and asks for the access a pull request needs), and depends on the branch by git
+  revision only until a release has it (task 9.2).
+- builder [v] (`/etc/os-release`, `uname`, `/boot/config-*`, 2026-12-04): Ubuntu 22.04.5 LTS,
+  kernel 6.8.0-1053-aws, no `CONFIG_FUSE_IO_URING` (6.14+), io_uring enabled
+  (`kernel.io_uring_disabled` 0). io_uring for FUSE is tested on a newer host (task 11.9's).
 - Crates to confirm in tasks 1.1–1.2: `fuser`, `zstd`, `aws-lc-rs` (the cache's ciphers, and
   rustls's provider in D17), `blake3`, `nix`, an embedded store for the cache (`redb` [?]),
   `notify` and FSEvents bindings (D22) [?].
