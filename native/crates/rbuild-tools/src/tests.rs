@@ -498,3 +498,26 @@ fn store_resolution() {
     assert!(p.same_path);
     assert_eq!(p.store, Store::Tmpfs);
 }
+
+#[test]
+fn examples_detected() {
+    use Preset::*;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let cases: &[(&str, &[Preset])] = &[
+        ("cargo", &[Cargo]),
+        ("go", &[Go]),
+        ("make", &[Make]),
+        ("cmake", &[CMake]),
+        ("maven", &[Maven]),
+        ("gradle", &[Gradle]),
+        ("npm", &[Node]),
+        ("bun", &[Bun]),
+        ("dotnet", &[DotNet]),
+        ("python", &[Cargo, Python]),
+    ];
+    for (name, want) in cases {
+        let root = dir.join(name);
+        assert_eq!(detect(&root), *want, "{name}");
+        assert!(root.join("command").is_file() && root.join("expected-artifacts").is_file());
+    }
+}

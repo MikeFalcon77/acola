@@ -1,0 +1,4 @@
+# Its own workspace, not a member of native/.
+[workspace]
+resolver = "3"
+members = ["hello", "greet"]

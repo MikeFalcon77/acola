@@ -1,0 +1,14 @@
+# Build outputs of the examples
+target/
+build/
+dist/
+bin/
+obj/
+node_modules/
+.gradle/
+cmake-build-*/
+.venv/
+*.o
+/go/hello
+/make/hello
+/bun/hello

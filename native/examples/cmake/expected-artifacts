@@ -1,0 +1,3 @@
+build/hello
+build/libgreet.a
+build/compile_commands.json
