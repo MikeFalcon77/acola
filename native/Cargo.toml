@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["tests", "checks"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/soylent-io/rbuild"
+
+[workspace.dependencies]
+rbuild-proto = { path = "crates/rbuild-proto" }
+rbuild-link = { path = "crates/rbuild-link" }
+rbuild-local = { path = "crates/rbuild-local" }
+rbuild-remote = { path = "crates/rbuild-remote" }
+aws-lc-rs = "1.19"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

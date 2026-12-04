@@ -402,8 +402,11 @@ Scheduling:
   `notify` and FSEvents bindings (D22) [?].
 - Namespaces: at first the prototype's agent script launches `rbuild remote` in place of sshfs;
   later the binary does it itself.
-- Host binaries: static musl for Linux, cross-built on the Mac [?] (task 1.1), or built on the host
-  through `sshfs/rbuild` during development; FreeBSD and macOS binaries later (task 11.6).
+- Host binaries: static musl for Linux, cross-built on the Mac in a `rust:1-alpine` container
+  (`native/scripts/build-linux.sh`, Docker Desktop's Linux VM) [v] (task 1.1, 2026-12-04: 2 min 17 s
+  cold, a 581 KB static-pie binary with aws-lc-rs that runs on builder and on the many-core test
+  host). builder's own Rust (1.75) is too old for the workspace (edition 2024). FreeBSD and macOS
+  binaries later (task 11.6).
   `rbuild --install HOST` picks the binary by the host's `uname -sm` and copies it.
 
 ### D15. Observability

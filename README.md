@@ -54,6 +54,8 @@ Native version (designed):
   machine; direct TLS sockets without ssh (keys added once on both sides); an explicit trusted mode
   and a LAN profile. Any way in: a custom ssh command, a connect command such as
   `virtctl ssh` or `kubectl exec`, and direct sessions through forwarded ports.
+- **Builders on demand**: a Docker or Podman container, or a Kubernetes pod, started from an image
+  on the first build, reused while warm and removed when idle; work directories kept in volumes.
 - **Modes**: one-shot (default); persistent (a local daemon and a long-lived remote session);
   a server for several clients of one user, isolated from each other; a cluster whose coordinator picks a server from a fleet.
 - **Observability**: `--stats` per build; Prometheus metrics for the daemon, servers and the
@@ -89,5 +91,5 @@ against the live local tree. The full comparison is in
 | Path | What |
 |---|---|
 | `sshfs/` | the prototype, its examples and smoke tests |
-| `openspec/changes/` | the changes in progress: native-protocol, persistent-mode, server-mode, cluster-mode, windows-client, tool-integration, build-environments, project-requirements |
+| `openspec/changes/` | the changes in progress: native-protocol, persistent-mode, server-mode, cluster-mode, windows-client, tool-integration, build-environments, container-hosts, project-requirements |
 | `openspec/reference/project/` | the project requirements, the comparison and the execution plan |
