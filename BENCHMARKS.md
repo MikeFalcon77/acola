@@ -41,8 +41,8 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | JUnit 5 | Gradle, `--parallel` | 59.2 s | — | — | — |
 | TypeScript | npm, hereby | 21.7 s | — | — | — |
 | TypeScript | Bun, hereby | — | — | — | — |
-| Node.js project | Bun | — | — | — | — |
-| Node.js project | npm | — | — | — | — |
+| Mattermost webapp (v12.1.1) | Bun | — | — | — | — |
+| Mattermost webapp (v12.1.1) | npm | — | — | — | — |
 | pydantic-core | maturin wheel | 104.8 s | — | — | — |
 | Jellyfin | .NET SDK 11 | 9.1–9.8 s | — | — | — |
 | Linux 7.3.7 | `defconfig` | 105.2 s | — | — | — |
