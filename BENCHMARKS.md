@@ -30,7 +30,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 - **LAN acola PoC**: the tree on the client VM, built on the builder through native acola.
 - **WAN acola PoC**: the tree on the Mac, built on the builder through native acola.
 
-| Implementation | Version |
+| acola under test | Version |
 |---|---|
 | acola PoC | @ 7cbc3a2, 2026-12-04 |
 
