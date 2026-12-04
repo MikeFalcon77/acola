@@ -86,10 +86,16 @@ rsync) copy the tree to the host. acola runs the whole, unchanged build on the h
 against the live local tree. The full comparison is in
 [openspec/reference/project/requirements.md](openspec/reference/project/requirements.md).
 
+## Benchmarks
+
+Measured build times, locally, through the prototype and through native acola, with the machines
+and links they ran on: [BENCHMARKS.md](BENCHMARKS.md).
+
 ## Layout
 
 | Path | What |
 |---|---|
 | `sshfs/` | the prototype, its examples and smoke tests |
+| `BENCHMARKS.md` | measured build times |
 | `openspec/changes/` | the changes in progress: native-protocol, persistent-mode, server-mode, cluster-mode, windows-client, tool-integration, build-environments, container-hosts, project-requirements |
 | `openspec/reference/project/` | the project requirements, the comparison and the execution plan |
