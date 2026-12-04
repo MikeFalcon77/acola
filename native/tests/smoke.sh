@@ -2,7 +2,7 @@
 # smoke.sh RBUILD HOST: rbuild's smoke suite (native-protocol design D27).
 # Runs the smoke workspace and the prototype's 14 checks through RBUILD
 # (sshfs/rbuild or native rbuild) against HOST. Works on copies in a temp dir.
-# Needs perl locally. HOST needs cargo; gcc, make and go for the prototype's checks; mvn optional.
+# Needs timeout(1) and perl locally. HOST needs cargo; gcc, make and go for the prototype's checks; mvn optional.
 set -u
 [ $# -eq 2 ] || {
 	echo "usage: smoke.sh RBUILD HOST" >&2
@@ -13,6 +13,12 @@ case $1 in
 *) rb=$(command -v "$1") || exit 2 ;;
 esac
 host=$2
+for c in timeout perl; do
+	command -v "$c" >/dev/null || {
+		echo "smoke.sh: needs $c" >&2
+		exit 2
+	}
+done
 here=$(cd "$(dirname "$0")" && pwd)
 top=$(cd "$here/../.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/rbuild-smoke.XXXXXX") || exit 1
@@ -41,7 +47,7 @@ waitfor() { printf 'i=0; until pgrep -fx "%s" >/dev/null; do i=$((i + 1)); [ $i 
 # left PATTERN DIR: how many of the build's processes are still on the host
 # after up to 2 s (for the prototype, also its agent).
 left() {
-	pat=$1$(id=$(proto_id "$2") && [ -z "$id" ] || echo "|[r]build-agent $id")
+	pat=$1$(id=$(proto_id "$2") && [ -n "$id" ] && echo "|[r]build-agent $id")
 	remote "i=0; while pgrep -f '$pat' >/dev/null && [ \$i -lt 20 ]; do i=\$((i + 1)); sleep 0.1; done
 		pgrep -f '$pat' | wc -l" | tr -d ' '
 }
@@ -140,7 +146,7 @@ until grep -q ready "$tmp/ms" || [ $i -ge 300 ]; do
 	sleep 0.1
 	i=$((i + 1))
 done
-kill -INT -"$pid"
+kill -INT -"$pid" 2>/dev/null
 trap '' PIPE # the watcher may have given up
 echo go >&4
 exec 4>&-
