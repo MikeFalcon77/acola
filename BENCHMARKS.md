@@ -27,10 +27,10 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 - **Local**: the tree on the builder's own disk, built there directly.
 - **LAN reverse sshfs**: the tree on the client VM, built on the builder through the prototype
   (`sshfs/acola`).
-- **LAN acola**: the tree on the client VM, built on the builder through native acola.
-- **WAN acola**: the tree on the Mac, built on the builder through native acola.
+- **LAN acola PoC**: the tree on the client VM, built on the builder through native acola.
+- **WAN acola PoC**: the tree on the Mac, built on the builder through native acola.
 
-| Project | Build | Mac | Local | LAN reverse sshfs | LAN acola | WAN acola |
+| Project | Build | Mac | Local | LAN reverse sshfs | LAN acola PoC | WAN acola PoC |
 |---|---|---|---|---|---|---|
 | acola PoC (`native/` @ 7cbc3a2, 2026-12-04) | `cargo build --release` | 96.8 s | 33.2 s | … | 33.3 s | 38.0 s |
 | curl | configure, make | — | 23.4 s | 31.5 s | … | … |
