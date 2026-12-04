@@ -65,6 +65,9 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 `kernel-toolchain` (in `obj-GENERIC`) each include that bootstrap; `buildkernel` reuses
 `obj-GENERIC`'s.
 
+In the remote columns, the TypeScript rows keep `node_modules/` and `built/` in `.acola-scratch`
+on the builder's disk.
+
 1. rustc could not write a `.d` file into `target/` over sshfs ("Operation not permitted") and
    then read corrupt metadata; `target/` was on the mount, not in `.acola-scratch`.
 2. apache-rat found 4 unapproved files in `maven-settings`, probably `.fuse_hidden*` files that
