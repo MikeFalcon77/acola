@@ -53,6 +53,9 @@ PATH=$HOME/.acola/toolchains/jdk/bin:$HOME/.acola/toolchains/maven/bin:$PATH
 export PATH
 ```
 
+`~/.acola/env` may instead be a directory: its `bin` goes first in `PATH`, and its
+`profile`, if any, is sourced.
+
 ## Per-project config
 
 `.acola-scratch` in the project root: one relative directory per line. Each is
