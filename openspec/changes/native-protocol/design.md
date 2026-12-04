@@ -1,0 +1,786 @@
+# Design
+
+Marks: **[v]** checked, with how and when; **[?]** still to check, with the task that checks it.
+Numbers marked "est." are estimates to be replaced by measurements.
+
+## Context
+
+The development Mac is a 2020 Intel MacBook (Core i5-1038NG7), an older machine. Performance
+targets come from modern machines (Apple Silicon Macs, modern Intel machines); older machines are
+supported, and rbuild must never be slower on them than the prototype (project-requirements P1).
+The development Mac's link measurements describe the network path; its CPU numbers describe the
+older profile.
+
+Prototype `sshfs/` on builder (2026-12-04, timed through `sshfs/rbuild`):
+
+- [v] A lookup of a name not seen yet costs 133 ms, one after another: 50 `stat` take 6.6–6.9 s.
+- [v] Listing a directory caches its existing entries (50 `stat` after `ls -la`: 60 ms), but not
+  missing names (50 missing names after the listing: 6.7 s).
+- [v] Open plus read of a small file costs about 220 ms (50 files: 11.0 s).
+- [v] SFTP reads are 32 KiB; sequential reads pipeline through kernel readahead (2 MiB in 1.7 s,
+  8 MiB in 3.1 s); a cached re-read still costs about 2 round trips (open, close).
+- [v] `sshfs` 3.7.1 does not exit when the client disconnects; the prototype kills the PID
+  namespace when sshd goes away.
+
+Link Mac → builder (2026-12-04):
+
+- [v] Round trip 121 ms: median of 20 one-byte echoes through `ssh -T builder cat` (ICMP is
+  blocked).
+- [v] 5.7 MB/s builder → Mac, 6.2 MB/s Mac → builder: 64 MiB of random data, `Compression=no`.
+  Bandwidth-delay product (BDP) ≈ 0.7 MB.
+- [v] 4 channels on one connection: 5.1 / 7.5 MB/s (down / up); 4 connections: 6.6 / 4.7 MB/s.
+  The path is the limit, not a single stream.
+- [v] New connection: 1.8 s. New session over an existing master: 262–480 ms, median ≈ 275 ms.
+- [v] `ssh -G builder`: `Compression yes`, no ControlMaster.
+- [v] builder: Ubuntu 22.04, kernel 6.8.0-1053-aws, 2 vCPUs (Xeon Platinum 8259CL: AES-NI,
+  PCLMULQDQ, AVX-512F, no VAES), 7 GiB RAM, OpenSSH_8.9p1 with OpenSSL 3.0.2. Development
+  Mac: macOS (Darwin 25.6), Intel Core i5-1038NG7 (AES-NI), `/usr/bin/ssh` OpenSSH_10.5p1 with
+  LibreSSL 3.3.6.
+- [v] TCP and UDP to a high port (47699) on builder time out from the Mac: only ssh gets through
+  (2026-12-04; security group or host firewall [?]).
+- [v] During a 64 MB transfer over ssh, builder resent 2.9% of the bytes (1.27 MB of 44 MB,
+  `ss -tin`), and its congestion window was 40 segments (≈ 58 KB) when sampled. Congestion control
+  is cubic; BBR is not loaded (`tcp_available_congestion_control`: reno cubic). The path drops
+  packets near its ~6 MB/s limit.
+- [v] ssh to builder negotiates `chacha20-poly1305@openssh.com`, first in the effective `Ciphers`
+  list, and `sntrup761x25519-sha512@openssh.com` for key exchange (`ssh -v`).
+- [v] CPU to send 64 MiB of random data to builder over ssh (`Compression=no`, handshake
+  subtracted): the development Mac's ssh used 0.76 s of user time with ChaCha20-Poly1305, 0.17 s
+  with AES-128-GCM and 0.20 s with AES-256-GCM (system time 0.27–0.46 s in all three). builder's
+  sshd used 0.75–0.77 s with each: at this rate its own overhead dominates, not the cipher.
+  LibreSSL's ChaCha20 is portable C, 330 MB/s on that Mac (`openssl speed -elapsed`).
+- [v] OpenSSL on builder, 16 KiB blocks: AES-128-GCM 4.7 GB/s, AES-256-GCM 3.4 GB/s,
+  ChaCha20-Poly1305 2.0 GB/s.
+
+On Linux hosts the prototype's namespace handling stays: user, mount and PID namespaces, the
+`/etc/passwd` copy with the build user's home, `.rbuild-scratch` bind mounts, and the kill on
+disconnect. Other hosts get the same guarantees where their kernels allow, through the remote
+platform layer (D23). This change
+replaces the transport and the filesystem (`sftp-server` and `sshfs`).
+
+## Goals / Non-Goals
+
+**Goals**, in priority order; when two conflict, the earlier one wins:
+
+1. A build process waits on the network only for what could not be predicted.
+2. An unpredicted miss costs one round trip, never a chain: replies carry whole directories and
+   whole small files.
+3. The build starts right after the handshake; nothing is transferred in bulk first.
+4. Throughput grows with build parallelism: no request blocks another, concurrent misses are
+   batched and coalesced on the remote and served in parallel locally.
+5. Demand traffic never queues behind predicted traffic or uploads, in either direction.
+6. Every byte is sent once, compressed when that helps.
+7. Results are complete on the local disk before rbuild reports the exit code.
+
+**Non-Goals:**
+
+- File content on the build host across sessions: no content cache on disk.
+- Build hosts that are not Unix with FUSE. Linux is the host built and measured first; FreeBSD
+  and macOS hosts come through the remote platform layer (D23).
+- The Windows client: its own change, `windows-client`. This change keeps the local side portable
+  for it (D22).
+- Several users sharing one cache.
+- Compiler wrappers or other changes to build tools.
+
+## Decisions
+
+### D1. Units of transfer
+
+- Metadata moves as whole directory listings: every entry with its attributes. With a complete
+  listing the remote answers lookups of missing names itself, and those dominate include-path
+  and module searches. Rejected: per-name lookups (SFTP's model), one round trip per name.
+- A directory over 4096 entries is sent in pages, and the page holding the requested name goes
+  first. Until the last page arrives, lookups of names not yet seen go upstream (LOOKUP).
+- A file up to 256 KiB moves whole on its first read. Larger files move in 256 KiB chunks, with
+  a sequential readahead window that doubles up to the pacing window (D8).
+- Symlink targets travel with the attributes.
+
+### D2. Start without prepopulation
+
+On connect, both sides send at once without waiting for each other:
+
+- local → remote: HELLO (root attributes, journal position), RUN (the command, D21), CACHE_DELTA
+  (D11), the root listing, then pushes (D12);
+- remote → local: HELLO (cache token, capabilities).
+
+The agent mounts and starts the build immediately. A FUSE request that needs data not yet
+arrived waits for it. Start cost ≈ session open (≈ 275 ms over an existing master [v]) + agent
+start + half a round trip. Over a socket, the TCP and TLS handshakes (two round trips) take the
+place of the session open (D17).
+
+Rejected: a full-tree manifest before the start. For 100k entries that is about 1 MB compressed
+(est.), so about 0.2 s of link time on builder plus a full local walk, and ten times that for a
+tree with 1M entries, all before the first compile. The same metadata still flows, but in the
+background and in predicted order (D12).
+
+### D3. Identity and versions
+
+- A local object's NodeRef is its file id from the platform layer (D22): the inode number on
+  macOS and Linux. Birth time detects id reuse [?] (APFS inode reuse, task 1.4). Two names with
+  one id are a hard link.
+- Version = the change time (ctime) in nanoseconds; it changes with content or attributes.
+- Objects the build creates get remote ids (top bit set) until the local side has applied them.
+- The tree is one local filesystem; a mount point inside it shows as an empty, read-only
+  directory.
+- Paths never travel upstream, only NodeRefs and names within a directory. The local side
+  resolves NodeRefs from its own tables and opens each name relative to its parent without
+  following links (`openat` with `O_NOFOLLOW`, D22), so nothing outside the tree can be addressed.
+
+### D4. Transport and lanes
+
+- Lane 0 is the ssh session's stdin/stdout, as in the prototype. rbuild runs ssh with its own
+  master socket (`ControlMaster=auto`, `ControlPersist`) and `Compression=no`, since it
+  compresses itself (D6). The second run then starts in ≈ 275 ms instead of 1.8 s [v].
+- Cipher: rbuild puts the cheapest cipher for the local ssh build and the build host first, within
+  what the user's ssh configuration allows (D20).
+- Optional bulk lanes (`--lanes N`) use the session's transport. Over ssh they are extra sessions
+  on the same master: each runs `rbuild-agent --lane <session> <token>`, which hands its
+  stdin/stdout to the session agent over an abstract Unix socket (SCM_RIGHTS) and then waits.
+  Over a socket they are extra connections to the listener, which present the session's lane
+  token after the handshake (D17). Lanes carry only bulk classes (C4, C5, U4); lane 0 keeps
+  control and demand.
+- Lanes are off by default: on builder 4 channels or 4 connections gave no gain [v]. They help
+  where one channel's window (OpenSSH session window, 2 MB [?] task 1.3) or one TCP flow caps the
+  throughput: 1 Gbit/s at 121 ms needs about 15 MB in flight.
+- Small frames and Nagle: OpenSSH may leave TCP_NODELAY off for sessions without a tty
+  [?] task 1.3. A small frame sent while earlier bytes are unacknowledged could then wait up to a
+  round trip. If 1.3 confirms it: locally, ssh runs with `ProxyCommand` set to rbuild itself, which
+  owns the socket (TCP_NODELAY, TCP_NOTSENT_LOWAT, RTT and window from TCP_CONNECTION_INFO); on the
+  build host, a raw-mode pty session (`-tt`) makes sshd treat the session as interactive.
+- Direct sockets (TCP with or without TLS) are D16–D19. They use no ssh at all.
+
+### D5. Framing
+
+- Each lane and direction is a stream of frames: `len varint | type u8 | flags u8 | body`.
+  Bodies are hand-encoded (varints, length-prefixed bytes); data bodies are zero-copy slices.
+  Rejected: serde formats (an allocation per message, and the wire format would drift with the
+  Rust types).
+- The sender writes everything queued with one `writev` and never waits to fill a batch:
+  latency comes before packet efficiency.
+- Bulk frames are cut to `clamp(rate × min(4 ms, RTT / 4), 8 KiB, 256 KiB)`. On builder that is
+  about 23 KiB, so a demand frame waits at most about 4 ms behind one at the sender; on 10 GbE with
+  a 0.1 ms round trip, about 31 KiB (25 µs).
+
+### D6. Compression
+
+- Two codecs, negotiated in HELLO: zstd for slow links, and a Snappy-class fast codec for fast
+  ones (LZ4 or Snappy, whichever wins task 3.2's benchmark). No codec of our own: the gain is in
+  deciding per frame, not in the codec.
+- A frame is compressed only if that shortens its delivery. With ratio r, link rate B and codec
+  speeds Cs (compress) and Ds (decompress): compress when 1/Cs + 1/Ds < (1 − 1/r) / B. With
+  LZ4-like speeds (est. 0.7 GB/s and 3 GB/s, r ≈ 3 on source text) that means compressing on
+  1 GbE and sending raw on 10 GbE.
+- zstd keeps one stream per lane and direction, flushed at each frame. Its history (8 MiB window)
+  picks up what source files share: licence headers, imports, boilerplate. Level by link rate:
+  about 6 below 20 MB/s, 3 up to 200 MB/s (est.).
+- The fast codec compresses each frame on its own, with a linked 64 KiB history if the codec has
+  one.
+- A frame whose body does not compress is sent raw and bypasses the stream: known compressed
+  formats, or a failed 4 KiB probe. The receiver feeds only compressed frames to its decoder, so
+  both stream states stay in step.
+- Cs, Ds and r are measured during the session: the sender times its own compression and tracks
+  the ratio, and the receiver reports its decompression rate in ACK (D8). The rule follows the
+  machines in use, with no fixed thresholds; task 3.2 picks the fast codec and the starting values
+  from the corpus on modern machines, the development Mac (older profile) and builder.
+
+### D7. Priority classes
+
+Classes are strictly ordered. Within a class: shortest remaining first, then oldest (aging), and
+round-robin across files, so one large file cannot starve the others.
+
+Local → remote:
+
+| Class | Frames | Why here |
+|---|---|---|
+| C0 control | RUN, SIGNAL, ACK, PING, PONG, CACHE_DELTA, INVAL, APPLIED, BYE | drives the other side's pacing and correctness; tiny |
+| C1 demand metadata | DIR, ENTRY, ATTR, VALID, ERR replies | a process is blocked; metadata unblocks further lookups |
+| C2 demand data | DATA replies | a process is blocked |
+| C3 predicted metadata | pushed DIR, PLAN | cheapest bytes, highest hit value |
+| C4 predicted data | pushed DATA within the horizon (D12) | |
+| C5 speculative | pushes below the confidence threshold | only into idle bandwidth |
+
+Remote → local:
+
+| Class | Frames | Why here |
+|---|---|---|
+| U0 control | HELLO, ACK, PING, PONG, EXIT, BYE | |
+| U1 demand | GETDIR, LOOKUP, GETATTR, READ, PROMOTE, VALIDATE, IO | a process is blocked, or the user watches its output (D21) |
+| U2 hints | TOUCH, HAVE, DECLINE | steer pushes; worthless when late, harmless when lost |
+| U3 journal | CREATE, MKDIR, SYMLINK, LINK, UNLINK, RMDIR, RENAME, SETATTR, CLOSE_WRITE | ordered, small |
+| U4 result data | WDATA | drains when demand is idle, and at the end |
+
+### D8. Pacing
+
+- The receiver acknowledges bytes received per lane, every 16 KiB or 5 ms, at C0/U0. The sender
+  keeps the minimum RTT (10 s window, from PING/PONG and ACK timing) and the delivery rate (maximum
+  over the last 10 round trips).
+- Bulk classes (C3–C5, U3–U4) may have at most 2 × BDP unacknowledged, at least 64 KiB. Control
+  and demand may exceed that by 64 KiB. With no standing queue in ssh or TCP buffers, a demand
+  frame takes about RTT/2 plus one bulk frame.
+- Every 8 round trips the bulk window probes 1.25× for one round trip and keeps it if the rate
+  rises without the RTT rising (BBR-like).
+- Builder: BDP ≈ 0.7 MB, so the bulk window is about 1.4 MB. Without pacing, the ssh channel
+  window and TCP buffers can hold over 2 MB, about 0.35 s of queue ahead of each reply.
+- The rate target stays just under the measured bottleneck rate. builder's path drops packets
+  when pushed (2.9% resent [v]), and in one TCP stream each loss stalls everything behind it for
+  a round trip.
+
+### D9. Requests in parallel builds
+
+- On the remote, a miss enters an in-flight table keyed by object, and later waiters attach to
+  it: 64 compilers opening one header cause one request. FUSE replies are deferred, so no daemon
+  thread blocks on the network.
+- All misses pending at one moment leave in one frame; nothing waits to form a batch.
+- Locally, a pool of I/O threads (2 × cores) serves requests in parallel, and replies enter the
+  scheduler as they complete.
+- For an item announced in a PLAN (D12), the remote sends PROMOTE instead of a request, and the
+  local side moves the item to C1/C2: it is sent once.
+
+### D10. Remote filesystem
+
+- Validated entries and attributes get kernel timeouts of an hour, renewed while the session runs;
+  local changes invalidate them (FUSE notify inval entry/inode). Missing names in a complete
+  listing are answered as negative entries with the same timeout [?] task 1.2.
+- `open` never goes upstream. FOPEN_KEEP_CACHE keeps the page cache across opens; `readdir` is
+  served from the listing and cached by the kernel (FOPEN_CACHE_DIR).
+- Content lives in a RAM store, by default min(25% of RAM, 4 GiB), with LRU eviction; pushed
+  content nobody used is evicted first. Pushed data for an inode the kernel already knows may go
+  straight into the page cache (FUSE notify store) [?] task 1.2.
+- FUSE init requests parallel dirops, async read, readdirplus and `max_pages` 256 [?] task 1.2.
+- One dispatch thread at first [?] task 1.2 (`fuser`). Cloned `/dev/fuse` queues, one per CPU,
+  come in if a many-core run saturates it (tasks 9.1, 11.5). Passthrough needs a newer kernel than
+  builder's 6.8 [?] (task 9.2).
+- The build's writes go to staging (D13) and are read back from there; listings show the
+  session's changes over the local listing.
+
+### D11. Remote metadata cache
+
+- Per tree, under `~/.rbuild/cache/<tree-id>/` on the build host: listings and attributes, never
+  content. Records are encrypted with AES-128-GCM, or ChaCha20-Poly1305 on a host without AES
+  instructions (D20), with a random nonce per record and a per-tree key that only the local side
+  stores and sends in HELLO. The cache header names the cipher. A lost key means the cache is
+  discarded.
+- Token: (volume id, position in the local change journal) up to which the cache is valid; the
+  journal is the platform's (D22): FSEvents event ids on macOS. The local side remembers, per host
+  and tree, the token the remote last confirmed.
+- Start, with no extra round trip: the local side reads the journal from the confirmed token to
+  now [?] task 1.4 and turns it into invalidations. A changed file loses its attributes and
+  data; a directory with created, removed or renamed entries loses its listing; history gaps and
+  "must scan subdirs" events invalidate the subtree. It sends them as CACHE_DELTA in the first
+  flight. The remote checks that its token matches and applies the delta before serving any cached
+  entry.
+- Token mismatch (the remote cache is older, newer or gone): the remote says so in HELLO. The local
+  side answers with a delta from the remote's token if the history covers it; otherwise the remote
+  drops its cache.
+- After invalidation, the new listings of changed directories and the content of changed files are
+  pushed first: an incremental build reads exactly those (D12, source 1).
+- During the session, the live watcher (D22) turns local edits into INVAL (C0); the remote updates
+  its cache and the kernel's.
+- At the end, the remote writes what it learned in the background, commits it with the new token,
+  and confirms in EXIT; only then does the local side record the token. After a crash the old
+  token stays, and the next start sends a longer delta.
+- Where the local side has no persistent journal (Linux; a volume whose journal is off or
+  unreadable), cached entries start as suspect and are checked in bulk:
+  the remote sends (NodeRef, version) pairs in trace order (VALIDATE, batches of 4096), the local
+  side `lstat`s them and returns the changed ones. That costs one round trip per batch, pipelined.
+- Size caps: 64 MiB per tree and 512 MiB in total, LRU by tree. With concurrent sessions of one
+  tree the first holds the write lock and the others use the cache read-only.
+- Rejected: a plain-text cache (the tree's names and sizes at rest on the build host); a RAM-only
+  daemon (lost on every restart, and a daemon to manage).
+
+### D12. Predictive push
+
+Pushes never delay the start. They fill bandwidth the build does not use, within a horizon.
+
+Sources, highest confidence first:
+
+1. Files and directories changed since the last session (from CACHE_DELTA).
+2. Trace replay. A trace is a previous session's first-touch sequence: paths, times relative to
+   the start, and fan-in (how many processes touched each). Traces live on the local side
+   (`~/Library/Caches/rbuild/<tree-id>/`); the last 3 are merged. Key: argv plus the working
+   directory, falling back to the tree's latest trace.
+3. References in content the local side is about to send:
+   - C/C++ `#include`, resolved with the search order seen in the remote's misses;
+   - Rust `mod`, Java/Kotlin imports, Go imports within the module, TS/JS relative imports;
+   - build manifests: Cargo workspace members, Maven modules, package.json workspaces, CMake
+     `add_subdirectory`.
+4. Structure. On first use of a directory, its subdirectories' listings: breadth-first,
+   source-like names first, `.git` internals last. On first read of a file, the small files of the
+   same directory with the same extension.
+5. Idle breadth: the remaining listings, breadth-first (C5).
+
+Scheduling:
+
+- TOUCH hints (U2) map to trace items. Trace time τ is the 80th percentile of the trace times of
+  the last 64 matched touches.
+- Items with trace time ≤ τ + H are pushed, H = max(3 × RTT, time to send the announced backlog).
+  H grows while the link is idle and the remote content store has room.
+- Within the horizon: metadata before content, higher fan-in first, smaller first.
+- PLAN announces items (ids only) at least one round trip before their data. The remote answers
+  HAVE (already valid in its cache or store: skipped), PROMOTE (needed now) or DECLINE (unwanted).
+- Waste control: each source's precision (used after push / pushed) is tracked per session. A
+  source under 50% drops to C5, and C5 stops when waste exceeds 30% of delivered bytes. Many misses
+  outside the trace lower the trace's confidence, and structure takes over.
+
+### D13. Results
+
+- The remote completes writes locally. Data goes to a per-session staging directory on the build
+  host's disk (`~/.rbuild/work/<id>/staging`, treated like scratch), so write and close never wait
+  on the network.
+- The journal (U3) carries namespace operations in order, with objects as NodeRefs or remote ids.
+  CLOSE_WRITE references staged content.
+- Upload (U4) starts 100 ms after the last close of a file, if the link has room. An unlink, or a
+  rename over the file, before the upload cancels it; a rewrite restarts it. A file of 1 MiB or more
+  is announced by its BLAKE3 hash, and the local side skips the upload when the target already has
+  that content.
+- Local apply: content goes into a temporary name in the target directory, mode and mtime are set,
+  then it is renamed into place, so a file is either complete or absent. Journal operations apply
+  in order; an operation waits for the content it references.
+- Times pass through unchanged in both directions. rbuild measures the clock offset with
+  PING/PONG and warns above 1 s. Rejected: shifting times by the offset. The measured offset jitters
+  between sessions, so source mtimes would change, and tools that compare times for equality (git's
+  index) would see every file as modified.
+- Exit: the build exits, the remote flushes its output (D21), the journal and uploads, then sends
+  EXIT (code, statistics, cache token). The local side applies everything and sends BYE, and rbuild exits with
+  the build's code.
+  - A result that cannot be applied makes rbuild exit 70 with the list, even if the build succeeded
+    (for example two names that differ only in case, on a case-insensitive Mac).
+  - A lost connection exits 255; files already applied are whole.
+- With `-R`, writes fail with EROFS on the remote and nothing goes upstream.
+
+### D14. Implementation
+
+- `native/` is a Cargo workspace:
+  - `rbuild-proto`: wire format, no I/O;
+  - `rbuild-link`: lanes, scheduler, pacing, compression;
+  - `rbuild-local`: tree server, platform layer (D22), predictor, applier;
+  - `rbuild-remote`: FUSE, caches, staging, the remote platform layer (D23): POSIX and FUSE,
+    with Linux-only features as fast paths;
+  - `rbuild`: one binary for both roles.
+- Threads and channels, no async runtime: few streams, blocking file I/O, predictable latency.
+- Crates to confirm in tasks 1.1–1.2: `fuser`, `zstd`, `aws-lc-rs` (the cache's ciphers, and
+  rustls's provider in D17), `blake3`, `nix`, an embedded store for the cache (`redb` [?]),
+  `notify` and FSEvents bindings (D22) [?].
+- Namespaces: at first the prototype's agent script launches `rbuild remote` in place of sshfs;
+  later the binary does it itself.
+- Host binaries: static musl for Linux, cross-built on the Mac [?] (task 1.1), or built on the host
+  through `sshfs/rbuild` during development; FreeBSD and macOS binaries later (task 11.6).
+  `rbuild --install HOST` picks the binary by the host's `uname -sm` and copies it.
+
+### D15. Observability
+
+- `--stats` prints at exit:
+  - stall time, as a sum and per class;
+  - misses by kind;
+  - requests, replies and bytes per class and lane;
+  - push precision and timeliness, and cache hits;
+  - RTT, rate and window;
+  - transport, profile and cipher, with the CPU per GB of ssh and sshd (D20).
+- `--trace-out FILE` writes every frame header with a timestamp.
+- Specs and performance gates are stated in these counters.
+
+### D16. Transport modes
+
+| Mode | Data path | Used |
+|---|---|---|
+| `ssh` | the session's stdin/stdout | default |
+| `tcp` | TLS 1.3 over TCP, straight to rbuild's listener on the build host; no ssh | `--transport tcp`, or `auto` when the host has a listener configured |
+| `tcp-plain` | TCP without encryption, keys checked when the connection starts; no ssh | only in trusted mode (D19) |
+| `quic` | QUIC over UDP: one stream per priority class, DATAGRAM frames for hints | not in this change: a follow-up if task 9.4 calls for it |
+
+- ssh is the first priority: the default, the only way into builder today, and the path that
+  milestones M1–M4 make fast before direct sockets come in M5.
+- A socket session uses no ssh: no ssh process runs and no ssh session stays open. The build host
+  runs rbuild's listener, and the two ends check each other's keys (D17).
+- With `auto`, rbuild uses the listener when the host's settings name one, with a connect timeout
+  of 1 s, or 3 × the last round trip to that host when it is known. When the listener does not
+  answer, rbuild uses ssh and remembers that for the host for a day. A listener that answers with
+  another key is an error, never a reason to fall back (D17).
+- Messages can now arrive out of order across lanes. Every DIR, ATTR and DATA carries its version,
+  and the remote drops anything older than what an INVAL announced. Journal operations stay on one
+  lane.
+- A direct socket is under our control: TCP_NODELAY, TCP_NOTSENT_LOWAT (a small send queue, so
+  demand frames do not wait in the kernel), RTT and window from TCP_INFO or TCP_CONNECTION_INFO
+  [?] macOS support, task 8.2, and BBR on the Linux side where it is loaded.
+- QUIC is for lossy or mobile WAN paths:
+  - loss recovery per stream, so a lost bulk packet does not stall demand replies;
+  - congestion control in user space on both ends (BBR without kernel support; macOS TCP cannot
+    use BBR, builder does not have it loaded);
+  - the connection survives a network change (Wi-Fi to LTE, laptop sleep).
+
+  It is not used on a LAN: every packet costs more CPU in user space, and there is no loss to
+  recover from.
+
+  It is not part of this change. builder's 2.9% resent bytes were measured with cubic filling the
+  path; with D8's pacing, TCP may lose little. Task 9.4 measures that and decides, and a follow-up
+  change adds `quic` if it pays. A sans-I/O library (quiche or quinn-proto [?] task 9.4) would keep
+  D14's threads.
+- Rejected:
+  - a UDP protocol of our own: reliability, congestion control and encryption together are what
+    QUIC already is;
+  - TCP forwarded through ssh (`-L`): ssh's process hops and window remain.
+  - Sockets started and keyed through ssh (mosh's model, this design's first version): the ssh
+    session's setup (275 ms to 1.8 s on builder [v]) stays on every start, and the host must
+    accept ssh as well as the socket.
+- builder accepts only ssh today [v], so socket modes there need a port opened and the listener
+  running (Open Questions).
+
+### D17. Socket listener and keys
+
+- The listener is `rbuild-agent --listen [ADDRESS:]PORT`, run as the build host's user: a systemd
+  user unit, a launchd agent on macOS, or started by hand. It needs no root. It starts one session per connection, with the
+  namespaces and the kill on disconnect of a session started over ssh. In the later modes the
+  persistent agent (persistent-mode) and the server (multi-tenant-server) listen the same way.
+- Keys are made once, where they are used, and only public keys are exchanged:
+  - the listener makes its Ed25519 key on first start (`~/.rbuild/listener_key`, mode 0600), and
+    `rbuild-agent --key` prints the public key and its fingerprint;
+  - the client makes its key with `rbuild --key-gen` (`~/.config/rbuild/key`, mode 0600);
+  - the user adds the client's public key on the build host (`rbuild-agent --allow KEY`, into
+    `~/.rbuild/allowed_keys`), and the listener's key and address on the client
+    (`rbuild --trust HOST KEY`);
+  - `rbuild --pair HOST` does both over ssh, once, for users who have ssh to the host. It is a
+    convenience: connections never use ssh.
+- `tcp`: TLS 1.3, rustls on aws-lc-rs. Both ends present self-signed certificates, and each checks
+  the other's key against the keys it was given; nothing else counts, so there is no PKI. Nothing
+  but the TLS handshake is read before both checks pass.
+- Cipher suite (D20): the client lists `TLS13_CHACHA20_POLY1305_SHA256` first when its CPU lacks
+  AES instructions, `TLS13_AES_128_GCM_SHA256` first otherwise. The listener picks
+  ChaCha20-Poly1305 when its own CPU lacks them or the client listed it first, and AES-128-GCM
+  otherwise. Cost per GB [?] task 8.2; kTLS and sendfile on Linux later.
+- `tcp-plain` (D19): no TLS. CONNECT and AUTH carry nonces and Ed25519 signatures over both
+  nonces and both keys, so a connection starts only between keys that were added; the frames
+  after them are plain.
+- Lanes: the session gives a 256-bit lane token inside the first, authenticated connection.
+  Further connections authenticate the same way and present it.
+- The session starts the command as sshd would for the same user: through the user's shell, with
+  the variables an ssh session gets (HOME, USER, LOGNAME, SHELL, PATH, and those of
+  `/etc/environment`), so PATH and tool versions match ssh mode [?] task 8.1.
+- Start cost: the TCP and TLS handshakes, two round trips (≈ 242 ms on builder, est.), against
+  ≈ 275 ms for an ssh session over a kept master [v]. Persistent mode keeps the connection open.
+- Exposure: the listener binds only the configured addresses, reads nothing before the keys are
+  checked, and slows down repeated failed handshakes from one address.
+
+### D18. LAN profile
+
+Most parameters follow the measured RTT and rate and need no switch: frame size (D5), compression
+(D6), the pacing window (D8) and the push horizon (D12). The LAN profile covers the rest. It is on
+when the round trip is under 2 ms and the rate at least 50 MB/s, or with `--profile lan`. At
+0.1–0.5 ms per round trip, per-message processing costs more than the network:
+
+- Transport: a direct socket when allowed: `tcp`, or `tcp-plain` on a trusted host (D19); never
+  QUIC.
+- On ssh, when no socket is allowed, the cipher matters most (D20): on the development Mac,
+  ChaCha20-Poly1305 alone held Apple's ssh near 88 MB/s per core [v]. ssh's and sshd's CPU per GB
+  at LAN rates, from modern machines [?] task 11.4.
+- No hand-offs: when nothing is queued, the thread that makes a frame writes it itself, and the
+  socket reader answers the waiting FUSE request itself. A thread wake-up costs about 5–20 µs [?],
+  a LAN round trip about 100–500 µs.
+- The local side keeps the listings it produced in memory, kept current by the watcher (D22), so a
+  repeated GETDIR costs microseconds.
+- Larger units: whole files up to 4 MiB, readahead up to 8 MiB.
+- Prediction: metadata pushes and changed files only. Trace-driven content pushes run only while
+  the link is idle, since a miss costs about 0.2 ms.
+- `--busy-poll`: socket readers spin up to 50 µs before sleeping. Opt-in, because it costs CPU
+  (builder has 2 CPUs).
+- On the remote, the cost of FUSE itself per request dominates, so passthrough and FUSE over
+  io_uring matter more here (task 9.2).
+- Zero copy for raw DATA frames: sendfile on the local side in `tcp-plain`, kTLS for `tcp` later.
+
+### D19. Trusted mode
+
+- `--trusted`, or `trusted = true` for a host in rbuild's config, allows `tcp-plain`: no
+  encryption and no per-frame MAC. `auto` never picks it otherwise.
+- Keys are still checked when a connection starts (D17), which costs nothing per frame. That keeps
+  stray connections and other users out, not attackers on the LAN.
+- Trusted means everyone who can see or inject packets on the path is trusted with the tree's
+  contents and the build's outputs. rbuild prints that once per host.
+
+### D20. Ciphers
+
+Encryption costs CPU on both ends: on a LAN it can cap the rate, and on a small build host it
+competes with the build. The cheapest cipher depends on the crypto library as much as on the CPU,
+so rbuild ranks ciphers per library and CPU, from measurements on modern machines and on the
+development Mac (older profile).
+
+- ssh: OpenSSH puts `chacha20-poly1305@openssh.com` first, and builder negotiates it today [v].
+  rbuild reorders the host's effective `Ciphers` (from `ssh -G`) by the table below and passes the
+  list to its master, so a cipher the user's configuration excludes stays excluded. The table is
+  keyed by the local ssh's crypto library (from `ssh -V`) and the CPU:
+
+| Local ssh | Measured | Order |
+|---|---|---|
+| OpenSSL 3, AES instructions | builder's OpenSSL: AES-128-GCM 4.7 GB/s, ChaCha20-Poly1305 2.0 GB/s [v]; ssh end to end [?] task 1.6 (11.1 for modern machines) | AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 |
+| Apple's (LibreSSL 3.3.6), Intel | 4.5 times less ssh CPU with AES-128-GCM on the development Mac [v] | AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 |
+| Apple's (LibreSSL 3.3.6), Apple Silicon | [?] task 11.1: LibreSSL may have no ARMv8 AES code, which would make ChaCha20-Poly1305 cheaper | from task 11.1; until then OpenSSH's order |
+| Windows' OpenSSH | [?] windows-client task 1.3 | from that task; until then OpenSSH's order |
+| any other | none | OpenSSH's order |
+
+- The build host: without AES instructions (reported in HELLO, remembered per host)
+  ChaCha20-Poly1305 goes first, whatever the table says. With them, AES-GCM costs it no more than
+  ChaCha20-Poly1305 [v] builder. A host not seen yet is assumed to have them.
+- Key exchange and host keys keep ssh's defaults (post-quantum hybrid): they run once per master
+  connection.
+- `--stats` names the cipher, read from the master's `-v` output, and reports the CPU per GB of
+  ssh locally and of sshd on the build host (`/proc/<pid>/schedstat`), so a wrong table entry
+  shows.
+- TLS (D17) and the metadata cache (D11) use aws-lc-rs, the same library everywhere: AES-128-GCM
+  where the CPU has AES instructions (AES-NI, ARMv8 AES), ChaCha20-Poly1305 otherwise; cost per GB
+  on modern machines and the development Mac [?] task 8.2.
+- Rejected: an SSH client of our own (fast crypto, but the user's ssh configuration, agent,
+  ProxyJump and Keychain would no longer apply); switching to a Homebrew or MacPorts ssh behind the
+  user's back (it reads the configuration differently, for example `UseKeychain`).
+
+### D21. Command, output and signals
+
+- RUN carries the command over every transport: argv, the working directory (a NodeRef), and the
+  variables the user's ssh configuration sends to the host (`SendEnv` from `ssh -G`; LANG and LC_*
+  on macOS by default), so ssh and sockets pass the same ones. Over ssh, ssh's command line only
+  starts the agent, and arguments no longer pass through a remote shell's quoting.
+- IO carries the build's standard output and standard error as two streams, in frames of at most
+  16 KiB, in class U1: the user watches them, and demand requests, being shorter, still go first.
+  The build's stdout goes to rbuild's stdout and its stderr to rbuild's stderr. The prototype
+  merges both into stderr (`sshfs/rbuild-agent` redirects stdout [v]).
+- Each stream keeps its order; across the two, frames keep the order in which the agent read
+  them. The agent reads the pipes only while less than 1 MiB of output waits to be sent (est.), so
+  a build that prints faster than the link carries blocks, as it would on a slow terminal.
+- EXIT leaves only after the last IO frame, so all output is out before rbuild exits.
+- Standard input is `/dev/null`, as in the prototype. IO's stream number leaves room for stdin in a
+  later protocol version.
+- SIGNAL carries Ctrl-C (SIGINT), SIGTERM and SIGHUP from rbuild to the build's process group. A
+  build still running 1 s later is killed with all its processes (D23), so remote-build's 2-second limit
+  holds. Over ssh the build used to learn of Ctrl-C only from the connection dropping; now it can
+  clean up first.
+- Rejected: the build's output on ssh's stderr, as in the prototype. A socket has no such channel,
+  ssh gives no order between it and EXIT, and stdout and stderr would stay merged.
+
+### D22. Local platform layer
+
+Clients run on macOS, Linux and Windows (project-requirements, platform-support). Everything
+platform-specific on the local side sits behind one interface in `rbuild-local`, so the tree server,
+predictor and applier are the same code everywhere:
+
+| Part | macOS | Linux | Windows (windows-client) |
+|---|---|---|---|
+| File id, birth time, change time | inode, `st_birthtime`, ctime | inode, `statx` btime, ctime | file index, CreationTime, ChangeTime |
+| Listing in bulk | `getattrlistbulk` | `getdents64` + `statx` | `FileIdExtdDirectoryInfo` |
+| Open without following links | `openat`, `O_NOFOLLOW` | `openat2`, `RESOLVE_BENEATH`, or `openat`, `O_NOFOLLOW` | `NtCreateFile` relative to the parent, `FILE_OPEN_REPARSE_POINT` |
+| Persistent journal (D11) | FSEvents history since an event id | none: VALIDATE | NTFS/ReFS USN journal |
+| Live watcher | FSEvents stream | `notify` (inotify) | `notify` (ReadDirectoryChangesW) |
+| Flush at a barrier (persistent-mode D3) | `FSEventStreamFlushSync` | drain inotify | read the USN journal to its end |
+
+- Live watching uses the `notify` crate, which covers inotify, ReadDirectoryChangesW, kqueue and
+  FSEvents behind one API. It has no history and no flush, so on macOS rbuild keeps its own
+  FSEvents stream, which gives history, live events and flush from one source.
+- No portable library gives changes since the last run; that needs each platform's journal. Where
+  there is none, VALIDATE is the portable path: a bulk `stat` check driven by the remote, one round
+  trip per batch (D11). Persistent mode avoids it by watching between builds.
+- A watcher overflow or journal gap turns into a check of the affected subtree, never into stale
+  data.
+- Names travel as UTF-8. The layer converts Windows' UTF-16 names and reports names it cannot
+  convert (windows-client).
+- Watchman, where it runs and watches the tree, is an optional journal on every platform: its
+  clock is the token, and its "since" query gives the changes. rbuild never starts or installs it.
+  Its history ends when its daemon restarts, which is then a gap.
+- Rejected: one portable stat-scan of the whole tree at every start. It costs a full local walk
+  before the first compile (1M entries: seconds), which D2 rules out.
+
+### D23. Remote platform layer
+
+Build hosts are Unix systems with FUSE. The remote code assumes POSIX and FUSE only; what only Linux
+has is a fast path behind this layer, never something the protocol depends on.
+
+| Part | Linux (now) | FreeBSD (later) | macOS (later) |
+|---|---|---|---|
+| FUSE | kernel FUSE, mounted in a user namespace (4.18+) | `fusefs`, `vfs.usermount=1` and access to `/dev/fuse` [?] task 11.6 | macFUSE with its FSKit backend (no kernel extension) or FUSE-T [?] task 11.6 |
+| Tree visible to | the build only (mount namespace) | the build's user (no `allow_other`) | the build's user (no `allow_other`) |
+| Mount path | `~/.rbuild/work/<tree id>/src` (D24) | same | same |
+| Scratch directories | bind mounts in the namespace | served by rbuild's file system from the host's disk | as FreeBSD |
+| Ending every process | PID namespace | `procctl(PROC_REAP_ACQUIRE)`, then `PROC_REAP_KILL` | process group, and descendants tracked from the agent [?] task 11.6 |
+| Fast paths | passthrough, FUSE over io_uring, cloned queues (D10, group 9) | none yet | none yet |
+| Memory pressure (persistent mode) | `/proc/pressure/memory` | `vm.stats` | `kern.memorystatus_level` |
+| Swap check (project-requirements P4) | `/proc/swaps`, dm-crypt | `swapinfo`, `.eli` devices | swap is encrypted by default [?] |
+| Listener service (D17) | systemd user unit | started by hand or from cron `@reboot` | launchd agent |
+
+- Without a mount namespace, two sessions of one tree at once cannot share the mount path: the
+  second gets `src.2` and a warning that absolute paths in its outputs differ.
+- HELLO carries the host's system and architecture; the client picks per-host defaults by them.
+- Alternatives to FUSE, considered:
+  - NFS loopback (a user-space NFS server mounted by the kernel's client), as FUSE-T does on macOS:
+    portable, but mounting needs root on Linux and FreeBSD (not allowed in a user namespace), and
+    NFS caches attributes for a timeout instead of taking invalidations. Used only through FUSE-T.
+  - 9P or virtiofs: 9P mounts need root, virtiofs needs a VM. Rejected.
+  - Syscall interception (`LD_PRELOAD`, ptrace, seccomp user notification): no mount at all, but
+    static binaries such as Go's bypass `LD_PRELOAD`, ptrace costs a context switch per call, and
+    seccomp notification is Linux-only. Rejected.
+  - Kernel lazy images (EROFS over fscache on demand, as Nydus does): page-cache speed without
+    FUSE, but it needs root and a fixed image, not a tree that changes. Rejected for now; worth a
+    look for a server that runs with root.
+  - So FUSE stays. Speed comes from fewer requests (D10–D12) and Linux's fast paths.
+- overlayfs on Linux, considered: rbuild's mount as the lower layer and the host's disk as the
+  upper, so writes stay in the kernel at disk speed, without root in a user namespace (5.11+).
+  Not the default: overlayfs leaves changes to the lower layer while mounted undefined, and
+  rbuild's lower layer changes with every local edit (INVAL, persistent mode); copy-up reads a
+  whole file through FUSE before an append; renaming a lower directory fails with EXDEV without
+  `redirect_dir`, which unprivileged mounts lack [?] task 9.5; results would need whiteouts and
+  opaque directories parsed. Staging in rbuild's file system with passthrough for staged files
+  (task 9.2) gives disk-speed writes without these. Task 9.5 measures both on a write-heavy build;
+  overlayfs becomes an opt-in fast path only if it wins there.
+
+### D24. Tree identity
+
+- A tree has a random 128-bit tree id, assigned by the client the first time it builds that tree
+  root. The client's tree registry (in its data directory) maps the root's (volume id, file id) to
+  the tree id, the tree key (D11) and the root's last path. Nothing is written into the tree.
+- Tree root: the nearest ancestor of the working directory with `.rbuild.toml` or
+  `.rbuild-scratch`, else the top of the git work tree, else the working directory. A build
+  started in a subdirectory belongs to the same tree and runs in that subdirectory.
+- A tree moved or renamed within its volume keeps its id (its file id stays). A copy or a new clone
+  gets a new id. A root with an unknown file id whose path matches a registry entry whose own root
+  is gone takes that entry over (a move across volumes, a restore).
+- On the host, `~/.rbuild/work/<tree id>/` holds what the tree keeps between sessions: the mount
+  point `src`, scratch directories, the metadata cache (D11) and the kept outputs (D25). The mount
+  path is the same in every session, so absolute paths in outputs and in tools' caches stay valid.
+- Host state of a tree unused for 30 days (default) is removed when the agent starts;
+  `rbuild --forget [HOST]` removes it at once.
+- Rejected: the path as identity, as in the prototype (directory name plus a checksum of the
+  path). Two machines with the same path would share state on a host, a moved tree would lose it,
+  and a new tree at an old path would inherit the old one's scratch outputs.
+
+### D25. Kept outputs for incremental builds
+
+- An incremental build reads what the last build wrote: object files, class files, generated
+  sources. Outside scratch directories these live in the local tree, so without help the next
+  session reads them back over the link, although the host made them.
+- The agent keeps each output it uploaded under `~/.rbuild/work/<tree id>/outputs/`, by content id
+  (BLAKE3), encrypted with the tree key as in D11. APPLIED reports each output's local NodeRef and
+  version after the apply. When a later session's metadata shows that file unchanged since then, a
+  read is served from the kept copy, without a transfer. A local change gives the file a new
+  version, and the kept copy is no longer used.
+- Only content the host wrote is kept; sources the build read are not, as before. Outputs can hold
+  source text (copied resources), which is why they are encrypted with a key only the client
+  holds.
+- Caps: 2 GiB per tree, 10 GiB in total (est., set by task 6.6), least recently used first;
+  `keep_outputs = false` per host turns it off.
+- Directories listed in `.rbuild-scratch` never come back at all; kept outputs are for outputs the
+  user also needs locally.
+- Rejected: keeping source content as well. It breaks the project's premise (the tree is not
+  copied to the host's disk), and predictive push (D12) already covers sources.
+
+## Messages
+
+All integers are varints; ids are NodeRefs or remote ids; `req` pairs a reply with its request.
+
+Local → remote:
+
+| Frame | Class | Body |
+|---|---|---|
+| HELLO | C0 | version, capabilities, session token, tree id, cache key, root NodeRef and attributes, journal token |
+| RUN | C0 | argv, working directory, environment variables (D21) |
+| SIGNAL | C0 | INT, TERM or HUP (D21) |
+| CONNECT | C0 | first frame on a direct socket: a new session, or a lane number and the lane token; with `tcp-plain` also the client's key and a nonce (D17) |
+| AUTH | C0 | `tcp-plain` only: signature over both nonces and both keys (D17) |
+| CACHE_DELTA | C0 | base token, new token, items: (NodeRef, scope: attrs, data, listing or subtree), last flag |
+| DIR | C1 or C3 | req or push flag, dir, version, page, last flag, entries: name, NodeRef, kind, mode, size, mtime, ctime, nlink, birth time, link target |
+| ENTRY | C1 | req, dir, name, entry or absent |
+| ATTR | C1 | req, NodeRef, attributes |
+| DATA | C2 or C4 | req or push flag, NodeRef, version, offset, eof and raw flags, bytes |
+| PLAN | C3 | items: kind (listing or data), NodeRef, version, size |
+| INVAL | C0 | items: NodeRef, scope, new attributes if known |
+| VALID | C1 | req, changed NodeRefs |
+| APPLIED | C0 | journal sequence applied, errors, each output's local NodeRef and version (D25) |
+| ERR | C1 | req, errno |
+| ACK, PING, PONG, BYE | C0 | lane bytes, decompression rate (D6); timestamps |
+
+Remote → local:
+
+| Frame | Class | Body |
+|---|---|---|
+| HELLO | U0 | version, capabilities, system and architecture (D23), CPU crypto features (D20), cache token or none, staging free space, lane token on a direct socket |
+| AUTH | U0 | `tcp-plain` only: the listener's nonce and signature (D17) |
+| IO | U1 | stream (stdout or stderr), bytes (D21) |
+| GETDIR | U1 | req, dir, cached version if any, wanted name |
+| LOOKUP | U1 | req, dir, name |
+| GETATTR | U1 | req, NodeRef |
+| READ | U1 | req, NodeRef, version, offset, length, whole-file flag |
+| PROMOTE | U1 | items |
+| VALIDATE | U1 | req, (NodeRef, version) pairs |
+| TOUCH | U2 | (ms since start, NodeRef, kind, process count) |
+| HAVE, DECLINE | U2 | items |
+| CREATE, MKDIR, SYMLINK, LINK, UNLINK, RMDIR, RENAME, SETATTR | U3 | journal sequence, parent and name, object, mode, size, times, flags |
+| CLOSE_WRITE | U3 | journal sequence, object, content id, size, BLAKE3 for ≥ 1 MiB |
+| WDATA | U4 | content id, offset, bytes |
+| EXIT | U0 | exit code or signal, statistics, new cache token; sent after the last IO frame |
+| ACK, PING, PONG, BYE | U0 | as above |
+
+## Expected costs on builder
+
+| First access | sshfs [v] | Native, no cache or trace (est.) | Native, warm (est.) |
+|---|---|---|---|
+| Existing name in a new directory | 133 ms per name | 121 ms per directory, then 0 | 0 (cached listing) |
+| Missing name | 133 ms each time | 0 once the listing is there | 0 |
+| Open + read, small file | ≈ 220 ms | ≈ 121 ms | 0 when pushed in time |
+| 8 MiB sequential read | 3.1 s | ≈ 1.6 s (link rate) | same, overlapped with the build |
+
+## Risks / Trade-offs
+
+- [First build of a new project, no trace] → structure and reference predictors; a miss costs one
+  round trip, not three.
+- [Journal history gaps or coalesced events] → subtree invalidation; at worst the cache is
+  dropped.
+- [A watcher that drops events: inotify out of watches, a full ReadDirectoryChangesW buffer] → the
+  watcher reports the overflow, and that subtree is checked with VALIDATE (D22).
+- [One FUSE dispatch thread saturates on many-core hosts] → cloned queues (tasks 9.1, 11.5).
+- [Nagle on non-tty ssh sessions] → measured in task 1.3; ProxyCommand or pty mitigations.
+- [Remote RAM on small hosts (builder: 7 GiB)] → content store cap; pushes stop when it is full.
+- [Case and Unicode normalization: the Mac usually folds both, Linux neither] → names are used as
+  stored; a lookup that works only on the Mac fails on the build host, as it would on any Linux;
+  write collisions are reported (exit 70).
+- [Tree metadata on the build host's disk] → encrypted, key kept locally.
+- [Staged outputs on the build host's disk] → same exposure as scratch directories; deleted after
+  apply.
+- [Trusted mode on a network that is not trusted] → opt-in per run or per host, never automatic,
+  and a warning.
+- [UDP blocked or throttled, as on many corporate networks] → `auto` never uses QUIC (D16); it
+  tries TCP, then stays on ssh.
+- [Build hosts that open only port 22, like builder] → socket modes are optional; ssh does
+  everything.
+- [A listener open to the network] → it binds only the configured addresses, reads nothing before
+  both keys are checked, and slows down failed handshakes (D17).
+- [A socket session's environment differs from an ssh session's] → it starts the command as sshd
+  does; task 8.1 compares the two.
+- [Cipher table wrong or missing for an ssh build] → OpenSSH's own order; `--stats` shows the CPU
+  per GB of ssh and sshd.
+- [Reordering across lanes] → versions on every reply; journal on one lane.
+- [Much more code than the prototype] → milestones with gates; `sshfs/` stays as the fallback.
+
+## Migration Plan
+
+ssh comes first: M1–M4 make the ssh path fast, and direct sockets follow in M5.
+
+- M1, demand only, over ssh (D1–D10, D13, D21, D24, and D23's Linux column): passes the ported
+  smoke suite, and is faster than `sshfs/` on every corpus project from the development Mac to
+  builder, the environment there is now; modern machines repeat the gate later (task 11.2).
+- M2: remote metadata cache (D11) and kept outputs (D25). Tree identity (D24) comes with M1.
+- M3: trace-driven push. M4: changed-file, reference and structure predictors.
+- M5: socket transports without ssh: the listener and its keys, `tcp` and `tcp-plain`, trusted
+  mode and the LAN profile (D16–D19, without QUIC).
+- M6: scale-out (multi-queue FUSE, lanes, passthrough), only where the gates call for it, and the
+  QUIC decision (task 9.4).
+- `sshfs/` stays until M3. Then the native version becomes the default, and whether `sshfs/` stays
+  as a fallback is decided then.
+- After M6: the changes persistent-mode, multi-tenant-server and cluster-mode, in that order
+  (project-requirements P2). They reuse this change's protocol and agent, and add their messages
+  under new protocol versions.
+
+## Open Questions
+
+- Which many-core host runs the parallel-build measurements later (task 11.5)? builder has 2 CPUs.
+- Which LAN host runs the LAN-profile gate later (task 11.4)?
+- Which FreeBSD and macOS build hosts, for D23's other columns (task 11.6)?
+- Which Apple Silicon Mac and which modern Intel machine run the local-side measurements (tasks 1.6
+  and 3.2) and the performance gates?
+- Socket modes on builder need one inbound port (security group or host firewall) and the
+  listener running there. Until then, they are tested on other hosts.
+- Which projects make up the benchmark corpus (task 1.5)?
+- Default values (whole-file limit, horizon, waste budget, store sizes) are tuned from `--stats` on
+  the corpus.

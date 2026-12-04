@@ -1,0 +1,6 @@
+.DS_Store
+# Outputs of the prototype's examples
+sshfs/examples/*/target/
+sshfs/examples/*/dist/
+sshfs/examples/*/bin/
+sshfs/examples/hello-c/hello

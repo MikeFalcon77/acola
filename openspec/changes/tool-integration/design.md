@@ -1,0 +1,155 @@
+# Design: tool integration
+
+Marks: **[v]** checked, with how and when; **[?]** still to check, with the task that checks it.
+Numbers marked "est." are estimates to be replaced by measurements.
+
+## Context
+
+`rbuild HOST -- CMD` already runs any command against the local tree (native-protocol). What it
+lacks is knowledge of the tools: which of their outputs are worth sending back, which belong in a
+host cache, and how to make the switch between local and remote builds one setting. The tree's id,
+mount path and scratch directories persist per tree (native-protocol D24, D25).
+
+**Goals:** no change to a project for the common tools; one environment variable to switch; large
+source trees work.
+
+**Non-Goals:**
+
+- Splitting one build into steps across machines (distcc's model); rbuild moves the whole build.
+- Interactive commands (`make menuconfig`): standard input is empty (native-protocol D21).
+- Installing tools on the host: that is change build-environments.
+
+## Decisions
+
+### T1. Unmodified builds
+
+- `rbuild HOST -- CMD` runs the project's own command on the host, in the tree root found by
+  native-protocol D24, in the subdirectory the user is in. No wrapper scripts, no build-file
+  changes, no compiler wrappers.
+- What a tool needs from the host (compilers, `cargo`, `mvn`, headers) comes from the host or from
+  a build environment (build-environments). rbuild names a missing tool before the build starts
+  when a preset knows it (`cargo` for a Cargo tree).
+
+### T2. The switch: shims on PATH
+
+- `rbuild shims` installs symlinks to `rbuild` named `cargo`, `go`, `make`, `gmake`, `cmake`,
+  `ninja`, `mvn`, `gradle`, `npm`, `npx`, `yarn` and `pnpm` in its shim directory and prints the
+  line that puts it first in PATH. ccache's masquerade directory works the same way.
+- A shim run with `RBUILD_HOST` set (or `host` in the tree's `.rbuild.toml` and `RBUILD=1`) runs
+  the same command on that host, as `rbuild $RBUILD_HOST -- <tool> <args>`. Without it, the shim
+  runs the next tool of that name on PATH, locally, so leaving the directory on PATH costs nothing.
+- Subcommands that only read the project (`cargo metadata`, `cargo check` from an editor, `go
+  list`, `npm view`) run locally by default; the list is in the configuration.
+- No recursion: inside a remote build the shim directory is not on PATH, and a shim never calls
+  itself (it skips its own directory when it looks up the next tool).
+- Rejected: a per-compiler switch (`CC="rbuild cc"`). That is distcc's model, compile steps
+  moved one by one, which the project does not do (project-requirements P6); it would also not
+  cover Cargo, Go, Maven or npm.
+
+### T3. Presets
+
+A preset is detected from files in the tree root and gives defaults; `.rbuild.toml` overrides
+every item, and `.rbuild-scratch` keeps working.
+
+| Preset | Detected by | Scratch (stays on the host) | Comes back | Host caches |
+|---|---|---|---|---|
+| Cargo | `Cargo.toml` | `target/` | executables and libraries directly in `target/<profile>/` and `target/<triple>/<profile>/` | `~/.cargo` |
+| Go | `go.mod` | none | what the build writes into the tree | `GOCACHE`, `GOMODCACHE` |
+| Make | `Makefile` | none | what the build writes | — |
+| CMake | `CMakeLists.txt` | the build directory (`build/`, `cmake-build-*`) | executables, libraries, `compile_commands.json` (T5) | — |
+| Maven | `pom.xml` | `target/` in each module | `*.jar`, `*.war` and `*.ear` in `target/` | `~/.m2` |
+| Gradle | `build.gradle`, `build.gradle.kts` | `.gradle/`, `build/` | `build/libs/`, `build/distributions/` | `~/.gradle` |
+| npm, yarn, pnpm | `package.json` | `node_modules/` | everything else the build writes (`dist/`, `build/`) | the tool's cache |
+| Linux kernel | `Kbuild` and `MAINTAINERS` | `$RBUILD_SCRATCH/linux` as `KBUILD_OUTPUT` | the images named in `fetch` (default: `arch/*/boot/*Image`) | — |
+| FreeBSD src | `Makefile.inc1` and `sys/conf` | `$RBUILD_SCRATCH/obj` as `MAKEOBJDIRPREFIX` | the files named in `fetch` | — |
+
+- Presets that point a tool at the scratch directory do it through variables the tool reads
+  (`KBUILD_OUTPUT`, `MAKEOBJDIRPREFIX`), never by changing its command line.
+- Host caches are the host user's own (`~/.cargo/registry`, `~/.m2`); they are not tree content
+  and are shared by the user's trees, as on a local machine.
+- Several presets can apply (a Cargo workspace with a `Makefile`); their scratch and fetch rules
+  add up.
+
+### T4. The persistent scratch directory
+
+- Each tree has one scratch root on the host, `~/.rbuild/work/<tree id>/scratch/`, kept between
+  sessions until the tree's host state expires (native-protocol D24). The build gets its path as
+  `RBUILD_SCRATCH`.
+- In-tree scratch paths (`target/`, `node_modules/`) are directories under it, mounted at their
+  place in the tree (native-protocol D23). Out-of-tree outputs (a kernel's output directory,
+  FreeBSD's object tree, a CMake `-B` directory outside the tree) go under it by preset or by the
+  user's variables.
+- Fetch rules copy chosen files from scratch into the local tree after the build, before rbuild
+  exits, as other results are (native-protocol D13):
+  `fetch = [{ from = "linux/arch/x86/boot/bzImage", to = "out/" }]`, paths relative to the
+  scratch root. A fetched file that did not change since the last fetch is not sent again.
+- `rbuild --clean-scratch [HOST]` empties a tree's scratch root.
+
+### T5. Paths in outputs
+
+- The build sees the tree at its mount path on the host, so absolute paths in outputs name that
+  path. `compile_commands.json` that comes back has the mount path replaced by the local root, so
+  editors and clangd find the files. No other file is rewritten: rewriting bytes of arbitrary
+  outputs would change them.
+- On Linux hosts, `same_path = true` mounts the tree at the local machine's path: the agent builds
+  a private root of bind mounts of the host's top-level directories, adds the local path's missing
+  parents on a tmpfs, and pivots into it, all inside the build's user and mount namespaces [?]
+  task 1.2. Debug information and error messages then name local paths. A local path that
+  collides with a host directory (`/usr/...`) is refused.
+- Elsewhere, C, C++ and Rust users can map paths themselves (`-ffile-prefix-map`,
+  `--remap-path-prefix`); the examples show how.
+
+### T6. Large source trees
+
+- Case: the Linux kernel has names that differ only in case
+  (`include/uapi/linux/netfilter/xt_CONNMARK.h` and `xt_connmark.h`), so on macOS its tree must be
+  on a case-sensitive volume. With the Linux kernel or FreeBSD src preset on a case-insensitive
+  volume, rbuild stops before the build and says how to make a case-sensitive APFS volume.
+- Linux kernel: `make` with `KBUILD_OUTPUT` in scratch, so the source tree stays clean (Kbuild
+  refuses an out-of-tree build when the source tree has a `.config`). The configuration lives in
+  the output directory: `make defconfig`, `make olddefconfig` with a `.config` copied there by a
+  fetch rule in reverse (`push = [{ from = "kernel.config", to = "linux/.config" }]`), or a
+  `KCONFIG_CONFIG` file in the tree. Cross builds use `ARCH` and `CROSS_COMPILE` or `LLVM=1` from a
+  build environment (build-environments E5).
+- FreeBSD: on a FreeBSD host, `make buildworld buildkernel` with `MAKEOBJDIRPREFIX` in scratch. On
+  Linux and macOS hosts, FreeBSD's own cross-build path, `tools/build/make.py`, with LLVM from a
+  build environment [?] task 4.3. Installing goes to a staging root with `-DNO_ROOT` and a
+  metadata log, never to the host's `/`.
+- Scale: about 80,000 files (Linux) and 100,000 (FreeBSD src) [?] task 4.1; a first build reads
+  tens of thousands of headers. Metadata cache, kept outputs and predictive push
+  (native-protocol M2–M4) carry these builds; symlinks and hard links in the trees pass as such.
+
+### T7. `rbuild init` and `--explain`
+
+- `rbuild init` detects presets and writes a commented `.rbuild.toml` with the host, scratch,
+  fetch and environment entries that apply, each commented out where the default is right.
+- `rbuild --explain [HOST]` prints, for the build it would run: the tree root and id, presets,
+  scratch and fetch rules, the environment (build-environments), and which shim or command runs.
+
+### T8. Examples
+
+- `native/examples/<tool>/` holds a small project per preset and per cross target, each with the
+  one command that builds it. They are the integration tests: CI runs every example against the
+  test host.
+
+## Risks / Trade-offs
+
+- [A preset guesses wrong (an artifact kept on the host, or a huge directory sent back)] →
+  `--explain` shows it, `.rbuild.toml` overrides it, and statistics name the largest results.
+- [Shims shadow local tools] → without `RBUILD_HOST` they run the local tool; `rbuild shims
+  --remove` takes them out.
+- [`same_path` builds a private root on Linux only] → elsewhere paths differ; the examples show
+  path-mapping flags.
+- [Kernel builds on a 2-CPU host are slow] → the gates measure rbuild against a direct build on the
+  same host, not absolute time.
+
+## Migration Plan
+
+- After native-protocol's M1: presets, shims, scratch, fetch, `init`, `--explain`, examples
+  (groups 1–3).
+- After M4 and build-environments' image provider: large trees (group 4).
+
+## Open Questions
+
+- Should `rbuild shims` also cover `bazel` and `bazelisk`, whose own remote execution users may
+  prefer?

@@ -1,0 +1,36 @@
+schema: spec-driven
+
+context: |
+  rbuild runs a build on a remote Unix host with FUSE (Linux now; FreeBSD and macOS later; no
+  Linux-only feature required) against a source tree on the local machine (macOS, Linux or
+  Windows) without copying the tree to the host's disk. ssh is the first transport;
+  socket mode uses no ssh (rbuild's listener on the build host, keys added once on both sides).
+  sshfs/ is the working prototype (POSIX sh, sftp-server + sshfs); it stays unchanged as the
+  reference. native/ is the Rust implementation with its own protocol (change native-protocol).
+  After native-protocol come persistent-mode (local daemon, long-lived remote sessions),
+  multi-tenant-server and cluster-mode (coordinator and fleet); windows-client adds the
+  Windows client, tool-integration presets, shims and kernel builds, and build-environments
+  remote environments and cross toolchains, all after native-protocol's M1. Project-wide specs and decisions
+  are in change project-requirements.
+  Documents that span changes are in openspec/reference/project/ (README.md, requirements.md,
+  execution-plan.md): the project requirements with the comparison of existing tools, and the
+  order of work across changes. They are not specs.
+  Test host: ssh alias "builder" (Ubuntu 22.04, kernel 6.8, 2 CPUs, 121 ms round trip, ~6 MB/s).
+  Never install packages on build hosts; ask the user.
+  Hardware profiles: modern machines (Apple Silicon Macs, modern Intel machines) and older ones,
+  like the development Mac (2020 Intel MacBook, Core i5-1038NG7): every feature works on both,
+  defaults follow measurements of each class, and rbuild is never slower than the sshfs prototype.
+  Gates run now from the development Mac to builder; other environments repeat them later, in
+  task groups that block nothing (openspec/reference/project/execution-plan.md).
+
+rules:
+  proposal:
+    - A change names its steps in openspec/reference/project/execution-plan.md, and a commit that changes a step changes its row too
+    - A change that adds or drops a project requirement updates openspec/reference/project/requirements.md in the same commit
+  design:
+    - Mark facts [v] checked (how and when) or [?] still to check (the task that checks it)
+  tasks:
+    - Every task states how it is verified; performance gates name the corpus and the counter
+    - Gates run in the environment at hand (now the development Mac against builder over ssh); other environments repeat them in a "Later environments" task group that blocks nothing
+    - Code is portable by default; Linux-only or macOS-only features are fast paths behind a platform layer (native-protocol D22, D23)
+    - Tasks never dictate the content of docstrings or code comments; design rationale stays in the change's design.md

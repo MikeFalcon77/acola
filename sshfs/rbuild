@@ -1,0 +1,55 @@
+#!/bin/sh
+# rbuild: run a build on a remote host against this tree, served over ssh stdin/stdout.
+# Usage: rbuild [-R] HOST [--] CMD...   |   rbuild --install HOST   |   rbuild --id
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+sftp_server=${RBUILD_SFTP_SERVER:-/usr/libexec/sftp-server}
+
+usage() {
+	echo "usage: rbuild [-R] HOST [--] CMD...  |  rbuild --install HOST  |  rbuild --id" >&2
+	exit 2
+}
+
+# Stable per-tree id: same remote path each run, so incremental builds work.
+root=$(pwd -P)
+id=$(basename "$root" | tr -c 'A-Za-z0-9._-\n' _)-$(printf '%s' "$root" | cksum | cut -d' ' -f1)
+
+if [ "${1-}" = --id ]; then
+	echo "$id"
+	exit 0
+fi
+
+if [ "${1-}" = --install ]; then
+	[ $# -eq 2 ] || usage
+	ssh "$2" 'mkdir -p ~/.rbuild/bin && cat >~/.rbuild/bin/rbuild-agent && chmod 755 ~/.rbuild/bin/rbuild-agent' \
+		<"$here/rbuild-agent"
+	echo "installed rbuild-agent on $2" >&2
+	exit 0
+fi
+
+ro=
+if [ "${1-}" = -R ]; then
+	ro=-R
+	shift
+fi
+[ $# -ge 2 ] || usage
+host=$1
+shift
+[ "$1" = -- ] && shift
+[ $# -ge 1 ] || usage
+
+# ssh needs CMD as one shell-quoted string.
+q=
+for a in "$@"; do
+	q="$q '$(printf '%s' "$a" | sed "s/'/'\\\\''/g")'"
+done
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkfifo "$tmp/f"
+
+# sftp-server reads from ssh's stdout (fifo) and writes to ssh's stdin (pipe).
+# The pipeline's status is ssh's, i.e. the build's.
+"$sftp_server" $ro -d "$root" <"$tmp/f" |
+	ssh -T -e none -o BatchMode=yes "$host" ".rbuild/bin/rbuild-agent '$id'$q" >"$tmp/f"

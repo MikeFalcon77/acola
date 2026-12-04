@@ -1,0 +1,113 @@
+#!/bin/sh
+# rbuild-agent ID CMD...: run CMD in the client's tree, which the client serves
+# as SFTP on our stdin/stdout. Only CMD's private mount namespace sees the tree.
+set -eu
+
+base=${RBUILD_HOME:-$HOME/.rbuild}
+
+if [ "${1-}" != --inner ]; then
+	[ $# -ge 2 ] || {
+		echo "usage: rbuild-agent ID CMD..." >&2
+		exit 2
+	}
+	case $1 in */* | .* | '') echo "rbuild-agent: bad id: $1" >&2 && exit 2 ;; esac
+	work=$base/work/$1
+	shift
+	mkdir -p "$work/src" "$work/scratch" "$work/run"
+	# Own PID namespace: once unshare dies, --kill-child kills the whole build.
+	exec 3<&0
+	unshare --user --map-root-user --mount --propagation private \
+		--pid --fork --kill-child --mount-proc \
+		sh "$0" --inner "$work" "$@" <&3 3<&- &
+	child=$!
+	exec 3<&- </dev/null
+	# sshfs does not exit when the client goes away; sshd does, which orphans us.
+	parent=$PPID
+	while [ -r "/proc/$child/stat" ] && ! grep -q '^[0-9]* ([^)]*) Z' "/proc/$child/stat"; do
+		if [ "$(ps -o ppid= -p $$ | tr -d ' ')" != "$parent" ]; then
+			kill -KILL "$child" 2>/dev/null || :
+			break
+		fi
+		sleep 0.5
+	done
+	rc=0
+	wait "$child" || rc=$?
+	exit "$rc"
+fi
+
+# Inside the namespaces: PID 1 and uid 0, mapped to the ssh user outside.
+work=$2
+shift 2
+src=$work/src
+run=$work/run
+mount -t tmpfs rbuild-run "$run"
+# Tools that read the home dir from passwd (Java's user.home) must get ours, not /root.
+awk -F: -v OFS=: -v h="$HOME" '$3 == 0 { $6 = h } 1' /etc/passwd >"$run/passwd"
+mount --bind "$run/passwd" /etc/passwd
+
+alive() {
+	[ -r "/proc/$1/stat" ] && ! grep -q '^[0-9]* ([^)]*) Z' "/proc/$1/stat"
+}
+
+# sshfs must stay in the foreground: daemonizing points stdin/stdout at /dev/null.
+# A background job's stdin is /dev/null too, so pass the SFTP pipe via fd 3.
+# idmap=user shows the client's files as ours (uid 0 here), so they are writable.
+exec 3<&0
+(
+	sshfs -f -o passive,idmap=user,kernel_cache,attr_timeout=600,entry_timeout=600 \
+		-o negative_timeout=600,dcache_timeout=600 rbuild: "$src" <&3 || :
+	# The connection dropped (client gone): kill everything else in the namespace.
+	[ -e "$run/done" ] || {
+		echo "rbuild-agent: SFTP connection closed, stopping the build" >&2
+		kill -KILL -1 2>/dev/null || :
+	}
+) &
+sshfs_pid=$!
+# Only sshfs talks SFTP from here on.
+exec 3<&- </dev/null >&2
+
+cleanup() {
+	: >"$run/done"
+	cd /
+	umount -R "$src" 2>/dev/null || umount -l "$src" 2>/dev/null || :
+	wait "$sshfs_pid" 2>/dev/null || :
+}
+trap cleanup EXIT
+
+i=0
+until mountpoint -q "$src"; do
+	alive "$sshfs_pid" || {
+		echo "rbuild-agent: sshfs failed" >&2
+		exit 1
+	}
+	i=$((i + 1))
+	[ "$i" -le 100 ] || {
+		echo "rbuild-agent: sshfs mount timed out" >&2
+		exit 1
+	}
+	sleep 0.1
+done
+
+# .rbuild-scratch: one relative path per line, kept on this host's disk.
+if [ -f "$src/.rbuild-scratch" ]; then
+	while IFS= read -r p || [ -n "$p" ]; do
+		case $p in '' | '#'*) continue ;; /* | *..*)
+			echo "rbuild-agent: skipping scratch path $p" >&2
+			continue
+			;;
+		esac
+		p=${p%/}
+		mkdir -p "$work/scratch/$p"
+		[ -d "$src/$p" ] || mkdir -p "$src/$p"
+		mount --bind "$work/scratch/$p" "$src/$p"
+	done <"$src/.rbuild-scratch"
+fi
+
+# Optional toolchain setup on this host (PATH, JAVA_HOME, CARGO_HOME…).
+# shellcheck disable=SC1091
+[ ! -r "$base/env" ] || . "$base/env"
+
+cd "$src"
+rc=0
+"$@" || rc=$?
+exit "$rc"

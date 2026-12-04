@@ -1,0 +1,33 @@
+# Tasks
+
+Needs native-protocol's M1 (`openspec/reference/project/execution-plan.md`, step S16); task 4.4
+also needs multi-tenant-server. Gates run now on builder from the development Mac; group 5
+repeats them elsewhere and blocks no step.
+
+## 1. Groundwork
+
+- [ ] 1.1 On builder, without changing anything: unprivileged user namespaces, subordinate ids for the user, and whether apt, dnf and apk run as root inside a user namespace over an unpacked image; record in design.md E3
+- [ ] 1.2 `.rbuild.toml` `[env]` and `.rbuild.lock` formats, resolution to an environment id; verify with tests that equal declarations give equal ids and that the lock pins every version
+
+## 2. Store and image provider
+
+- [ ] 2.1 The store (design.md E6): content ids, manifests, read-only files, one install per id under a lock, garbage collection; verify that two concurrent builds install once, and that a killed install leaves nothing a later build uses
+- [ ] 2.2 OCI images (E3): registry client, digest checks, unpacking without root, the build runtime in user, mount and PID namespaces, package layers; verify the "Headers from a package" and "Files outside the store" scenarios on builder
+
+## 3. Toolchains
+
+- [ ] 3.1 Installers (E4) for rustup, Go, Zig, Node, Temurin, Maven, Gradle, CMake, Ninja and Bootlin GCC, with checksums; verify the "First and second build" scenario for each, and that a corrupted download is refused
+
+## 4. Cross-compilation and use
+
+- [ ] 4.1 Targets (E5) for Rust, Go with cgo, CMake and Make; verify the "Rust for arm64 Linux" and "CMake with a toolchain file" scenarios
+- [ ] 4.2 Kernel and FreeBSD targets (E5): `ARCH`/`CROSS_COMPILE` and `LLVM=1`, LLVM for `make.py`; verify the "Kernel for arm64" scenario and tool-integration task 4.3's FreeBSD kernel with this environment
+- [ ] 4.3 npm native modules for another target; verify a project with one native module builds for aarch64, or record in design.md E5 why it cannot
+- [ ] 4.4 Servers (E7), after multi-tenant-server: the server's store, read-only to tenants, installs in their own session holder; verify the "Two tenants, one toolchain" scenario
+- [ ] 4.5 `rbuild env add`, `show`, `install`, `update` and `gc` (E8), the "cannot provide" messages (E2), and `native/examples/cross/`; verify the "Every example" and "Host that cannot provide a base" scenarios (the latter with a fake host description), and that `native/README.md`'s environment section runs as written
+- [ ] 4.6 Gate on builder: every cross example builds through rbuild from the development Mac; a second build of each installs nothing (counter: bytes downloaded by the host); record install times and store sizes in design.md
+
+## 5. Later environments (no step waits for these)
+
+- [ ] 5.1 Linux arm64 build host: images and toolchains for arm64 hosts; verify the gate's examples there
+- [ ] 5.2 FreeBSD and macOS build hosts: pkgsrc in an unprivileged prefix, toolchain installers, `targets`; verify the "Declared environment", "No root, nothing system-wide" and "Cross-compilation" requirements that the providers can meet there, and record E2's [?] facts

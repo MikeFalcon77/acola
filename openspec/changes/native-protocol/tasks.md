@@ -1,0 +1,108 @@
+# Tasks
+
+Milestones (design.md, Migration Plan): M1 = groups 1–5, M2 = group 6, M3/M4 = group 7,
+M5 = group 8, M6 = group 9. ssh comes first: groups 1–7 run over ssh only.
+Gates run now in the environment there is: the development Mac to builder over ssh. Other
+environments (modern machines, a LAN host, a many-core host, an open port, FreeBSD and macOS hosts,
+an arm64 host) repeat them in group 11 when they become available; group 11 blocks no milestone.
+When this change is archived, its open group-11 tasks move to
+`openspec/reference/project/open-tasks.md`.
+
+## 1. Groundwork and checks
+
+- [ ] 1.1 Create the `native/` Cargo workspace (`rbuild-proto`, `rbuild-link`, `rbuild-local`, `rbuild-remote`, `rbuild`) and the Linux build, with `aws-lc-rs` linked in: a static musl binary cross-built on the Mac, or failing that built on builder through `sshfs/rbuild`; verify `cargo build` on the Mac and that the Linux binary runs `rbuild --version` on builder; record the method in design.md D14
+- [ ] 1.2 With a minimal `fuser` file system inside the prototype's namespaces on builder, check: the kernel caches negative entries, replies can be deferred to other threads, notify inval entry/inode and notify store work, D10's init flags are accepted; measure the single dispatch thread's ops/s; record the results in design.md D10 ([v], or change the decision)
+- [ ] 1.3 Over `ssh -T builder`, measure the latency of small frames sent while bulk data is unacknowledged (Nagle), and the session channel window of builder's sshd; choose D4's mitigation if one is needed; record in design.md D4
+- [ ] 1.4 On the Mac, check FSEvents: history since an event id for a subtree with file-level events, behaviour after the history is purged, the volume UUID; check that APFS does not reuse inode numbers after a delete; check that the `notify` crate reports file-level events with inotify on Linux; record in design.md D3, D11 and D22
+- [ ] 1.5 Choose and pin the benchmark corpus in `native/bench/corpus.toml`: a C/C++ CMake project of 1,000–5,000 files, a Rust workspace with dependencies, a multi-module Maven project, a TypeScript project. Write `native/bench/run.sh`, which builds each on builder from a copy on the host's disk (lower bound) and through `sshfs/rbuild` (prototype); verify it prints both wall times per project; record the baseline table in design.md
+- [ ] 1.6 Cipher costs on the machines there are (the development Mac's row with Apple's ssh is measured): from the development Mac with an OpenSSL-based ssh if one is installed, send 64 MiB of random data to builder over ssh with `aes128-gcm@openssh.com`, `aes256-gcm@openssh.com` and `chacha20-poly1305@openssh.com`, and measure the CPU of ssh and sshd (handshake subtracted, as in design.md Context), and record the row in design.md D20's table with [v] numbers; the Apple Silicon and modern Intel rows are task 11.1
+
+## 2. Wire format (`rbuild-proto`)
+
+- [ ] 2.1 Frame header, varints, and encode/decode for every message in design.md "Messages"; verify with property tests for round trips (`cargo test -p rbuild-proto`)
+- [ ] 2.2 Decoder fuzz target; verify 10 minutes of `cargo fuzz run` without a crash, and that malformed frames give errors, not panics
+- [ ] 2.3 Version and capability negotiation in HELLO; verify with a test that incompatible versions end with an error naming both
+- [ ] 2.4 `native/docs/protocol.md`: frame layout, messages and priority classes; verify with a test that fails when a message type is missing from it
+
+## 3. Link (`rbuild-link`)
+
+- [ ] 3.1 Priority scheduler: classes C0–C5 and U0–U4, shortest first with aging within a class, round-robin by file, bulk frame cutting by D5's formula; verify with unit tests that a demand frame never waits behind more than one bulk frame
+- [ ] 3.2 Compression: a zstd stream per lane and direction with adaptive level, a Snappy-class fast codec (benchmark LZ4 and Snappy; keep the faster at a similar ratio), raw bypass, and D6's per-frame rule with codec speeds measured during the session; verify round trips with interleaved raw frames, and in the link simulator that frames go raw once the link outpaces the codec; measure ratios and speeds on corpus sources on the development Mac and builder (other machines: task 11.1), and record the codec and starting values in design.md D6
+- [ ] 3.3 ACK, RTT and rate estimation, pacing window and probing, plus an in-process link simulator (delay, rate, buffer, loss); verify that with saturating bulk the demand latency stays ≤ RTT + 2 bulk frames and throughput ≥ 90% of the simulated rate
+- [ ] 3.4 ssh launcher: own master socket, `ControlPersist=10m`, `Compression=no`, D20's cipher order (the host's effective `Ciphers` from `ssh -G`, the table from 1.6, the build host's AES flag remembered from HELLO), and the socket tuning chosen in 1.3; verify on builder that a second run reaches the agent's HELLO within 400 ms, that `--stats` names the cipher D20's table gives for the local machine, and that on a machine whose table puts AES-GCM first, a host whose ssh configuration allows only `chacha20-poly1305@openssh.com` and `aes256-gcm@openssh.com` gets `aes256-gcm@openssh.com`
+- [ ] 3.5 `rbuild bench-link HOST`: demand round trip under saturating bulk in both directions; verify on builder against the tree-transport scenarios (idle RTT + 20 ms, RTT ≤ 1.2 × idle, ≥ 90% of the ssh rate) and record the results in design.md
+
+## 4. Local tree server (`rbuild-local`)
+
+- [ ] 4.1 Platform layer (design.md D22) for macOS and Linux, and the node table on top of it: NodeRef ↔ path, (file id, birth time) identity, opens relative to the parent that follow no links, mount points shown as empty directories; verify with tests that include symlink and `..` escape attempts
+- [ ] 4.2 Directory listings: through the platform layer: `getattrlistbulk` on macOS, `getdents64` + `statx` on Linux, paged above 4096 entries with the wanted name first; verify with a test that both give identical listings of one tree
+- [ ] 4.3 Request executor pool for GETDIR, LOOKUP, GETATTR and READ (whole files and ranges) with version checks; verify with tests against a fake transport
+- [ ] 4.4 Result applier: journal in order, content to a temporary name then rename, modes and times, case collisions and other apply errors reported for exit 70; verify with tests on case-insensitive APFS and on a case-sensitive volume
+- [ ] 4.5 Tree identity (design.md D24): the tree registry, the tree root rule, ids kept across moves within a volume and taken over across volumes, the tree id in HELLO and the host's `~/.rbuild/work/<tree id>/`, expiry and `rbuild --forget`; verify the remote-build "Tree identity" scenarios
+
+## 5. Remote file system (`rbuild-remote`) and M1 gate
+
+- [ ] 5.1 `rbuild-agent` mounts `rbuild remote` in place of sshfs, keeping the namespace code in the script, behind the remote platform layer (design.md D23) with its Linux column; verify the isolation and cleanup checks of `sshfs/tests/smoke.sh` pass against it
+- [ ] 5.2 Node and listing state: whole-directory fetch, negative entries, kernel timeouts, deferred replies, in-flight coalescing; verify that 50 lookups (40 missing) in a new directory send one request, and 64 concurrent opens of one file send one
+- [ ] 5.3 Content store with a RAM cap and LRU, whole small files, 256 KiB chunks with sequential readahead; verify one request per small file, and an 8 MiB read on builder at ≥ 80% of the link rate
+- [ ] 5.4 Staging on the build host's disk, listings merged with the session's changes, journal, delayed and cancellable uploads, BLAKE3 skip for outputs ≥ 1 MiB, EXIT after the last upload, exit codes 70 and 255; verify that write-then-rename sends the content once, an unchanged 10 MiB output is not sent again, and a killed connection leaves only whole files
+- [ ] 5.5 Command, output and signals (design D21): RUN over ssh too, IO for stdout and stderr in class U1 with the 1 MiB read limit, EXIT after the last IO frame, SIGNAL with the kill 1 s later; verify the remote-build "Separate streams", "Output before the exit code" and "Output during uploads" scenarios over ssh, and the "Ctrl-C" scenario with a CMD that traps SIGINT and writes a marker file
+- [ ] 5.6 `--stats` counters (design D15) and `--trace-out`; verify the remote-build statistics scenario on `sshfs/examples`
+- [ ] 5.7 `native/tests/smoke.sh`: the 14 checks of `sshfs/tests/smoke.sh`, plus the remote-tree-view, tree-transport and result-writeback scenarios that need a live host; verify all pass on builder
+- [ ] 5.8 `native/README.md`: install, usage, `.rbuild-scratch`, `--stats`, limits; verify every command in it runs as written
+- [ ] 5.9 M1 gate: from the development Mac to builder, `native/bench/run.sh` shows the native version faster than `sshfs/rbuild` on every corpus project, cold (counter: wall time), with `native/tests/smoke.sh` passing (project-requirements task 1.4); record the table in design.md (modern machines: task 11.2)
+
+## 6. Remote metadata cache (M2)
+
+- [ ] 6.1 Encrypted per-tree store on the build host (AES-128-GCM, or ChaCha20-Poly1305 per D11), key sent in HELLO, size caps, discard on read or decrypt errors; verify that a known name cannot be found in the cache files, that a cache written with either cipher is read back, and that a truncated cache is discarded with a warning
+- [ ] 6.2 Journal token per host and tree on the local side; CACHE_DELTA from the platform's journal (FSEvents on macOS) in the first flight; token mismatch handling; verify that an edit, an addition, a deletion and a directory rename between runs are all seen, and that the build starts within setup plus half a round trip
+- [ ] 6.3 Live watcher (FSEvents on macOS, `notify` on Linux) → INVAL → invalidation of the cache and the kernel's caches, and a VALIDATE of the subtree when the watcher overflows; verify that a local edit during a build is visible on the build host within 2 s, on macOS and on Linux
+- [ ] 6.4 Background write of learned metadata, commit with the token, confirmation in EXIT; verify that a killed session, then a local edit, then a new run sees the edit
+- [ ] 6.5 Local Linux: VALIDATE bulk check; verify on a Linux checkout that an edit between runs is seen and the check shows in the statistics
+- [ ] 6.6 Kept outputs (design.md D25): encrypted output store per tree, NodeRef and version in APPLIED, reads served from it while the local file is unchanged, caps and `keep_outputs`; verify the result-writeback "Kept outputs" scenarios, and record the default caps from the corpus's output sizes
+- [ ] 6.7 M2 gate, from the development Mac to builder: on every corpus project, a second unchanged run sends no directory requests for directories the first run used, and an incremental build after one edited source sends no output content back down (counters: directory requests, bytes down); record in design.md
+
+## 7. Predictive push (M3, M4)
+
+- [ ] 7.1 TOUCH hints and the local trace store (paths, relative times, counts; last 3 merged; keyed by argv and working directory); verify that trace files hold no content and that merging keeps first-touch order
+- [ ] 7.2 PLAN, HAVE, PROMOTE and DECLINE; verify that an item the remote holds is not sent, and that a queued item the build requests is sent once at demand priority
+- [ ] 7.3 Trace replay: alignment τ, horizon H, order within the horizon. M3 gate: on every corpus project, a repeated run with metadata cached and no content on the host pushes ≥ 80% of the files it reads before their first read; record stall time against M2 in design.md
+- [ ] 7.4 Changed files first after CACHE_DELTA; verify that 3 edited files are pushed before any other predicted content
+- [ ] 7.5 Structure predictors: subdirectory listings, same-extension siblings, idle breadth; gate: on a first build without a trace, directory misses are at most half of M1's on every corpus project
+- [ ] 7.6 Reference scanners: C/C++ includes using the observed search order first, then Rust `mod`, Java/Kotlin and Go imports, TS/JS relative imports and build manifests; verify for each language on its corpus project that misses drop against 7.5
+- [ ] 7.7 Precision per source, demotion to C5, waste cap, stop while the content store is full; verify that a diverging build keeps unused pushed bytes within 30%
+
+## 8. Socket transports, trusted mode and LAN profile (M5)
+
+- [ ] 8.1 Listener (design D17): `rbuild-agent --listen` as a systemd user unit or by hand, its key, `allowed_keys`, one session per connection with the kill on disconnect, commands started as sshd starts them; `rbuild --key-gen`, `rbuild --trust`, and `rbuild --pair HOST` over ssh once; verify the "Unknown client", "Wrong listener key" and "Environment" scenarios on a host whose port is reachable, and record the environment comparison in design.md D17
+- [ ] 8.2 `tcp`: TLS 1.3 with both keys checked and D17's suite choice, D16's socket options, RTT and window from the kernel, lanes with the lane token, no ssh; verify the remote-build "Socket transport" scenario and the native smoke suite with `--transport tcp` to the listener on builder through an ssh-forwarded port (builder's ports are closed); record macOS socket-option support in design.md D16 and TLS cost per GB on the development Mac in D20. "Direct TCP without ssh" on an open port is task 11.3
+- [ ] 8.3 Versions on every DIR, ATTR and DATA; data older than an INVAL is dropped; verify with a test that reorders frames across two lanes while a file is edited mid-transfer
+- [ ] 8.4 `tcp-plain` with `--trusted` and a per-host `trusted = true`, keys checked with CONNECT and AUTH; never chosen by `auto` otherwise; verify that `auto` with an untrusted LAN host picks `tcp`, that the warning is printed once per host, and that a client whose key was not added is refused
+- [ ] 8.5 `auto`: the listener when the host's settings name one, connect timeout 1 s or 3 × the last RTT, fallback to ssh remembered per host for a day, never after a key mismatch; verify the "No listener configured" scenario on builder and the "Listener not answering" scenario
+- [ ] 8.6 LAN profile (D18): selection by RTT and rate or `--profile lan`, write and reply fast paths, in-memory listings on the local side, larger whole-file and readahead limits, `--busy-poll`; verify with `--profile lan` against builder that the smoke suite passes and the fast paths are taken (statistics); the LAN gate is task 11.4
+- [ ] 8.7 Zero copy for raw DATA frames in `tcp-plain` (sendfile on the local side); verify with tests that zero-copy and copied frames give the same bytes; CPU per GB on a LAN is task 11.4
+- [ ] 8.8 Add transports, the listener's setup (systemd user unit, keys, `--pair`), `--trusted`, `--profile` and `--busy-poll` to `native/README.md`; verify the commands run as written
+
+## 9. Scale-out (M6, only where the gates call for it)
+
+- [ ] 9.1 On builder, measure FUSE dispatch ops/s with `make -j$(nproc)` on the C/C++ project as the 2-CPU baseline, and add cloned `/dev/fuse` queues per CPU behind a setting; verify with tests that results are the same with one queue and with two. Saturation on a many-core host is task 11.5
+- [ ] 9.2 Passthrough for fully fetched files and staged outputs, and FUSE over io_uring, on kernels that support them; verify that read and mmap rates of a large file match the host's own disk, on builder (LAN latency: task 11.4)
+- [ ] 9.3 Lanes: verify that `--lanes 4` over ssh and over `tcp` gives results identical to one lane, and a higher rate on a link where one stream is the limit
+- [ ] 9.4 QUIC decision (D16): run `rbuild bench-link --transport tcp` between two network namespaces on builder with 1% emulated loss (netem, no root), and over ssh to builder; where demand round trips under bulk exceed the idle RTT + 20 ms, prototype `quic` (a stream per priority class, DATAGRAM frames for hints, BBR) on a sans-I/O library and run the same measurement; record the results and the decision in design.md D16, and open a follow-up change for `quic` if it stays within the idle RTT + 20 ms where `tcp` does not
+
+- [ ] 9.5 overlayfs against staging (design.md D23): on builder, a write-heavy corpus build (the Rust workspace, cold) with rbuild's staging plus passthrough and with an overlayfs upper layer on the host's disk over rbuild's mount; check directory renames without `redirect_dir`, and appends to large files; record wall time and the findings in D23, and make overlayfs an opt-in Linux fast path only if it is faster with no failures
+
+## 10. Integration
+
+- [ ] 10.1 `rbuild --install HOST` installs the Linux binary and the agent; verify on a fresh account on builder
+- [ ] 10.2 Compare the native version and `sshfs/` on the corpus (cold, warm, incremental) from the development Mac to builder in `native/README.md`, and settle the future of `sshfs/` per design.md Migration Plan
+
+## 11. Later environments (no milestone waits for these)
+
+- [ ] 11.1 Modern machines' rows: from an Apple Silicon Mac and a modern Intel machine, task 1.6's cipher costs and task 3.2's codec ratios and speeds; record them with [v] in design.md D20 and D6, and set the class defaults from them
+- [ ] 11.2 Gates from modern machines: tasks 5.9, 6.7, 7.3 and 7.5 from an Apple Silicon Mac and a modern Intel machine to builder; verify each gate holds and record the tables in design.md
+- [ ] 11.3 Direct sockets on a host with an open port: verify the tree-transport "Direct TCP without ssh" scenario, measure D17's start cost and task 9.4's `tcp` round trips over the real port; record in D16 and D17
+- [ ] 11.4 LAN host: verify that a directory miss completes within the TCP round trip plus 200 µs from a modern machine (task 8.6), that zero copy lowers CPU per GB (task 8.7), and record per-message costs, ssh's and sshd's CPU per GB at LAN rates, and task 9.2's per-request latency in D18; add WAN and LAN columns to task 10.2's comparison
+- [ ] 11.5 Many-core host: measure FUSE dispatch saturation with `make -j$(nproc)` on the C/C++ project; if one queue saturates, turn cloned queues on by default and verify that ops/s grows with workers
+- [ ] 11.6 FreeBSD and macOS build hosts: host binaries for both, D23's columns (`fusefs` with `vfs.usermount`, macFUSE's FSKit backend or FUSE-T, the reaper, descendant tracking, invalidation support), `rbuild --install` by `uname -sm`; verify the smoke suite and task 5.9's comparison on each, and record D23's [?] facts
+- [ ] 11.7 Other clients and hosts: the Linux client (x86-64, arm64) and a Linux arm64 build host; verify the smoke suite and task 5.9's comparison on each (project-requirements task 1.5)
