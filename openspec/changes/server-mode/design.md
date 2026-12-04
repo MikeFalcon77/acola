@@ -199,8 +199,8 @@ the specs state what each backend must guarantee. No backend needs root.
 2. Access: ssh bridge and forwarding, client keys, direct TLS.
 3. Limits, queue and drain.
 4. Metrics.
-5. Gate (tasks 5.1 and 5.2) on a Linux build host.
-6. Later environments: FreeBSD and macOS backends (D7), the load gate on a many-core host.
+5. Gate (tasks 5.1 to 5.3) on a Linux build host and a many-core one.
+6. Later environments: FreeBSD and macOS backends (D7).
 
 ## Open Questions
 

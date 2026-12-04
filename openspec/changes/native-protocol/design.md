@@ -313,7 +313,7 @@ Remote → local:
   later did not hold up a lookup in the same directory meanwhile (under 0.4 ms, with parallel
   dirops) [v].
 - One dispatch thread at first, `fuser`'s `Config::n_threads` and cloned descriptors
-  (`FUSE_DEV_IOC_CLONE`, D14) when a build saturates it (tasks 9.1, 11.5). Trivial GETATTRs
+  (`FUSE_DEV_IOC_CLONE`, D14) when a build saturates it (tasks 9.1, 9.9). Trivial GETATTRs
   (`fstat` with attribute timeout 0) from N client threads, all options on, as an upper bound for
   real requests [v]: the 2-CPU host 42k/s (N = 1), 71k/s (2), 171k/s (4, the thread at 87% of a core);
   the many-core host 216k/s (1), 420k/s (2), then 290k–330k/s up to N = 64 with the thread at
@@ -472,7 +472,7 @@ Scheduling:
   revision only until a release has it (task 9.2).
 - The 2-CPU host [v] (`/etc/os-release`, `uname`, `/boot/config-*`, 2026-12-04): Ubuntu 22.04.5 LTS,
   kernel 6.8.0-1053-aws, no `CONFIG_FUSE_IO_URING` (6.14+), io_uring enabled
-  (`kernel.io_uring_disabled` 0). io_uring for FUSE is tested on a newer host (task 11.9's).
+  (`kernel.io_uring_disabled` 0). io_uring for FUSE is tested on a newer host (task 9.10's).
 - Crates: `fuser` [v] (task 1.2, D10). To confirm: `zstd`, `aws-lc-rs` (the cache's ciphers, and
   rustls's provider in D17), `blake3`, `nix`, an embedded store for the cache (`redb` [?]),
   `inotify` (Linux), `notify` (Windows) and FSEvents bindings (D22) [?].
@@ -482,7 +482,7 @@ Scheduling:
   (`native/scripts/build-linux.sh`, Docker Desktop's Linux VM) [v] (task 1.1, 2026-12-04: 2 min 17 s
   cold, a 581 KB static-pie binary with aws-lc-rs that runs on the 2-CPU host and on
   the many-core host). The 2-CPU host's own Rust (1.75) is too old for the workspace (edition 2024). FreeBSD and macOS
-  binaries later (task 11.6). One-off checks are standalone Cargo projects under
+  binaries later (task 11.3). One-off checks are standalone Cargo projects under
   `native/checks/` (own `[workspace]`), built the same way by `native/checks/build.sh NAME`.
   `acola --install HOST` picks the binary by the host's `uname -sm` and copies it.
 
@@ -590,7 +590,7 @@ when the round trip is under 2 ms and the rate at least 50 MB/s, or with `--prof
   QUIC.
 - On ssh, when no socket is allowed, the cipher matters most (D20): on the Intel Mac client,
   ChaCha20-Poly1305 alone held Apple's ssh near 88 MB/s per core [v]. ssh's and sshd's CPU per GB
-  at LAN rates, from modern machines [?] task 11.4.
+  at LAN rates, from modern machines [?] task 8.11.
 - No hand-offs: when nothing is queued, the thread that makes a frame writes it itself, and the
   socket reader answers the waiting FUSE request itself. A thread wake-up costs about 5–20 µs [?],
   a LAN round trip about 100–500 µs.
@@ -729,11 +729,11 @@ has is a fast path behind this layer, never something the protocol depends on.
 
 | Part | Linux (now) | FreeBSD (later) | macOS (later) |
 |---|---|---|---|
-| FUSE | kernel FUSE, mounted in a user namespace (4.18+) | `fusefs`, `vfs.usermount=1` and access to `/dev/fuse` [?] task 11.6 | macFUSE with its FSKit backend (no kernel extension) or FUSE-T [?] task 11.6 |
+| FUSE | kernel FUSE, mounted in a user namespace (4.18+) | `fusefs`, `vfs.usermount=1` and access to `/dev/fuse` [?] task 11.3 | macFUSE with its FSKit backend (no kernel extension) or FUSE-T [?] task 11.3 |
 | Tree visible to | the build only (mount namespace) | the build's user (no `allow_other`) | the build's user (no `allow_other`) |
 | Mount path | `~/.acola/work/<tree id>/src` (D24) | same | same |
 | Scratch directories | bind mounts in the namespace | served by acola's file system from the host's disk | as FreeBSD |
-| Ending every process | PID namespace | `procctl(PROC_REAP_ACQUIRE)`, then `PROC_REAP_KILL` | process group, and descendants tracked from the agent [?] task 11.6 |
+| Ending every process | PID namespace | `procctl(PROC_REAP_ACQUIRE)`, then `PROC_REAP_KILL` | process group, and descendants tracked from the agent [?] task 11.3 |
 | Fast paths | passthrough, FUSE over io_uring, cloned queues (D10, group 9) | none yet | none yet |
 | Memory pressure (persistent mode) | `/proc/pressure/memory` | `vm.stats` | `kern.memorystatus_level` |
 | Swap check (project-requirements P4) | `/proc/swaps`, dm-crypt | `swapinfo`, `.eli` devices | swap is encrypted by default [?] |
@@ -901,7 +901,7 @@ In order of what they remove, all without root:
 | Long entry and attribute timeouts with invalidation, negative entries (D10) | repeated `lookup`, `stat` | every FUSE |
 | READDIRPLUS with long timeouts: one listing fills the kernel's entries and attributes for a whole directory | the first `lookup` and `stat` of each listed name | Linux, FreeBSD [?] task 9.6 |
 | Notify store (D10): pushed content goes straight into the page cache | the first `read` of pushed files | Linux [v] task 1.2 |
-| `FOPEN_KEEP_CACHE`, `FOPEN_CACHE_DIR`, writeback cache | reads after open, `readdir`, small writes | Linux; macFUSE in part [?] task 11.6 |
+| `FOPEN_KEEP_CACHE`, `FOPEN_CACHE_DIR`, writeback cache | reads after open, `readdir`, small writes | Linux; macFUSE in part [?] task 11.3 |
 | Passthrough: an open file is backed by a file in tmpfs or staging, read and written by the kernel directly | every `read`, `write` and `mmap` of an open file | Linux 6.9+ (task 9.2) |
 | FUSE over io_uring: requests through shared rings, one queue per CPU | the system call per request, wake-ups | Linux 6.14+ with the `fuse` module's `enable_uring` set by root; not in `fuser` (D14) (task 9.2) |
 | `splice` on `/dev/fuse` (`FUSE_SPLICE_READ`, `SPLICE_WRITE`, `SPLICE_MOVE`): write data and read replies pass through a pipe as page references | the copy of each read and write body through the agent's buffers | Linux; `fuser` support [?] task 9.2; pays off only for large bodies, so not for files passthrough already serves |
@@ -912,14 +912,14 @@ In order of what they remove, all without root:
   is a real share of the build.
 - On the data path, `splice` and `sendfile` carry only raw frames acola does not compress, hash
   or encrypt in user space (D18's zero copy; never over ssh or rustls), on Linux behind D22; task
-  11.4 measures them.
+  8.11 measures them.
 
 Without any user-space hop, considered (each needs root, so a host where the user has root, never
 an ordinary account):
 
 | Alternative | How it works | Against |
 |---|---|---|
-| fanotify pre-content events on a real file system (the "HSM" hooks) | the agent lays the tree out on ext4, XFS or tmpfs with empty placeholder files; the first access to a file blocks until the agent fills it; afterwards the kernel serves it natively | Linux 6.14+ [?] task 11.9; needs `CAP_SYS_ADMIN`; names must all exist up front (no hook for lookups), so the whole listing comes first, which D2 avoids; content lands on disk unless the file system is tmpfs |
+| fanotify pre-content events on a real file system (the "HSM" hooks) | the agent lays the tree out on ext4, XFS or tmpfs with empty placeholder files; the first access to a file blocks until the agent fills it; afterwards the kernel serves it natively | Linux 6.14+ [?] task 9.10; needs `CAP_SYS_ADMIN`; names must all exist up front (no hook for lookups), so the whole listing comes first, which D2 avoids; content lands on disk unless the file system is tmpfs |
 | EROFS over fscache on demand (Nydus's path) | acola writes an EROFS metadata image of the tree; data blobs are fetched by the agent on demand through cachefiles; the kernel serves everything from the page cache | root; one image per snapshot of the tree, so local edits mean a new image or an overlay on top; cachefiles keeps data on disk (encrypt or tmpfs) |
 | composefs (EROFS metadata, overlayfs, content-addressed backing files) | the tree as an image whose files point to content files fetched by id | root for EROFS mounts [?]; content files must be present before a file opens, so no lazy loading without fanotify |
 | ublk with a file-system image | a block device served by the agent over io_uring, with EROFS or ext4 on it; the kernel's file-system code does all metadata work, only missing blocks reach the agent | root to mount; the tree must be laid out as an image first |
@@ -931,7 +931,7 @@ A custom kernel file system removes FUSE's generic protocol and lets acola decid
 kernel caches ahead of requests, which FUSE's notify messages do only in part. It is the most
 work and the most risk, so it is worth it only for a fleet of hosts acola's operator controls,
 and only if task 9.6 shows the user-space share is large after the first table's techniques.
-Task 11.10 prototypes the miss path (lookups and reads through a ring) to measure the gain.
+Task 9.11 prototypes the miss path (lookups and reads through a ring) to measure the gain.
 
 Purely in user space, with no kernel file system at all (no root):
 
@@ -1009,14 +1009,14 @@ Ceph and 9p do, so the miss path could stay in the kernel:
   per lookup and per open (NFSv4 compounds help only in part), no prediction or push, root to
   mount on the host, and a server exported from the user's machine.
 - Verdict: only for a LAN with direct sockets, and only after the polling variant has been
-  measured; task 11.10 adds a kTLS lane to the `acolafs` prototype to compare the two.
+  measured; task 9.11 adds a kTLS lane to the `acolafs` prototype to compare the two.
 
 - Verdict for now: FUSE with the techniques of the first table, everywhere; seccomp interception
-  and a custom kernel module only if tasks 9.7 and 11.10 show a clear gain; the `LD_PRELOAD` fast
+  and a custom kernel module only if tasks 9.7 and 9.11 show a clear gain; the `LD_PRELOAD` fast
   path if task 9.8 shows one on dynamic toolchains, on every host system. fanotify pre-content
   on tmpfs is the strongest candidate for servers with root: placeholders cost nothing on tmpfs,
   content stays in RAM, and the metadata cache makes the up-front listing cheap on warm starts.
-  Task 11.9 prototypes it on a host with root and a 6.14+ kernel, and compares it with FUSE on the
+  Task 9.10 prototypes it on a host with root and a 6.14+ kernel, and compares it with FUSE on the
   corpus.
 
 ## Messages
@@ -1083,7 +1083,7 @@ Remote → local:
 - [A watcher that drops events: inotify out of watches or queue, a full ReadDirectoryChangesW
   buffer] → on macOS history from the last id; elsewhere VALIDATE of the tree (D22).
 - [One FUSE dispatch thread saturates on many-core hosts] → seen with trivial requests (task 1.2,
-  D10); cloned queues (tasks 9.1, 11.5).
+  D10); cloned queues (tasks 9.1, 9.9).
 - [Nagle on non-tty ssh sessions] → not seen on either host (task 1.3); sockets acola owns set
   TCP_NODELAY.
 - [Remote RAM on small hosts (the 2-CPU host: 7 GiB)] → content store cap; pushes stop when it is full.
@@ -1129,8 +1129,7 @@ ssh comes first: M1–M4 make the ssh path fast, and direct sockets follow in M5
 
 ## Open Questions
 
-- Which LAN host runs the LAN-profile gate later (task 11.4)?
-- Which FreeBSD and macOS build hosts, for D23's other columns (task 11.6)?
+- Which FreeBSD and macOS build hosts, for D23's other columns (task 11.3)?
 - Which Apple Silicon Mac and which modern Intel machine run the local-side measurements (tasks 1.6
   and 3.2) and the performance gates?
 - Socket modes on a host that opens only port 22 need one inbound port (security group or host

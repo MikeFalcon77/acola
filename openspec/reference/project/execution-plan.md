@@ -22,15 +22,14 @@ specs are read, not documents. So the order lives here, in `openspec/reference/`
 - Gates run in the environment at hand: now an older Intel Mac client against a Linux build host
   over a WAN link and ssh, where acola must be faster than `sshfs/acola`; `openspec/config.yaml`
   maps these kinds to what is available. Each change has a "Later environments" group (modern
-  machines, an open port, a LAN, more cores, other clients and hosts) that repeats its gates when
-  those exist; it blocks no step (see "Later environments" below).
+  machines, other systems and architectures, a fleet) that repeats its gates when those exist; it blocks no step (see "Later environments" below).
 - Nothing is installed on a build host without asking the user. "From the user" lists what a step
   waits for; a step waiting on it never holds up the ssh path.
 - A change's proposal names its steps here. A commit that changes a step changes its row too.
 - No status column: progress is the change's `tasks.md`. Rows name their change; once a change is
   archived, its row names the archive.
 - A change is archived when its last task is done, so the main specs state only what is built.
-  native-protocol spans M1–M6 and is archived after its task 10.2. Open later-environment tasks
+  native-protocol spans M1–M6 and is archived after its task 10.3. Open later-environment tasks
   of an archived change move to `open-tasks.md` next to this file. To get a milestone into the main
   specs sooner, split its requirements into a change of its own when the milestone starts.
 
@@ -42,14 +41,14 @@ specs are read, not documents. So the order lives here, in `openspec/reference/`
 | M2 | Metadata cache and kept outputs: warm and incremental builds | S6 | 6.7 |
 | M3 | Trace-driven push | S7 (7.1–7.3) | 7.3 |
 | M4 | Changed-file, structure and reference predictors | S7 (7.4–7.7) | 7.5 |
-| M5 | Sockets without ssh, trusted mode, LAN profile, forwarded ports | S8 | 8.1–8.6 and 8.8 |
-| M6 | Scale-out where measured, overlayfs and `LD_PRELOAD` decisions, QUIC decision | S9 | 9.1–9.8 |
-| Native default | acola replaces the prototype; native-protocol archived | S10 | 10.2 |
+| M5 | Sockets without ssh, trusted mode, LAN profile, forwarded ports | S8 | 8.1–8.6, 8.8 and 8.10–8.12 |
+| M6 | Scale-out where measured, overlayfs and `LD_PRELOAD` decisions, QUIC decision | S9 | 9.1–9.11 |
+| Native default | acola replaces the prototype; native-protocol archived | S10 | 10.3 |
 | Persistent mode | local daemon, long-lived remote sessions | S11 | persistent-mode 5.2 |
-| Server mode | several isolated clients of one user on a host | S12 | server-mode 5.1, 5.2 |
+| Server mode | several isolated clients of one user on a host | S12 | server-mode 5.1–5.3 |
 | Cluster mode | coordinator and fleet | S13 | cluster-mode 4.2 |
 | Windows client | acola from Windows 11 | S14 | windows-client 3.1, 4.1 |
-| Tools | presets, shims, checks and scans, kernel and FreeBSD builds | S15 | tool-integration 3.4, 4.2, 4.3 |
+| Tools | presets, shims, checks and scans, kernel and FreeBSD builds | S15 | tool-integration 3.4, 4.2, 4.3, 4.5 |
 | Environments | images, packages, toolchains, cross targets | S16 | build-environments 4.6 |
 | Container hosts | Docker, Podman and Kubernetes builders started on demand | S17 | container-hosts 4.2 |
 
@@ -65,14 +64,14 @@ specs are read, not documents. So the order lives here, in `openspec/reference/`
 | S5 | Remote file system behind the remote platform layer (Linux); command, output and signals (M1) | native-protocol 5.1–5.9 | S3, S4 | the smoke suite with native acola (5.7) | 5.9: faster than `sshfs/` on every corpus project | — |
 | S6 | Metadata cache and kept outputs (M2) | native-protocol 6.1–6.7 | S5 | the smoke suite, run twice (the second warm) | 6.7 | — |
 | S7 | Predictive push (M3, M4) | native-protocol 7.1–7.7 | S6 | the smoke suite with push on; 7.1, 7.2, 7.4, 7.6, 7.7's tests | 7.3 (M3) and 7.5 | — |
-| S8 | Sockets without ssh, trusted mode, LAN profile (M5) | native-protocol 8.1–8.9 | S5 | 8.1–8.6 and 8.8 over an ssh-forwarded port to a Linux build host; the smoke suite over `tcp` | — | — |
-| S9 | Scale-out where gates call for it, overlayfs check, `LD_PRELOAD` fast path, QUIC decision (M6) | native-protocol 9.1–9.8 | S5; 9.3 and 9.4 also S8 | the smoke suite with each fast path on | 9.1–9.8's measurements on a 2-CPU and a many-core Linux build host | — |
-| S10 | Integration: native by default, the future of `sshfs/` | native-protocol 10.1–10.2 | S7 | the smoke suite with native acola as the default | 10.2, then native-protocol is archived | — |
+| S8 | Sockets without ssh, trusted mode, LAN profile (M5) | native-protocol 8.1–8.12 | S5 | 8.1–8.6 and 8.8 over an ssh-forwarded port to a Linux build host; 8.10 and 8.12 over a LAN link to a build host with an open port and to a KubeVirt VM; the smoke suite over `tcp` | 8.11 (LAN) | — |
+| S9 | Scale-out where gates call for it, overlayfs check, `LD_PRELOAD` fast path, QUIC decision (M6) | native-protocol 9.1–9.11 | S5; 9.3 and 9.4 also S8 | the smoke suite with each fast path on | 9.1–9.11's measurements on a 2-CPU and a many-core Linux build host, 9.10 and 9.11 on one with root | — |
+| S10 | Integration: native by default, the future of `sshfs/` | native-protocol 10.1–10.3 | S7 | the smoke suite with native acola as the default | 10.3, then native-protocol is archived | — |
 | S11 | Persistent mode | persistent-mode 1.1–5.2 | S7; 4.3 also S8 | the smoke suite through the daemon | 5.2 | the JVM build tool and project (1.1) |
-| S12 | Server mode: several isolated clients of one user (Linux backend) | server-mode 1.1–5.2 | S11; 3.2 also S8 | 5.1 (isolation), the smoke suite through the server | 5.2 (load) | lingering and cgroup delegation on the Linux build host, if task 1.1 finds them missing |
+| S12 | Server mode: several isolated clients of one user (Linux backend) | server-mode 1.1–5.3 | S11; 3.2 also S8 | 5.1 (isolation), the smoke suite through the server | 5.2 and 5.3 (load) | lingering and cgroup delegation on the Linux build host, if task 1.1 finds them missing |
 | S13 | Cluster mode | cluster-mode 1.1–4.2 | S12 | the smoke suite through the coordinator, on two servers on one Linux build host | 4.2 | — |
 | S14 | Windows client | windows-client 1.1–4.2 | S5; 4.1 also S11 | the smoke suite from Windows 11 | 3.1's corpus comparison, and 4.1 for persistent mode | a Windows 11 machine; until then the step waits, and blocks nothing |
-| S15 | Tool integration: presets, shims, persistent scratch, scratch stores, checks and scans, kernel and FreeBSD builds | tool-integration 1.1–4.4 | S5; group 4 also S7 and S16's task 2.2 | every example builds through acola and its shim (3.4) | 3.4's timing of the corpus's checks; 4.2 and 4.3 for large trees | a Linux kernel and a FreeBSD src checkout on a case-sensitive local volume |
+| S15 | Tool integration: presets, shims, persistent scratch, scratch stores, checks and scans, kernel and FreeBSD builds | tool-integration 1.1–4.5 | S5; group 4 also S7 and S16's task 2.2 | every example builds through acola and its shim (3.4) | 3.4's timing of the corpus's checks; 4.2 and 4.3 for large trees | a Linux kernel and a FreeBSD src checkout on a case-sensitive local volume |
 | S16 | Build environments: images, packages, toolchains, cross targets | build-environments 1.1–4.6 | S5; 4.4 also S12 | every cross example builds through acola (4.6) | — | — |
 | S17 | Container hosts: Docker, Podman and Kubernetes builders on demand | container-hosts 1.1–4.2 | S5; 4.1 also S16's E1 | the smoke suite through each launcher (4.2) | — | a cluster and namespace for group 3, and whether its pods can get `/dev/fuse` |
 | X | Checks across modes, and the README | project-requirements 1.1–2.1 | at the gates below | below | 1.4 (older profile) | — |
@@ -98,14 +97,9 @@ a task here starts when its environment exists, which the user provides.
 
 | Environment | Tasks |
 |---|---|
-| Apple Silicon Mac, modern Intel machine | native-protocol 11.1, 11.2; persistent-mode 6.1; tool-integration 5.3 |
-| A build host with an open port | native-protocol 11.3; persistent-mode 6.2 |
-| A LAN host | native-protocol 11.4 |
-| A many-core host | native-protocol 11.5; server-mode 6.1; tool-integration 5.1, 5.4 |
-| FreeBSD and macOS build hosts | native-protocol 11.6; persistent-mode 6.3; server-mode 6.2, 6.3; tool-integration 5.2; build-environments 5.2 |
-| A KubeVirt VM | native-protocol 11.8 |
-| A host with root and Linux 6.14+ | native-protocol 11.9, 11.10 |
-| Linux client, Linux arm64 build host | native-protocol 11.7; build-environments 5.1 |
+| Apple Silicon Mac, modern Intel machine | native-protocol 11.1, 11.2; persistent-mode 6.1; tool-integration 5.2 |
+| FreeBSD and macOS build hosts | native-protocol 11.3; persistent-mode 6.2; server-mode 6.1, 6.2; tool-integration 5.1; build-environments 5.2 |
+| Linux arm64 client and build host | native-protocol 11.4; build-environments 5.1 |
 | A fleet of three hosts | cluster-mode 5.1 |
 | Windows 11 machine | windows-client (step S14) |
 | All of the above, pair by pair | project-requirements 1.5 |

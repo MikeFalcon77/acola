@@ -119,7 +119,7 @@ setting `scratch_store` per host or tree picks the store:
 | Store | Who can read it | Kept between sessions | Cost |
 |---|---|---|---|
 | `disk` (default) | the user; root; anyone with the disk, its backups or snapshots | yes | none |
-| `encrypted` | the user and root, only while a session of the tree runs; ciphertext at rest | yes | the file system's inline encryption, a few percent of CPU (est.) [?] task 5.4 |
+| `encrypted` | the user and root, only while a session of the tree runs; ciphertext at rest | yes | the file system's inline encryption, a few percent of CPU (est.) [?] task 2.5 |
 | `tmpfs` | the session's processes and root, while the session runs; gone after | no: incremental builds start cold | RAM (a Rust `target/` reaches several GiB), counted against the session's memory limit |
 
 - `encrypted` on Linux uses fscrypt (ext4 and f2fs) with a v2 policy on the tree's scratch root.
@@ -130,7 +130,7 @@ setting `scratch_store` per host or tree picks the store:
   (persistent-mode D9), so an edit-build loop keeps the scratch cache warm. File
   contents and names are then ciphertext on disk. It needs the file system's `encrypt` feature,
   which root turns on once (`tune2fs -O encrypt`); `acola --explain` names that step when it is
-  missing. XFS and btrfs have no fscrypt [?] task 5.4 (the 2-CPU host below has only ext4 mounted).
+  missing. XFS and btrfs have no fscrypt [?] task 2.5 (the 2-CPU host below has only ext4 mounted).
 - [v] A 2-CPU Ubuntu 22.04 build host (kernel 6.8), 2026-12-04, read-only (task 1.3): the root file system, which holds `/home` and
   `/tmp`, is ext4 (`findmnt`); the kernel (Ubuntu 22.04's 6.8,
   `CONFIG_FS_ENCRYPTION=y`) supports fscrypt (`/sys/fs/ext4/features/encryption` reads
@@ -143,7 +143,7 @@ setting `scratch_store` per host or tree picks the store:
 - On macOS hosts, `encrypted` is an encrypted sparse disk image (`hdiutil create -encryption`,
   attached by the user without root) with the key passed on standard input. On FreeBSD, a ZFS
   dataset with native encryption, if root has delegated `create`, `mount` and `load-key` to the
-  user (`zfs allow`) [?] task 5.2.
+  user (`zfs allow`) [?] task 5.1.
 - No store that acola can make hides files from root on the same host: root can read the build's
   memory, enter its namespaces and read the key from the kernel's keyring while the session runs.
   Hiding a build from the host's root and hypervisor takes a confidential VM (AMD SEV-SNP, Intel

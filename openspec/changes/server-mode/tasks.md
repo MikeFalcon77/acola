@@ -31,9 +31,9 @@ from an older Intel Mac client (`openspec/config.yaml` maps these kinds to what 
 
 - [ ] 5.1 Isolation: run project-requirements tasks 1.1 and 1.2 with two clients on one server, and the security-baseline "Another client of a server" scenario; verify all pass
 - [ ] 5.2 Load: on a Linux build host, 4 clients build the corpus at the same time (counter: wall time per build, against one client alone); verify no build fails, the "Fair share" scenario holds under load, and record the table and the chosen default limits in design.md
+- [ ] 5.3 Load on a many-core host: 8 clients build the corpus at the same time (counter: wall time per build, against one client alone); verify no build fails and the "Fair share" scenario holds, and set the default limits from the table in design.md
 
 ## 6. Later environments (no step waits for these)
 
-- [ ] 6.1 Load on a many-core host: 8 clients build the corpus at the same time (counter: wall time per build, against one client alone); verify no build fails and the "Fair share" scenario holds, and set the default limits from the table in design.md
-- [ ] 6.2 FreeBSD backend (design.md D7): per-session directories and mounts, `RLIMIT_*`, `procctl(PROC_REAP_KILL)` at build end, usage per holder, and the weaker separation stated by `check`; verify "Reading another client's tree", "Nothing left behind" and task 5.1 on a FreeBSD host
-- [ ] 6.3 macOS backend (D7): the same with process groups and `proc_pid_rusage`; verify "Reading another client's tree", "Nothing left behind" and task 5.1 on a macOS host
+- [ ] 6.1 FreeBSD backend (design.md D7): per-session directories and mounts, `RLIMIT_*`, `procctl(PROC_REAP_KILL)` at build end, usage per holder, and the weaker separation stated by `check`; verify "Reading another client's tree", "Nothing left behind" and task 5.1 on a FreeBSD host
+- [ ] 6.2 macOS backend (D7): the same with process groups and `proc_pid_rusage`; verify "Reading another client's tree", "Nothing left behind" and task 5.1 on a macOS host

@@ -31,9 +31,10 @@ older Intel Mac client to a Linux build host over a WAN link (`openspec/config.y
 
 - [ ] 4.1 Persistent ssh connection: `acola-agent --attach` with descriptor hand-off, ATTACH with replay, reconnect on network change and with backoff, session tokens in the daemon's state file; verify the "ssh killed during a build" and "Laptop asleep" scenarios, and that a restarted daemon reattaches to a running build
 - [ ] 4.2 ssh forwarding of the agent socket to a detached agent; verify the "ssh forwarding" scenario and the native smoke suite through it
-- [ ] 4.3 The persistent agent as native-protocol's listener (D17), and direct reconnects; verify the "Direct reconnect" scenario through an ssh-forwarded port to a Linux build host (an open port: task 6.2)
+- [ ] 4.3 The persistent agent as native-protocol's listener (D17), and direct reconnects; verify the "Direct reconnect" scenario through an ssh-forwarded port to a Linux build host (an open port: task 4.6)
 - [ ] 4.4 One connection per host for all sessions, sessions taking turns within a class; verify the "Two trees" scenario on a Linux build host
 - [ ] 4.5 Linger: verify the "Linger over" scenario with a 1-minute linger
+- [ ] 4.6 On a host with an open port: verify the "Direct reconnect" scenario without ssh
 
 ## 5. Statistics, metrics and gate
 
@@ -43,5 +44,4 @@ older Intel Mac client to a Linux build host over a WAN link (`openspec/config.y
 ## 6. Later environments (no step waits for these)
 
 - [ ] 6.1 From an Apple Silicon Mac and a modern Intel machine: task 1.1's measurements and task 5.2's gate; record the tables in design.md
-- [ ] 6.2 On a host with an open port: verify the "Direct reconnect" scenario without ssh
-- [ ] 6.3 On a FreeBSD and a macOS build host (native-protocol design.md D23): the persistent agent, kept processes found by the reaper or process group, memory pressure from that system's counters; verify the "Second build" scenario and task 2.4's check
+- [ ] 6.2 On a FreeBSD and a macOS build host (native-protocol design.md D23): the persistent agent, kept processes found by the reaper or process group, memory pressure from that system's counters; verify the "Second build" scenario and task 2.4's check
