@@ -170,7 +170,10 @@ hello_c_checks() {
 	out=$(run hello-c "$host" sh -c 'seq 200000; echo END; exit 7' 2>&1)
 	rc=$?
 	check "exit code propagates" test "$rc" -eq 7
-	check "build stdout does not corrupt SFTP" test "$(echo "$out" | tail -1)" = END
+	last=$(echo "$out" | tail -1)
+	if [ "$last" = END ]; then ok "build stdout does not corrupt SFTP"; else
+		fail "build stdout does not corrupt SFTP" "last line: $last"
+	fi
 
 	run hello-c -R "$host" sh -c 'test -f Makefile && ! touch x' 2>/dev/null
 	check "-R makes the tree read-only" test "$?" -eq 0 -a ! -e "$tmp/hello-c/x"
