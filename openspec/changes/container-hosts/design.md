@@ -65,11 +65,15 @@ connect = ["virtctl", "ssh", "-n", "builds", "vmi/vm1", "--local-ssh=false", "--
 - Name: `rbuild-<user>-<host entry>-<short hash of the settings>`, labelled
   `rbuild.dev/owner=<user>` and `rbuild.dev/host=<entry>`. A changed image or limit gives a new
   name, so a stale builder is never reused.
-- The agent is the builder's main process: a persistent agent (persistent-mode D9) with the
-  entry's `idle` as its idle limit, which also bounds the wait for its first session (D9's exit
-  without a session applies only after one has ended). When it exits, the builder ends: Docker
-  `--rm`; on Kubernetes a Job with one pod and `ttlSecondsAfterFinished: 0`, so no Completed pod
-  keeps the name. Idle removal is D9's, with nothing on the client.
+- The agent is the builder's main process, started as `rbuild agent --exit-idle <idle>`: it
+  accepts sessions (one-shot, or persistent-mode's once that exists) and exits after `idle` with
+  none, counted from its start until the first session arrives. Each connect (C4) runs
+  `rbuild agent --attach`, which hands its stream to the main agent over its Unix socket in the
+  home (as server-mode's `bridge` does), so every session is counted there. When it exits, the
+  builder ends:
+  Docker `--rm`; on Kubernetes a Job with one pod, `backoffLimit: 0` and
+  `ttlSecondsAfterFinished: 0`, so no Completed pod keeps the name and a crash is not retried.
+  Idle removal needs nothing on the client.
 - First build: stop the entry's builders under other names that hold no session (they would
   keep the volume, C6), create the builder, put the agent in (C3), start it, then connect as to
   any host. Later builds find it by name and connect at once.
@@ -94,8 +98,9 @@ connect = ["virtctl", "ssh", "-n", "builds", "vmi/vm1", "--local-ssh=false", "--
 
 ### C4. The data path
 
-- Default: the launcher's exec stream as the connect command (native-protocol D26):
-  `docker exec -i <name> ...`, `kubectl exec -i <pod> -c build -- ...`. Lanes open more streams.
+- Default: the launcher's exec stream as the connect command (native-protocol D26), running
+  `rbuild agent --attach` (C2): `docker exec -i <name> ...`, `kubectl exec -i job/<name> -c build
+  -- ...`. Lanes open more streams.
 - Faster: the agent's listener (D17) through D26's `forward` (`kubectl port-forward`, or a
   published Docker port bound to loopback). `kubectl port-forward` goes through the API server;
   for large builds the pod's IP reached directly is faster [?] task 3.3.
