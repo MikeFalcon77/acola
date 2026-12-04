@@ -25,20 +25,19 @@ context: |
     kernel 5.14, 2 × 24 cores, 96 threads, 2 NUMA nodes; 187 GB and 251 GB RAM), ~110 ms from
     the development Mac, no sshfs, reached with a key from the local ssh configuration;
     user-space tooling may be installed there, never with root;
-  - the development host runs native development, the smoke suite and functional checks;
-  - the performance host runs performance tests and gates, also from a client VM and a builder VM
-    on it, linked by SR-IOV VFs (a LAN link, ~0.1 ms); netem there emulates a WAN link
-    (~100 ms, ~6 MB/s); a builder VM with 2 CPUs stands in for a 2-CPU build host;
-  - comparisons with sshfs/ need sshfs on the build host: they run in a VM on the performance
-    host, where sshfs may be installed (our VM; user space or VM root), or wait for a host that
-    has sshfs.
+  - the development host runs native development and functional checks of the native version;
+  - the performance host runs a client VM and a builder VM, linked by SR-IOV VFs (a LAN link,
+    ~0.1 ms); netem in the VMs (root there) emulates a WAN link (~100 ms, ~6 MB/s), and a 2-CPU
+    VM can stand in for a 2-CPU build host. sshfs may be installed in the VMs, so the smoke suite
+    through `sshfs/acola` and every comparison with sshfs/ run from the client VM to the builder
+    VM, as do performance gates.
   Facts recorded on an earlier 2-CPU Ubuntu build host (kernel 6.8, 121 ms, ~6 MB/s) stay.
   Never install packages on build hosts; ask the user.
   Hardware profiles: modern machines (Apple Silicon Macs, modern Intel machines) and older ones,
   like the development Mac: every feature works on both, defaults follow measurements of each
   class, and acola is never slower than the sshfs prototype.
-  Gates run now from the development Mac to the performance host (performance) and to the
-  development host (function); other environments repeat them later, in task groups that block
+  Gates run now between the client VM and the builder VM on the performance host; the
+  development Mac is the client only where a task needs a Mac; other environments repeat them later, in task groups that block
   nothing (openspec/reference/project/execution-plan.md).
 
 rules:
