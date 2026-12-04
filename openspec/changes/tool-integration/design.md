@@ -133,14 +133,14 @@ setting `scratch_store` per host or tree picks the store:
   missing. XFS and btrfs have no fscrypt [?] (builder has only ext4 mounted; to check where they
   are).
 - [v] builder, 2026-12-04, read-only (task 1.3): the root file system, which holds `/home` and
-  `/tmp`, is ext4 on `/dev/nvme0n1p1` (`findmnt`); the kernel (6.8.0-1053-aws,
+  `/tmp`, is ext4 (`findmnt`); the kernel (Ubuntu 22.04's 6.8,
   `CONFIG_FS_ENCRYPTION=y`) supports fscrypt (`/sys/fs/ext4/features/encryption` reads
   `supported`), but the file system's `encrypt` feature is off: `FS_IOC_GET_ENCRYPTION_POLICY_EX`
   on a new directory and `FS_IOC_ADD_ENCRYPTION_KEY` with a v2 key both fail with `EOPNOTSUPP`,
   which ext4 returns only without the feature; the key was not added. Mount options do not show
   the feature, and `tune2fs -l` is not readable (the device is `root:disk 0660`). So the user
   cannot add a v2 key on builder and `encrypted` falls back. To turn it on, root runs
-  `tune2fs -O encrypt /dev/nvme0n1p1` once; the cost against plain scratch is measured then.
+  `tune2fs -O encrypt <device>` once; the cost against plain scratch is measured then.
 - On macOS hosts, `encrypted` is an encrypted sparse disk image (`hdiutil create -encryption`,
   attached by the user without root) with the key passed on standard input. On FreeBSD, a ZFS
   dataset with native encryption, if root has delegated `create`, `mount` and `load-key` to the
@@ -171,18 +171,18 @@ setting `scratch_store` per host or tree picks the store:
 - On Linux hosts, `same_path = true` mounts the tree at the local machine's path: the agent builds
   a private root of bind mounts of the host's top-level directories, adds the local path's missing
   parents on a tmpfs, and pivots into it, all inside the build's user and mount namespaces.
-  Debug information and error messages then name local paths.
-- [v] builder, 2026-12-04 (task 1.2): works without root. As user `max`, `unshare -Urm` (no
+  Debug information and error messages then name local paths. A local path that collides with a
+  host directory (`/usr/...`) is refused.
+- [v] builder, 2026-12-04 (task 1.2): works without root. As the unprivileged host user, `unshare -Urm` (no
   sudo; `kernel.apparmor_restrict_unprivileged_userns = 0`), then: a tmpfs mounted on a directory
   under `/tmp`; for each top-level entry of `/`, a directory with `mount --rbind` (`/proc`,
   `/sys`, `/dev`, `/root` and `/lost+found` included) or the same symlink (`/bin -> usr/bin`);
-  `/Users/fjoe/work/x` created on the tmpfs with a tree bind-mounted there; `pivot_root . .old`
-  and `umount -l /.old`. Inside, the working directory is `/Users/fjoe/work/x`, the tree reads and
+  `/Users/user/work/x` created on the tmpfs with a tree bind-mounted there; `pivot_root . .old`
+  and `umount -l /.old`. Inside, the working directory is `/Users/user/work/x`, the tree reads and
   writes (a file written there was on the host's directory afterwards), `/usr` and `/proc` work,
   and `cc` compiles and runs a program from `/tmp`. The host's `/` got no `/Users`; the mounts
   ended with the namespace and the directory under `/tmp` was removed. Inside, the user is uid 0
-  of the namespace, mapped to `max`. A local path that
-  collides with a host directory (`/usr/...`) is refused.
+  of the namespace, mapped to the host user.
 - Elsewhere, C, C++ and Rust users can map paths themselves (`-ffile-prefix-map`,
   `--remap-path-prefix`); the examples show how.
 
