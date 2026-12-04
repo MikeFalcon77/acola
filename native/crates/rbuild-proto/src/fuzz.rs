@@ -3,11 +3,15 @@
 
 use crate::{Frame, HelloHead, LocalMsg, Message, RemoteMsg};
 
-/// xorshift64*: deterministic random input.
+/// xorshift64*: deterministic random input; any seed, 0 included.
 pub struct Rng(pub u64);
 
 impl Rng {
     pub fn next_u64(&mut self) -> u64 {
+        if self.0 == 0 {
+            // xorshift stays at 0 forever.
+            self.0 = 0x9e37_79b9_7f4a_7c15;
+        }
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;

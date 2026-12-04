@@ -14,6 +14,9 @@ pub mod flags {
     pub const ZSTD: u8 = 0x01;
     /// The body is compressed with the fast codec.
     pub const FAST: u8 = 0x02;
+    // A decompressed body is capped at `MAX_FRAME` too; the link enforces it while
+    // decompressing.
+
     /// Every defined bit.
     pub const KNOWN: u8 = ZSTD | FAST;
 }
@@ -47,9 +50,7 @@ impl<'a> Frame<'a> {
             return Ok(None);
         };
         let (ty, flags) = (rest[0], rest[1]);
-        if flags & !flags::KNOWN != 0 || flags == flags::KNOWN {
-            return Err(Error::UnknownFlags(flags));
-        }
+        check_flags(flags)?;
         Ok(Some((
             Frame {
                 ty,
@@ -72,6 +73,14 @@ impl<'a> Frame<'a> {
     }
 }
 
+/// At most one codec bit, no reserved bits.
+fn check_flags(flags: u8) -> Result<()> {
+    if flags & !flags::KNOWN != 0 || flags == flags::KNOWN {
+        return Err(Error::UnknownFlags(flags));
+    }
+    Ok(())
+}
+
 /// Bytes of a frame's header for a body of `body_len` bytes.
 pub fn header_len(body_len: usize) -> usize {
     varint_len(body_len as u64 + 2) + 2
@@ -80,6 +89,7 @@ pub fn header_len(body_len: usize) -> usize {
 /// Writes a frame header for a body of `body_len` bytes that the caller sends next (e.g. a data
 /// slice passed to `writev` without copying).
 pub fn put_header(out: &mut Vec<u8>, ty: u8, flags: u8, body_len: usize) -> Result<()> {
+    check_flags(flags)?;
     let len = body_len as u64 + 2;
     if len > MAX_FRAME as u64 {
         return Err(Error::FrameTooLarge(len));
@@ -123,6 +133,10 @@ mod tests {
         assert_eq!(Frame::split(&[2, 1, 0x04]), Err(Error::UnknownFlags(0x04)));
         assert_eq!(Frame::split(&[2, 1, 0x03]), Err(Error::UnknownFlags(0x03)));
         assert!(put_header(&mut Vec::new(), 1, 0, MAX_FRAME - 1).is_err());
+        assert_eq!(
+            put_header(&mut Vec::new(), 1, 0x03, 0),
+            Err(Error::UnknownFlags(0x03))
+        );
         assert!(put_header(&mut Vec::new(), 1, 0, MAX_FRAME - 2).is_ok());
     }
 }

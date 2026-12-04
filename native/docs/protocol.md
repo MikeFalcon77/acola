@@ -2,7 +2,7 @@
 
 Generated from the message table in `crates/rbuild-proto/src/messages.rs`; do not edit.
 `cargo test -p rbuild-proto` fails when this file is stale, and
-`RBUILD_BLESS=1 cargo test -p rbuild-proto` rewrites it. The reasons behind the format are in
+`RBUILD_BLESS=1 cargo test -p rbuild-proto` rewrites it (and fails once, to say so). The reasons behind the format are in
 `openspec/changes/native-protocol/design.md` (D5 framing, D7 priority classes).
 
 ## Frames
@@ -19,7 +19,8 @@ len varint | type u8 | flags u8 | body
   is an error.
 - `flags` bits: `0x01` the body is a flush of the lane's zstd stream, `0x02` the body is
   compressed with the fast codec (D6). At most one of them; other bits are reserved and must be
-  zero. Messages are decoded from uncompressed bodies only: the link decompresses first.
+  zero. Messages are decoded from uncompressed bodies only: the link decompresses first, and a
+  decompressed body above 16777216 bytes is an error too.
 - `body` is the message's fields, in table order, with no tags or padding.
 
 ## Field encodings

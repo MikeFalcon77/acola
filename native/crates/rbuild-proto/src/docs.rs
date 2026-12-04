@@ -80,7 +80,7 @@ macro_rules! INTRO {
 
 Generated from the message table in `crates/rbuild-proto/src/messages.rs`; do not edit.
 `cargo test -p rbuild-proto` fails when this file is stale, and
-`RBUILD_BLESS=1 cargo test -p rbuild-proto` rewrites it. The reasons behind the format are in
+`RBUILD_BLESS=1 cargo test -p rbuild-proto` rewrites it (and fails once, to say so). The reasons behind the format are in
 `openspec/changes/native-protocol/design.md` (D5 framing, D7 priority classes).
 
 ## Frames
@@ -97,7 +97,8 @@ len varint | type u8 | flags u8 | body
   is an error.
 - `flags` bits: `{zstd:#04x}` the body is a flush of the lane's zstd stream, `{fast:#04x}` the body is
   compressed with the fast codec (D6). At most one of them; other bits are reserved and must be
-  zero. Messages are decoded from uncompressed bodies only: the link decompresses first.
+  zero. Messages are decoded from uncompressed bodies only: the link decompresses first, and a
+  decompressed body above {max_frame} bytes is an error too.
 - `body` is the message's fields, in table order, with no tags or padding.
 
 ## Field encodings
@@ -252,11 +253,12 @@ mod tests {
     #[test]
     fn protocol_md_is_current() {
         let want = protocol_md();
-        if std::env::var_os("RBUILD_BLESS").is_some() {
+        let have = std::fs::read_to_string(path()).unwrap_or_default();
+        if std::env::var_os("RBUILD_BLESS").is_some() && have != want {
             std::fs::create_dir_all(path().parent().unwrap()).unwrap();
             std::fs::write(path(), &want).unwrap();
+            panic!("rewrote native/docs/protocol.md; rerun without RBUILD_BLESS");
         }
-        let have = std::fs::read_to_string(path()).unwrap_or_default();
         for table in [LocalMsg::MESSAGES, RemoteMsg::MESSAGES] {
             for m in table {
                 let heading = format!("### {:#04x} {}\n", m.code, m.name);
