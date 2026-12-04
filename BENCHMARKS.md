@@ -3,8 +3,8 @@
 Measured build times. Every row is a clean, cold build with dependency caches warm, using every
 CPU of the builder. The method and the corpus are in
 [native-protocol design.md D27](openspec/changes/native-protocol/design.md#d27-benchmark-corpus-and-smoke-suite);
-the project pins are in [native/bench/corpus.toml](native/bench/corpus.toml). "…" is not measured yet, "—" is
-not run. Measurements from 2026-12-04.
+the project pins are in [native/bench/corpus.toml](native/bench/corpus.toml). "…" is queued, "—" is not
+run. Measurements from 2026-12-04.
 
 ## Machines and links
 
