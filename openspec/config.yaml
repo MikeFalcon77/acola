@@ -31,6 +31,7 @@ rules:
     - Mark facts [v] checked (how and when) or [?] still to check (the task that checks it)
   tasks:
     - Every task states how it is verified; performance gates name the corpus and the counter
+    - Function is checked with the smoke suite (native/tests/smoke.sh) after every task that changes behaviour; a verification that runs the corpus waits for the user's confirmation
     - Gates run in the environment at hand (now the development Mac against builder over ssh); other environments repeat them in a "Later environments" task group that blocks nothing
     - Code is portable by default; Linux-only or macOS-only features are fast paths behind a platform layer (native-protocol D22, D23)
     - Tasks never dictate the content of docstrings or code comments; design rationale stays in the change's design.md

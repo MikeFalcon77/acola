@@ -86,7 +86,12 @@ without root) and windows-client.
   only the client holds; content the host did not write is never kept. RAM can reach disk
   through swap, so hosts should have encrypted swap, swap in RAM (zram) or none. The agent reads
   `/proc/swaps` and `/sys/block/*/dm/uuid` (a `CRYPT-` prefix means dm-crypt), and rbuild warns
-  once per host about other swap ([?] builder's swap, task 1.2).
+  once per host about other swap ([?] builder's swap, task 1.2). Scratch can be encrypted at rest
+  with a key from the client, or kept in tmpfs (tool-integration T10).
+- The host's root: trusted. Root can read a running build's memory, files and keys, whatever the
+  store. Builds that must be hidden from the host's operator need a confidential VM (AMD SEV-SNP,
+  Intel TDX) as the build host, with remote attestation checked by the client before the tree is
+  served: a later option, not planned in any change yet.
 - Authentication: ssh with the user's keys; for direct sockets, servers and cluster components,
   Ed25519 keys made on each machine and added to the other side by public key;
   coordinator-signed tickets in cluster mode.

@@ -736,7 +736,13 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   connections to the same port.
 - `tcp-plain` over a forward is allowed in trusted mode only, as anywhere (D19).
 
-### D27. Benchmark corpus
+### D27. Benchmark corpus and smoke suite
+
+- The smoke suite checks function, the corpus checks performance. The smoke suite
+  (`native/tests/smoke.sh`, task 1.7) is a small Rust workspace plus the prototype's checks; it
+  runs in under 2 minutes on builder and after every task that changes behaviour. Corpus runs take
+  from tens of minutes to hours, so they run only when the user confirms them (execution plan,
+  Rules).
 
 - Projects that take 5 to 10 minutes to build cold on the development Mac itself, one or more per
   supported tool, pinned by commit in `native/bench/corpus.toml`, plus rbuild building itself.

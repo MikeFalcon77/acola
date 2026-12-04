@@ -62,6 +62,21 @@ named files from it into the local tree before rbuild exits.
   with no changes
 - **THEN** the second run finds the objects up to date, and fetched files are not sent again
 
+### Requirement: Scratch store
+The scratch root SHALL be stored on disk, encrypted on disk with a key derived from the tree key
+and loaded only while a session of the tree runs, or in tmpfs, as `scratch_store` says. When the
+encrypted store cannot be set up, rbuild SHALL say so and use `scratch_store_fallback`.
+
+#### Scenario: Encrypted scratch at rest
+- **WHEN** a Cargo build with `scratch_store = "encrypted"` ends on a host whose file system
+  supports fscrypt
+- **THEN** the scratch root's file names and contents are unreadable on the host until the next
+  session of that tree starts
+
+#### Scenario: tmpfs scratch
+- **WHEN** a session with `scratch_store = "tmpfs"` ends
+- **THEN** nothing of its scratch root remains on the host
+
 ### Requirement: Local paths in compilation databases
 A `compile_commands.json` that comes back SHALL name files by their local paths. On Linux hosts,
 `same_path = true` SHALL run the build with the tree at the same absolute path as on the local

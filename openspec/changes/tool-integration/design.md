@@ -111,6 +111,37 @@ every item, and `.rbuild-scratch` keeps working.
   scratch root. A fetched file that did not change since the last fetch is not sent again.
 - `rbuild --clean-scratch [HOST]` empties a tree's scratch root.
 
+### T10. Where scratch is stored
+
+Scratch holds outputs (object files, `node_modules/`), and outputs can hold source text. The
+setting `scratch_store` per host or tree picks the store:
+
+| Store | Who can read it | Kept between sessions | Cost |
+|---|---|---|---|
+| `disk` (default) | the user; root; anyone with the disk, its backups or snapshots | yes | none |
+| `encrypted` | the user and root, only while a session of the tree runs; ciphertext at rest | yes | the file system's inline encryption, a few percent of CPU (est.) [?] task 1.3 |
+| `tmpfs` | the user and root, while the session runs; gone after | no: incremental builds start cold | RAM (a Rust `target/` reaches several GiB), counted against the session's memory limit |
+
+- `encrypted` on Linux uses fscrypt (ext4 and f2fs) with a v2 policy on the tree's scratch root.
+  The key is derived from the tree key (native-protocol D11), which only the client holds; the
+  agent adds it to the file system's keyring at session start (`FS_IOC_ADD_ENCRYPTION_KEY`, no root
+  for v2 policies) and removes it at session end, after the session's processes have ended. File
+  contents and names are then ciphertext on disk. It needs the file system's `encrypt` feature,
+  which root turns on once (`tune2fs -O encrypt`); `rbuild --explain` names that step when it is
+  missing. XFS and btrfs have no fscrypt [?] task 1.3.
+- On macOS hosts, `encrypted` is an encrypted sparse disk image (`hdiutil create -encryption`,
+  attached by the user without root) with the key passed on standard input. On FreeBSD, a ZFS
+  dataset with native encryption, if root has delegated `create`, `mount` and `load-key` to the
+  user (`zfs allow`) [?] task 5.2.
+- No store that rbuild can make hides files from root on the same host: root can read the build's
+  memory, enter its namespaces and read the key from the kernel's keyring while the session runs.
+  tmpfs has no encryption of its own; at rest it is exposed only through swap, which the agent
+  checks (project-requirements P4). Hiding a build from the host's root and hypervisor takes a
+  confidential VM (AMD SEV-SNP, Intel TDX) as the build host, checked by remote attestation;
+  that is a later option (project-requirements P4), not a store.
+- Where `encrypted` cannot be set up, rbuild falls back to the store named in
+  `scratch_store_fallback` (default `disk`) and prints one line saying so.
+
 ### T5. Paths in outputs
 
 - The build sees the tree at its mount path on the host, so absolute paths in outputs name that

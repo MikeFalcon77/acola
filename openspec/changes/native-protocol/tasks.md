@@ -5,6 +5,9 @@ M5 = group 8, M6 = group 9. ssh comes first: groups 1–7 run over ssh only.
 Gates run now in the environment there is: the development Mac to builder over ssh. Other
 environments (modern machines, a LAN host, a many-core host, an open port, FreeBSD and macOS hosts,
 an arm64 host) repeat them in group 11 when they become available; group 11 blocks no milestone.
+Function is checked with the smoke suite (task 1.7) after every task that changes behaviour; a
+verification that runs the corpus waits for the user's confirmation
+(`openspec/reference/project/execution-plan.md`, Rules).
 When this change is archived, its open group-11 tasks move to
 `openspec/reference/project/open-tasks.md`.
 
@@ -16,6 +19,7 @@ When this change is archived, its open group-11 tasks move to
 - [ ] 1.4 On the Mac, check FSEvents: history since an event id for a subtree with file-level events, behaviour after the history is purged, the volume UUID; check that APFS does not reuse inode numbers after a delete; check that the `notify` crate reports file-level events with inotify on Linux; record in design.md D3, D11 and D22
 - [ ] 1.5 Benchmark corpus (design.md D27): time each candidate's cold build locally on the development Mac, keep one per row that takes 5–10 minutes, and pin them by commit in `native/bench/corpus.toml`, with rbuild's own workspace once it builds. Write `native/bench/run.sh`, which builds each on builder from a copy on the host's disk (lower bound) and through `sshfs/rbuild` (prototype); verify it prints both wall times per project; record the baseline table in design.md
 - [ ] 1.6 Cipher costs on the machines there are (the development Mac's row with Apple's ssh is measured): from the development Mac with an OpenSSL-based ssh if one is installed, send 64 MiB of random data to builder over ssh with `aes128-gcm@openssh.com`, `aes256-gcm@openssh.com` and `chacha20-poly1305@openssh.com`, and measure the CPU of ssh and sshd (handshake subtracted, as in design.md Context), and record the row in design.md D20's table with [v] numbers; the Apple Silicon and modern Intel rows are task 11.1
+- [ ] 1.7 Smoke suite (design.md D27): `native/tests/smoke/`, a small Cargo workspace with no crates.io dependencies (a binary, a library, a proc-macro crate and a `build.rs` that generates code from a tree file), and `native/tests/smoke.sh RBUILD HOST` that runs it through the rbuild it is given: cold build, artifacts in the local tree, an incremental build after one edited file, separate stdout and stderr, a failing build's exit code, Ctrl-C ending the remote build within 2 s, a deleted file gone on the host, plus the 14 checks of `sshfs/tests/smoke.sh`; verify it passes with `sshfs/rbuild` against builder in under 2 minutes
 
 ## 2. Wire format (`rbuild-proto`)
 
@@ -50,7 +54,7 @@ When this change is archived, its open group-11 tasks move to
 - [ ] 5.4 Staging on the build host's disk, listings merged with the session's changes, journal, delayed and cancellable uploads, BLAKE3 skip for outputs ≥ 1 MiB, EXIT after the last upload, exit codes 70 and 255; verify that write-then-rename sends the content once, an unchanged 10 MiB output is not sent again, and a killed connection leaves only whole files
 - [ ] 5.5 Command, output and signals (design D21): RUN over ssh too, IO for stdout and stderr in class U1 with the 1 MiB read limit, EXIT after the last IO frame, SIGNAL with the kill 1 s later; verify the remote-build "Separate streams", "Output before the exit code" and "Output during uploads" scenarios over ssh, and the "Ctrl-C" scenario with a CMD that traps SIGINT and writes a marker file
 - [ ] 5.6 `--stats` counters (design D15) and `--trace-out`; verify the remote-build statistics scenario on `sshfs/examples`
-- [ ] 5.7 `native/tests/smoke.sh`: the 14 checks of `sshfs/tests/smoke.sh`, plus the remote-tree-view, tree-transport and result-writeback scenarios that need a live host; verify all pass on builder
+- [ ] 5.7 `native/tests/smoke.sh` (task 1.7) with native rbuild, plus the remote-tree-view, tree-transport and result-writeback scenarios that need a live host; verify all pass on builder
 - [ ] 5.8 `native/README.md`: install, usage, `.rbuild-scratch`, `--stats`, limits; verify every command in it runs as written
 - [ ] 5.9 M1 gate: from the development Mac to builder, `native/bench/run.sh` shows the native version faster than `sshfs/rbuild` on every corpus project, cold (counter: wall time), with `native/tests/smoke.sh` passing (project-requirements task 1.4); record the table in design.md (modern machines: task 11.2)
 
