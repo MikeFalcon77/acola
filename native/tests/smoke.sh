@@ -2,7 +2,7 @@
 # smoke.sh RBUILD HOST: rbuild's smoke suite (native-protocol design D27).
 # Runs the smoke workspace and the prototype's 14 checks through RBUILD
 # (sshfs/rbuild or native rbuild) against HOST. Works on copies in a temp dir.
-# HOST needs cargo; gcc, make and go for the prototype's checks; mvn optional.
+# Needs perl locally. HOST needs cargo; gcc, make and go for the prototype's checks; mvn optional.
 set -u
 [ $# -eq 2 ] || {
 	echo "usage: smoke.sh RBUILD HOST" >&2
@@ -18,6 +18,7 @@ top=$(cd "$here/../.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/rbuild-smoke.XXXXXX") || exit 1
 tmp=$(cd "$tmp" && pwd -P)
 t0=$(date +%s)
+tag=$$ # makes remote command lines unique, for runs side by side
 
 # The prototype is a shell script; native rbuild is not.
 proto=false
@@ -45,10 +46,14 @@ left() {
 		pgrep -f '$pat' | wc -l" | tr -d ' '
 }
 
+descendants() { for c in $(pgrep -P "$1"); do echo "$c" && descendants "$c"; done; }
+
 trees="smoke hello-c hello-go hello-rust hello-java scratch-c"
 cleanup() {
 	trap - EXIT INT TERM
-	[ -z "${bg-}" ] || kill $bg 2>/dev/null
+	# timeout(1) runs in its own process group: kill by tree, not by group.
+	pids=$(descendants $$)
+	[ -z "$pids" ] || kill $pids 2>/dev/null
 	# Remote scratch dirs: the prototype keeps them in ~/.rbuild/work/<id>.
 	if $proto; then
 		ids=
@@ -89,7 +94,9 @@ fi
 check "target/ stays remote" test -z "$(ls -A "$ws/target")"
 
 sleep 1 # mtimes: the edit must be newer than the last build
-sed 's/"{} {}"/"{} {}!"/' "$ws/app/src/main.rs" >"$tmp/main.rs" && cp "$tmp/main.rs" "$ws/app/src/main.rs"
+sed 's/"{} {}"/"{} {}!"/' "$ws/app/src/main.rs" >"$tmp/main.rs"
+cmp -s "$tmp/main.rs" "$ws/app/src/main.rs" && fail "incremental build: the edit did not apply"
+cp "$tmp/main.rs" "$ws/app/src/main.rs"
 run smoke "$host" sh -c "$build" >"$tmp/incr.log" 2>&1
 compiled=$(sed -n 's/^ *Compiling \([^ ]*\) .*/\1/p' "$tmp/incr.log" | tr '\n' ' ')
 out=$(tail -1 "$tmp/incr.log")
@@ -106,23 +113,26 @@ fi
 
 # The file is there in one run (else exit 3), and gone in the next.
 echo gone >"$ws/victim.txt"
-run smoke "$host" sh -c 'test -f victim.txt || exit 3; cargo build --bin no-such-bin' >/dev/null 2>&1
+run smoke "$host" sh -c 'test -f victim.txt || exit 3; cargo build --bin no-such-bin' >"$tmp/fail.log" 2>&1
 rc=$?
 rm "$ws/victim.txt"
-check "a failing build's exit code (cargo: 101, got $rc)" test "$rc" -eq 101
+check "a failing build's exit code (cargo: 101, got $rc)" \
+	sh -c '[ "$1" -eq 101 ] && grep -q "no bin target named" "$2"' - "$rc" "$tmp/fail.log"
 run smoke "$host" test ! -e victim.txt
 check "a file deleted locally is gone on the host" test "$rc$?" = 1010
 
 # Ctrl-C: SIGINT to the client's process group. A watcher on the host waits
 # for the build, then times from our "go" line until the build has gone.
 mkfifo "$tmp/go"
-remote "$(waitfor "sleep 47")"'echo ready; read x; t=$(date +%s%N)
-	while pgrep -fx "sleep 47" >/dev/null; do sleep 0.02; done
+remote "$(waitfor "sleep 47.$tag")"'echo ready; read x; t=$(date +%s%N)
+	while pgrep -fx "sleep 47.'"$tag"'" >/dev/null; do sleep 0.02; done
 	echo $((($(date +%s%N) - t) / 1000000))' <"$tmp/go" >"$tmp/ms" &
 watcher=$!
 exec 4>"$tmp/go"
 set -m
-(cd "$ws" && exec "$rb" "$host" sleep 47) >/dev/null 2>&1 &
+# SIGINT may be ignored on entry (a background run), and children inherit
+# that; sh cannot reset it, perl can.
+(cd "$ws" && exec perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die' "$rb" "$host" sleep 47.$tag) >/dev/null 2>&1 &
 pid=$!
 set +m
 i=0
@@ -131,15 +141,17 @@ until grep -q ready "$tmp/ms" || [ $i -ge 300 ]; do
 	i=$((i + 1))
 done
 kill -INT -"$pid"
+trap '' PIPE # the watcher may have given up
 echo go >&4
 exec 4>&-
+trap - PIPE
 wait "$pid"
 wait "$watcher"
 ms=$(tail -1 "$tmp/ms")
 case $ms in '' | *[!0-9]*) ms=99999 ;; esac
 check "Ctrl-C ends the remote build within 2 s (${ms} ms)" test "$ms" -le 2000
 # One of the prototype's 14: nothing of the build is left 2 s after Ctrl-C.
-check "Ctrl-C stops the remote build" test "$(left "[s]leep 47" smoke)" -eq 0
+check "Ctrl-C stops the remote build" test "$(left "[s]leep 47.$tag" smoke)" -eq 0
 }
 
 # --- The prototype's 14 checks (sshfs/tests/smoke.sh) on copies ------------
@@ -154,25 +166,25 @@ hello_c_checks() {
 	check "exit code propagates" test "$rc" -eq 7
 	check "build stdout does not corrupt SFTP" test "$(echo "$out" | tail -1)" = END
 
-	run hello-c -R "$host" touch x 2>/dev/null
-	check "-R makes the tree read-only" test ! -e "$tmp/hello-c/x"
+	run hello-c -R "$host" sh -c 'test -f Makefile && ! touch x' 2>/dev/null
+	check "-R makes the tree read-only" test "$?" -eq 0 -a ! -e "$tmp/hello-c/x"
 
 	# While a build runs: no mount or directory outside it shows the tree.
 	# Then the connection drops: only the local ssh dies.
 	marker=rbuild-smoke-marker-$$
 	: >"$tmp/hello-c/$marker"
 	set -m
-	(cd "$tmp/hello-c" && exec "$rb" "$host" sleep 31) 2>/dev/null &
+	(cd "$tmp/hello-c" && exec "$rb" "$host" sleep 31.$tag) 2>/dev/null &
 	pid=$!
 	set +m
-	seen=$(remote "$(waitfor "sleep 31")"'
+	seen=$(remote "$(waitfor "sleep 31.$tag")"'
 		{ awk "/ - fuse/ { print \$5 }" /proc/self/mountinfo |
 			while read -r m; do [ ! -e "$m/'"$marker"'" ] || echo "$m"; done
 		  find ~/.rbuild -maxdepth 5 -name '"$marker"' 2>/dev/null; } | wc -l')
 	check "mount invisible outside the namespace" test "$(echo "$seen" | tr -d " ")" = 0
 	kill -KILL $(pgrep -P "$pid" ssh) 2>/dev/null
 	wait "$pid"
-	check "a dropped connection stops the remote build" test "$(left "[s]leep 31" hello-c)" -eq 0
+	check "a dropped connection stops the remote build" test "$(left "[s]leep 31.$tag" hello-c)" -eq 0
 }
 
 scratch_checks() {
@@ -187,8 +199,8 @@ go_checks() {
 }
 
 lang_checks() { # lang_checks NAME TOOL
-	run "hello-$1" "$host" sh -c "command -v $2 >/dev/null || exit 127; ./build.sh" >/dev/null 2>&1
-	if [ $? -eq 127 ]; then
+	run "hello-$1" "$host" sh -c "command -v $2 >/dev/null || exit 99; ./build.sh" >/dev/null 2>&1
+	if [ $? -eq 99 ]; then
 		skip "$1 build" "no $2 on $host"
 		skip "$1 target/" "no $2 on $host"
 		return
@@ -197,18 +209,21 @@ lang_checks() { # lang_checks NAME TOOL
 	check "$1 target/ stays remote" test -z "$(ls -A "$tmp/hello-$1/target" 2>/dev/null)"
 }
 
-# The workspace checks print as they go; the prototype's after them.
-bg=
+# Groups run side by side as jobs of their own: a Ctrl-C reaches only this
+# shell, whose cleanup stops them. A group that ends early leaves no .end file.
+set -m
+( workspace_checks; : >"$tmp/group0.end" ) | tee "$tmp/group0.out" &
 n=0
 for g in hello_c_checks scratch_checks go_checks "lang_checks rust cargo" "lang_checks java mvn"; do
 	n=$((n + 1))
-	$g >"$tmp/group$n.out" 2>&1 &
-	bg="$bg $!"
+	( $g; : >"$tmp/group$n.end" ) >"$tmp/group$n.out" 2>&1 &
 done
-workspace_checks | tee "$tmp/group0.out"
+set +m
 wait
-bg=
-for i in $(seq "$n"); do cat "$tmp/group$i.out"; done
+for i in $(seq 0 "$n"); do
+	[ "$i" -eq 0 ] || cat "$tmp/group$i.out"
+	[ -e "$tmp/group$i.end" ] || fail "check group $i ended early" | tee -a "$tmp/group$i.out"
+done
 
 if ! $proto; then # clear the remote scratch dirs named in .rbuild-scratch
 	for d in $trees; do
