@@ -15,7 +15,7 @@ build-environments' E1.
 
 ## 3. Kubernetes
 
-- [ ] 3.1 Pod manifest: limits, node selector, the agent from the volume or an init container, `activeDeadlineSeconds`; verify on the cluster the user names
+- [ ] 3.1 Job manifest (one pod, `ttlSecondsAfterFinished: 0`): limits, node selector, the agent from the volume or an init container, `activeDeadlineSeconds`; verify on the cluster the user names
 - [ ] 3.2 FUSE in pods (C5): device plugin, user-namespaced pods, privileged only when set; `rbuild --explain` with a probe pod; verify the "Pod without /dev/fuse" scenario
 - [ ] 3.3 Data path (C4): exec stream, then a forwarded port and the pod's address to the agent's listener; verify the "Pod on Kubernetes" scenario and record the link rate of each path in C4
 - [ ] 3.4 PersistentVolumeClaims per host entry (C6), node-local where the cluster has them, and fscrypt on the volume where the driver allows; verify the "Incremental build after a restart" scenario on the cluster and record the attach time in C2

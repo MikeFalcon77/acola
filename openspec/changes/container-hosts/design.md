@@ -49,7 +49,9 @@ connect = ["virtctl", "ssh", "-n", "builds", "vmi/vm1", "--local-ssh=false", "--
 
 - A launcher extends native-protocol D26: next to `connect` and `forward`, a host entry may set
   `start` (run before the first connect when the host is not reachable; rbuild waits until a
-  connect succeeds) and `stop` (run on `rbuild --gc` or `--forget`). `docker`, `podman` and
+  connect succeeds, up to `start_timeout`, default 120 s, and fails with the command's exit
+  status and stderr when `start` fails or the time runs out) and `stop` (run on `rbuild --gc` or
+  `--forget`). `docker`, `podman` and
   `kubernetes` are presets that fill in all four from `image`, the limits and the name (C2), so
   Nomad, LXD, a cloud VM or a KubeVirt VM need no code of their own.
 - The CLIs run as the user has them: their contexts, credentials and config files. rbuild links no
@@ -64,13 +66,16 @@ connect = ["virtctl", "ssh", "-n", "builds", "vmi/vm1", "--local-ssh=false", "--
   `rbuild.dev/owner=<user>` and `rbuild.dev/host=<entry>`. A changed image or limit gives a new
   name, so a stale builder is never reused.
 - The agent is the builder's main process: a persistent agent (persistent-mode D9) with the
-  entry's `idle` as its idle limit. When it exits, the builder ends (Docker `--rm`; a bare Pod
-  with `restartPolicy: Never`). Idle removal is D9's, with nothing on the client.
-- First build: create the builder, put the agent in (C3), start it, then connect as to any host.
-  Later builds find it by name and connect at once.
+  entry's `idle` as its idle limit, which also bounds the wait for its first session (D9's exit
+  without a session applies only after one has ended). When it exits, the builder ends: Docker
+  `--rm`; on Kubernetes a Job with one pod and `ttlSecondsAfterFinished: 0`, so no Completed pod
+  keeps the name. Idle removal is D9's, with nothing on the client.
+- First build: stop the entry's builders under other names that hold no session (they would
+  keep the volume, C6), create the builder, put the agent in (C3), start it, then connect as to
+  any host. Later builds find it by name and connect at once.
 - `idle = "0"`: one-shot, the agent exits when the build ends.
 - Backstops for builders whose agent never started or hangs: `rbuild --gc` removes the entry's
-  builders that hold no session, and pods get `activeDeadlineSeconds` (default 24 h).
+  builders that hold no session, and Jobs get `activeDeadlineSeconds` (default 24 h).
 - Start times: Docker about 1 s with a local image (est.), Kubernetes 2–30 s depending on
   scheduling and the image pull, plus the volume's attach (C6) [?] tasks 2.2 and 3.3.
   `rbuild --stats` shows the start and the attach as their own phases, and `rbuild warm HOST`

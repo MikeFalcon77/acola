@@ -178,9 +178,9 @@ the specs state what each backend must guarantee. No backend needs root.
 
 - Tool-integration T10 applies per client and tree work directory (D2); `tmpfs` counts against the
   client's memory limit (D3).
-- fscrypt keys are per client: a client's keys are loaded only while that client builds, so a
-  stolen disk, a snapshot or a backup shows ciphertext for every client not building at that
-  moment. A dm-crypt volume under the work directories adds the host's key below them.
+- fscrypt keys are per client: a client's keys are loaded only while that client has a session
+  of the tree (T10), so a stolen disk, a snapshot or a backup shows ciphertext for every client
+  without one at that moment. A dm-crypt volume under the work directories adds the host's key below them.
 - `rbuild-server check` reports the stores the host offers with T10's probe.
 
 ## Risks / Trade-offs

@@ -25,7 +25,8 @@ build, and remove it when it is no longer used, with the same command and result
 
 ### Modified Capabilities
 
-None.
+- `tree-transport` (native-protocol): `start`, `stop` and `start_timeout` per host next to
+  `connect` and `forward`; `--install` and `--pair` over any connect stream, not only ssh.
 
 ## Impact
 

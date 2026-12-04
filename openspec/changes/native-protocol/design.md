@@ -262,7 +262,8 @@ Remote → local:
 - Validated entries and attributes get kernel timeouts of an hour, renewed while the session runs;
   local changes invalidate them (FUSE notify inval entry/inode). Missing names in a complete
   listing are answered as negative entries with the same timeout [?] task 1.2.
-- `open` never goes upstream. FOPEN_KEEP_CACHE keeps the page cache across opens; `readdir` is
+- `open` never goes over the network: rbuild answers it locally, or the kernel does not send it
+  (`NO_OPEN_SUPPORT`, below). FOPEN_KEEP_CACHE keeps the page cache across opens; `readdir` is
   served from the listing and cached by the kernel (FOPEN_CACHE_DIR).
 - Content lives in a RAM store, by default min(25% of RAM, 4 GiB), with LRU eviction; pushed
   content nobody used is evicted first. Pushed data for an inode the kernel already knows may go
