@@ -1171,7 +1171,7 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
 
 - Lower bound on the builder VM (32 CPUs, 62 GiB, Ubuntu 26.04, toolchains from apt), 2026-12-04
   [v]: `native/bench/baseline.sh native/bench/corpus.toml DIR` clones each project at its pinned
-  commit, warms its dependency caches, then times a cold build of a clean tree with every CPU
+  commit, warms its download caches, empties its build caches, then times a build of a clean tree with every CPU
   in use. Wall seconds: curl 23.4, git 12.4, Protocol Buffers 56.0, Nushell 183.4, Prometheus
   52.0, Apache Maven 23.4, JUnit 5 59.2, TypeScript 21.7, pydantic-core 104.8 (`python3 -m build
   --wheel --no-isolation` with apt's maturin: apt has no uv), Jellyfin 9.1–9.8. Jellyfin 12.x
@@ -1189,8 +1189,14 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
 - Later, on hosts that can take them: the Linux kernel (`defconfig`, on a 2-CPU and a many-core
   build host) and the FreeBSD kernel (`GENERIC`, natively on a FreeBSD runner and from Linux through
   `make.py`) (tool-integration T6).
-- Dependencies (crates, Maven artifacts, npm packages, Go modules) come from the host's own caches
-  and registries, warmed once before timing, so the corpus measures the tree's traffic.
+- Download caches warm, build caches clean. Downloaded dependencies (the Cargo registry and git
+  checkouts, Go modules, `~/.m2`, the npm cache, NuGet packages, Gradle's downloaded jars and
+  wrapper) come from the host's own caches, warmed once before timing, so the corpus measures the
+  tree's traffic, not the registries'. Caches of compiled output (Go's build cache, Gradle's
+  transforms and build cache, any target or object directory outside `$obj`) are emptied before
+  every timed build, with Gradle's daemon stopped, so no column reuses an earlier build's work.
+  Bun's cache is emptied too, since its row measures Bun's install. Each table row records both:
+  its download cache (warm or cold) and its build cache (clean or warm).
 
 ### D28. Keeping requests in the kernel
 
