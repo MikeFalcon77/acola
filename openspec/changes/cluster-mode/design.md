@@ -5,7 +5,7 @@ Numbers marked "est." are estimates to be replaced by measurements.
 
 ## Context
 
-This change follows multi-tenant-server: every server in a fleet runs `rbuild-server`. Clients
+This change follows server-mode: every server in a fleet runs `rbuild-server`. Clients
 (rbuild or the persistent-mode daemon) reach servers as in that change. What is missing is a place
 that knows the fleet: which servers exist, which keys they have, how loaded they are, and which
 one holds a tree's warm session.
@@ -23,7 +23,7 @@ standby coordinator (a later change).
 ### D1. Roles
 
 - Coordinator: `rbuild-coordinator`, one per fleet. It holds the registry (servers, keys, labels),
-  the tenant list, live load, and an audit log.
+  the client list, live load, and an audit log.
 - Servers: `rbuild-server` instances joined to the coordinator.
 - Clients: rbuild or the daemon, with `host = "@fleet"` (or `@fleet/<pool>`), and the coordinator's
   address and public key in their configuration.
@@ -32,7 +32,7 @@ standby coordinator (a later change).
 
 - Every component makes its own Ed25519 key, and only public keys are exchanged:
   `rbuild-coordinator init` and `rbuild-server init` make and print theirs; clients use
-  `rbuild --key-gen` (multi-tenant-server D4).
+  `rbuild --key-gen` (server-mode D4).
 - An operator adds a server by key: `rbuild-coordinator server add NAME --key PUBKEY
   [--label k=v]…`.
 - The server joins with the coordinator's key: `rbuild-server join ADDRESS --coordinator-key
@@ -44,9 +44,9 @@ standby coordinator (a later change).
   the operator removes the old one.
 - Removal: `rbuild-coordinator server remove NAME` closes the server's connection at once. The
   server is no longer picked, and no ticket names it any more.
-- Tenants are managed on the coordinator (`rbuild-coordinator tenant add NAME --key …
-  --ssh-key …`), which pushes the list to every server. Servers use it for TLS checks and for
-  `AuthorizedKeysCommand` (multi-tenant-server D4), so a tenant added once can use every server.
+- Clients are managed on the coordinator (`rbuild-coordinator client add NAME --key …`), which
+  pushes the list to every server. Servers use it for TLS checks and to name ssh clients
+  (server-mode D4), so a client added once can use every server.
 - The audit log records each addition, removal and rotation, with the time and the operator's
   uid.
 
@@ -56,21 +56,21 @@ standby coordinator (a later change).
   allow outbound connections can join.
 - Every 5 seconds a server reports: running and queued builds, free slots, CPU and memory
   pressure, drain state, version, labels, the affinity ids of its warm sessions and caches, and
-  its clock. The coordinator answers with tenant list changes.
+  its clock. The coordinator answers with client list changes.
 - After 3 missed heartbeats a server is unhealthy and not picked; when it reports again, it is
   healthy.
-- Registrations, tenants and the audit log are stored on disk; load lives in memory and comes back
+- Registrations, clients and the audit log are stored on disk; load lives in memory and comes back
   from heartbeats after a restart.
 
 ### D4. Selection
 
-- A client sends its tenant (authenticated by its key), constraints (system and architecture, default
+- A client sends its client (authenticated by its key), constraints (system and architecture, default
   `linux` and the client's last host's architecture; labels such as `pool=ci`), the tree's affinity id and its site.
 - Affinity id: HMAC-SHA256 of the tree id (native-protocol HELLO) under a secret that only the
   client holds. The coordinator never sees paths or names, and the server reports the ids it got
   from clients.
 - Steps:
-  1. Filter: healthy, not draining, the tenant allowed, the constraints met. No server left: an
+  1. Filter: healthy, not draining, the client allowed, the constraints met. No server left: an
      error that names the constraints.
   2. Affinity: a server with a warm session for the affinity id wins if it has a free slot, or at
      most `affinity_queue` builds queued (default 1). A server with the tree's metadata cache comes
@@ -87,7 +87,7 @@ standby coordinator (a later change).
 
 - A selection reply holds: the server's name, its address per access method, its TLS key and ssh
   host keys, and a ticket.
-- A ticket holds the tenant, the server, the client key's fingerprint, the issue and expiry times
+- A ticket holds the client, the server, the client key's fingerprint, the issue and expiry times
   (60 s, est.) and a nonce, signed with the coordinator's key.
 - The server checks the signature against the coordinator's key, its own name, the expiry (with 30
   s of clock skew allowed), that it has not seen the nonce (nonces are kept until they expire), and
@@ -99,10 +99,10 @@ standby coordinator (a later change).
 
 ### D6. Reaching the coordinator and the server
 
-- Clients reach the coordinator over TLS 1.3 with its pinned key and their tenant key, or over ssh
+- Clients reach the coordinator over TLS 1.3 with its pinned key and their client key, or over ssh
   forwarding of its Unix socket where only ssh is allowed. A selection is one round trip; the
   daemon keeps the connection open.
-- The client then connects to the server as in multi-tenant-server. For ssh, the server's host
+- The client then connects to the server as in server-mode. For ssh, the server's host
   keys come from the coordinator through ssh's `KnownHostsCommand` (OpenSSH 8.5 and later; Apple's
   ssh is 10.5 [v] `ssh -V` on the development Mac), in addition to the user's own known hosts. It
   replaces a `KnownHostsCommand` of the user's own for these connections only.
@@ -114,14 +114,14 @@ standby coordinator (a later change).
 - Clients keep the last fleet list, signed by the coordinator and valid for 1 hour (est.). When the
   coordinator does not answer within 2 s, the client picks from that list with its own affinity
   and the last known load, and prints one line saying so.
-- A server that has lost the coordinator for more than 15 s admits tenants from its last tenant
+- A server that has lost the coordinator for more than 15 s admits clients from its last client
   list without tickets, and shows that in its metrics. When the coordinator is back, tickets are
   required again.
 - Hosts listed directly in the client's configuration are the last fallback.
 
 ### D8. Metrics and health
 
-- `/metrics`, `/healthz` and `/readyz` as for servers (multi-tenant-server D7). `/readyz` fails
+- `/metrics`, `/healthz` and `/readyz` as for servers (server-mode D8). `/readyz` fails
   while the registry cannot be written.
 
 | Metric | Type | Labels |
@@ -146,7 +146,7 @@ standby coordinator (a later change).
 
 ### D9. Security
 
-- The coordinator holds public keys, the tenant list and its own private key. It never sees tree
+- The coordinator holds public keys, the client list and its own private key. It never sees tree
   data, paths or commands.
 - A compromised coordinator could register a rogue server and send clients to it. So its key and
   host need a CA's care, every registration is in the audit log, and clients may pin the fleet
@@ -163,12 +163,12 @@ standby coordinator (a later change).
 - [Clock skew breaks tickets] → 30 s allowed; offsets in the metrics.
 - [Affinity piles builds onto one server] → affinity yields once its queue exceeds
   `affinity_queue`.
-- [A server admits without tickets during an outage] → only tenants of its last list, only after
+- [A server admits without tickets during an outage] → only clients of its last list, only after
   15 s without the coordinator, visible in the metrics.
 
 ## Migration Plan
 
-1. Coordinator, registry, server join with heartbeats; tenants pushed to servers.
+1. Coordinator, registry, server join with heartbeats; clients pushed to servers.
 2. Selection with tickets; `@fleet` in the client.
 3. Behaviour when the coordinator is down.
 4. Metrics and audit log.

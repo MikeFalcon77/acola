@@ -6,7 +6,7 @@ authenticate both ends, through ssh or TLS 1.3, unless trusted mode is set for t
 No mode SHALL choose trusted mode on its own.
 
 #### Scenario: Server over the network
-- **WHEN** a client reaches a shared server over the network without a trusted setting
+- **WHEN** a client reaches a server over the network without a trusted setting
 - **THEN** the connection is ssh or TLS 1.3, and both ends are checked against keys they were given
   beforehand
 
@@ -41,25 +41,25 @@ SHALL then print a warning, once per host, that tree content held in RAM can rea
 
 ### Requirement: Other users never see the tree
 The tree SHALL NOT appear in the build host's mount table, and other users on the build host,
-including other tenants of a shared server, SHALL NOT be able to read the tree, the scratch
-directories or the build's processes.
+and other clients of a server, SHALL NOT be able to read the tree, the scratch directories or the
+build's processes.
 
-#### Scenario: Another tenant on a shared server
-- **WHEN** a build of tenant B tries to read tenant A's tree through `/proc`, the scratch
+#### Scenario: Another client of a server
+- **WHEN** a build of client B tries to read client A's tree through `/proc`, the scratch
   directories or the server's sockets
-- **THEN** every attempt fails with a permission error
+- **THEN** every attempt fails
 
-### Requirement: Nothing shared across tenants
-No cache, RAM store, scratch directory or content id SHALL be shared across tenants, so that one
-tenant cannot learn whether another holds a file.
+### Requirement: Nothing shared across clients
+No cache, RAM store, scratch directory or content id SHALL be shared across clients of a server,
+so that one client's stale or damaged data never reaches another.
 
-#### Scenario: Same file in two tenants
-- **WHEN** tenants A and B build trees with an identical file on one server
-- **THEN** the file's content is sent to the server once for each tenant
+#### Scenario: Same file in two clients
+- **WHEN** clients A and B build trees with an identical file on one server
+- **THEN** the file's content is sent to the server once for each client
 
 ### Requirement: Least privilege
-One-shot and persistent modes SHALL run without root on the build host. A shared server SHALL run
-under its own unprivileged account and SHALL refuse to start as root.
+One-shot and persistent modes and servers SHALL run without root on the build host, under the
+user's own account; a server SHALL refuse to start as root.
 
 #### Scenario: User without sudo
 - **WHEN** a user without sudo rights on the build host runs rbuild one-shot or persistent

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Four modes
-rbuild SHALL offer four modes: one-shot (the default), persistent, shared server and cluster.
+rbuild SHALL offer four modes: one-shot (the default), persistent, server (several isolated clients of one user) and cluster.
 One-shot SHALL need nothing on the build host beyond ssh access and the agent. The other modes
 SHALL be turned on per host or per tree in the configuration, or per run with `--mode`.
 

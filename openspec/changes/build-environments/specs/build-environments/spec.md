@@ -55,12 +55,12 @@ the user installing cross toolchains.
 - **THEN** the fetched `Image` is an arm64 kernel image
 
 ### Requirement: Shared on servers
-On a shared server, environments SHALL be installed by the server's account and SHALL be read-only
-to tenants; identical declarations of different tenants SHALL share one installation.
+On a server, environments SHALL be installed by the server and SHALL be read-only to its clients'
+builds; identical declarations of different clients SHALL share one installation.
 
-#### Scenario: Two tenants, one toolchain
-- **WHEN** two tenants declare `toolchains = ["go@1.23"]` on one server
-- **THEN** the toolchain is installed once, and a build of either tenant cannot write to it
+#### Scenario: Two clients, one toolchain
+- **WHEN** two clients declare `toolchains = ["go@1.23"]` on one server
+- **THEN** the toolchain is installed once, and a build of either client cannot write to it
 
 ### Requirement: Examples that work as written
 `native/examples/cross/` SHALL hold an example per supported tool and target, each with its

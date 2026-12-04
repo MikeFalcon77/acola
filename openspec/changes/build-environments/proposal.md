@@ -42,4 +42,4 @@ None: the capabilities this builds on are not archived yet.
   changes, and no root is used.
 - Network: the host downloads images, packages and toolchains from their upstreams.
 - Order: after native-protocol's M1 (`openspec/reference/project/execution-plan.md`, step S16);
-  server sharing after multi-tenant-server.
+  server sharing after server-mode.

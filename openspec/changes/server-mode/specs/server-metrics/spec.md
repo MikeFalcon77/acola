@@ -17,7 +17,7 @@ checks configured.
 ### Requirement: Metric set
 The server SHALL export builds by result, running and queued builds, build and queue-wait
 durations, sessions by kind, link bytes by direction and class, time builds waited on the tree,
-cache hits and misses, CPU, memory and OOM kills per tenant, RAM store and scratch bytes,
+cache hits and misses, CPU, memory and OOM kills per client, RAM store and scratch bytes,
 connections by access method, authentication failures, the draining state and the build info.
 
 #### Scenario: After a build
@@ -26,9 +26,9 @@ connections by access method, authentication failures, the draining state and th
   problems
 
 ### Requirement: Labels from fixed sets
-Label values SHALL come from fixed sets, the tenant ids and the server's configuration only. With
-`metrics.tenant_labels = false`, no series SHALL carry a tenant label.
+Label values SHALL come from fixed sets, the client names and the server's configuration only. With
+`metrics.client_labels = false`, no series SHALL carry a client label.
 
 #### Scenario: New tree
-- **WHEN** a tenant builds a tree the server has not seen before
+- **WHEN** a client builds a tree the server has not seen before
 - **THEN** the number of series does not grow

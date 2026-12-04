@@ -6,7 +6,7 @@ to builder; group 5 repeats them elsewhere and blocks no step.
 
 ## 1. Groundwork
 
-- [ ] 1.1 Example projects in `native/examples/` for Cargo, Go, Make, CMake, Maven, Gradle, npm and Bun, each with its usual command and the artifacts it should leave locally; verify each builds directly on builder
+- [ ] 1.1 Example projects in `native/examples/` for Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (a C# solution) and Python (a package with a Rust or C extension), each with its usual command and the artifacts it should leave locally; verify each builds directly on builder
 - [ ] 1.2 On builder: a private root of bind mounts plus a tmpfs, pivoted into inside user and mount namespaces, with a macOS-style path such as `/Users/<user>/work/x`; record whether it works without root in design.md T5
 
 ## 2. Presets, scratch and fetch
@@ -14,6 +14,8 @@ to builder; group 5 repeats them elsewhere and blocks no step.
 - [ ] 2.1 Presets (design.md T3) and `.rbuild.toml` overrides; verify the "Cargo target directory" scenario and that each example's artifacts, and only those, come back
 - [ ] 2.2 The scratch root and `RBUILD_SCRATCH` (T4), in-tree scratch paths from presets and `.rbuild-scratch`, fetch and push rules, `--clean-scratch`; verify the "Out-of-tree output kept" scenario
 - [ ] 2.3 Paths (T5): `compile_commands.json` rewriting, and `same_path` on Linux if task 1.2 worked; verify the "clangd after a remote CMake build" scenario
+
+- [ ] 2.4 Presets for Meson, Zig, SwiftPM, sbt and Mix (T3), with an example each and toolchains from a build environment (build-environments E4); time the second corpus set (native-protocol design.md D27) locally on the development Mac and pin it; verify each example's artifacts, and only those, come back from builder
 
 ## 3. Switch and setup
 

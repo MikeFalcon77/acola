@@ -79,9 +79,13 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 
 - Installers built into rbuild fetch official releases and check them against upstream checksums
   or signatures: rustup (with components and targets), Go, Zig, Node, Bun, a JDK (Eclipse Temurin),
-  Maven, Gradle, CMake, Ninja, cross GCC toolchains (Bootlin's for Linux targets), and the
+  Maven, Gradle, CMake, Ninja, cross GCC toolchains (Bootlin's for Linux targets), the .NET SDK
+  (Microsoft's `dotnet-install` channels, checked against the release's SHA-512 list), Python
+  (python-build-standalone through uv), Meson (from PyPI), Swift (swift.org's signed tarballs),
+  sbt and Scala (through Coursier), Erlang/OTP and Elixir (prebuilt OTP for the host's system
+  where one exists [?], else built from source), the Android SDK command-line tools, and the
   checkers and scanners of tool-integration T9 (golangci-lint, govulncheck, staticcheck, Trivy,
-  Grype, Semgrep, gitleaks, ShellCheck) [?] task 3.1.
+  Grype, Semgrep, gitleaks, ShellCheck, pip-audit, Bandit, SwiftLint) [?] task 3.1.
 - `rust@1.83` pins a version; `rust@stable` resolves at `rbuild env update`.
 - Toolchains are installed into the store, never into `~/.cargo` or `~/go`, so they do not clash
   with what the user installed on the host by hand.
@@ -100,6 +104,11 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 | FreeBSD src | LLVM tools for `tools/build/make.py` (`--cross-bindir`) |
 | Maven, Gradle | nothing: the JVM is the target |
 | Bun | `bun build --compile --target=bun-<os>-<arch>` needs no toolchain; native modules as for npm |
+| .NET | nothing for framework-dependent builds; `-r <rid>` (`linux-arm64`, `osx-arm64`, `win-x64`) for self-contained builds and the apphost, with runtime packs from NuGet; `EnableWindowsTargeting` for Windows Forms and WPF projects; NativeAOT only for the host's own system, other architectures with the target's sysroot and clang [?] task 4.1 |
+| Python | wheels for other targets: Rust extensions with `maturin build --zig --target`; C extensions in manylinux or musllinux images (E3) for Linux targets; macOS and Windows wheels of C extensions are out of reach |
+| Zig | `-Dtarget=` alone; Zig carries its libc headers |
+| SwiftPM | Linux targets through the Static Linux SDK (`swift sdk install`, then `--swift-sdk <triple>`); Apple platforms need a macOS host |
+| sbt, Mix | nothing: the JVM and the BEAM are the targets; a Mix release with ERTS for another target needs that target's OTP |
 | npm | native modules for another target: `npm_config_arch` and `npm_config_platform` with the target's compilers [?] task 4.3 |
 
 - Sysroots: Zig carries its own libc headers for glibc and musl targets; a Debian image provides
@@ -115,18 +124,18 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 - An install runs once per environment id; concurrent builds wait for it. A failed install leaves
   nothing that a later build would use.
 - Unused environments are removed after 30 days (est.); `rbuild env gc HOST` removes them now.
-  Size counts against the host's limits on servers (multi-tenant-server D3).
+  Size counts against the host's limits on servers (server-mode D3).
 - Persistent mode keeps a session's environment mounted between builds.
 
 ### E7. Servers and the agent's user
 
 - In one-shot and persistent modes, the agent's user is the user's own account on the host:
   environments are installed as that user.
-- On a shared server, the service account installs environments into the server's store (under
-  `/var/lib/rbuild/env/`), read-only to every tenant. A tenant's declaration resolves to the same
-  environment id as another tenant's identical one, so they share it: environments hold public
-  software only, never tree content. The installer runs in a session holder of its own, under the
-  service account, never inside a tenant's build.
+- On a server, the server installs environments into its store (`~/.rbuild/server/env/`),
+  mounted read-only into every client's sessions. A client's declaration resolves to the same
+  environment id as another client's identical one, so they share it: environments hold public
+  software only, never tree content. The installer runs in a session holder of its own, never
+  inside a client's build.
 
 ### E8. Easy to use
 
@@ -151,7 +160,7 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 ## Migration Plan
 
 - After native-protocol's M1: E1, E3, E4, E5 for Rust, Go and C/C++, E6, E8 on Linux (groups 1–4).
-- Server sharing (E7) after multi-tenant-server; pkgsrc and other hosts later (group 5).
+- Server sharing (E7) after server-mode; pkgsrc and other hosts later (group 5).
 
 ## Open Questions
 

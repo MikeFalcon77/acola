@@ -18,7 +18,7 @@ checked against.
 - `openspec/reference/project/requirements.md`, a living document outside the changes: the
   requirements overview, and the comparison with existing projects and products, with what rbuild
   takes from them.
-- The roadmap: `native-protocol`, then `persistent-mode`, `multi-tenant-server` and `cluster-mode`,
+- The roadmap: `native-protocol`, then `persistent-mode`, `server-mode` and `cluster-mode`,
   ordered step by step in `openspec/reference/project/execution-plan.md`.
 - Cross-mode checks (same results in every mode, no tree content at rest, no file names in
   metrics) as tasks that run once the modes exist.
@@ -28,7 +28,7 @@ checked against.
 ### New Capabilities
 
 - `platform-support`: local and build-host platforms, and hardware profiles.
-- `operating-modes`: one-shot, persistent, shared server and cluster modes, and what holds in all
+- `operating-modes`: one-shot, persistent, server and cluster modes, and what holds in all
   of them.
 - `security-baseline`: encryption, authentication, keys, isolation and data at rest, in every
   mode.

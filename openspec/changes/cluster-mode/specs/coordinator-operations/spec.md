@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Tickets
-Each selection SHALL carry a ticket signed by the coordinator, naming the tenant, the server and
+Each selection SHALL carry a ticket signed by the coordinator, naming the client, the server and
 the client key, and expiring after 60 seconds. With `require_ticket` on, a server SHALL accept a
 session only with a valid ticket for itself, and only once per ticket.
 
@@ -21,7 +21,7 @@ and sessions SHALL NOT depend on it.
 ### Requirement: Working without the coordinator
 When the coordinator does not answer within 2 seconds, rbuild SHALL pick a server from its last
 fleet list while that list is valid, and say so in one line. A server that has lost the
-coordinator for more than 15 seconds SHALL admit the tenants of its last tenant list without
+coordinator for more than 15 seconds SHALL admit the clients of its last client list without
 tickets.
 
 #### Scenario: Coordinator down
@@ -30,7 +30,7 @@ tickets.
 - **THEN** the build runs on a fleet server, and rbuild prints one line naming the fallback
 
 ### Requirement: Access to the coordinator
-Clients SHALL reach the coordinator over TLS 1.3, checked against its pinned key and their tenant
+Clients SHALL reach the coordinator over TLS 1.3, checked against its pinned key and their client
 key, or over ssh forwarding of its Unix socket. ssh connections to fleet servers SHALL check host
 keys supplied by the coordinator.
 

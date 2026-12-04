@@ -46,10 +46,10 @@ These span every change, so they live in `openspec/reference/project/`, outside 
 |---|---|---|---|---|
 | One-shot (default) | `rbuild` per build | an agent per session | ssh, or a direct socket to rbuild's listener, per build | native-protocol |
 | Persistent | a daemon; `rbuild CMD` talks to it | a long-lived session per tree and host | persistent ssh connection, ssh port forwarding, or a direct socket | persistent-mode |
-| Shared server | client or daemon | `rbuild-server`, serving several tenants | ssh bridge, ssh port forwarding, or direct TLS | multi-tenant-server |
-| Cluster | client or daemon; `rbuild-coordinator` picks the server | servers of a fleet, registered by key | as for a shared server | cluster-mode |
+| Server | client or daemon | `rbuild-server`, serving several clients of one user | ssh bridge, ssh port forwarding, or direct TLS | server-mode |
+| Cluster | client or daemon; `rbuild-coordinator` picks the server | servers of a fleet, registered by key | as for a server | cluster-mode |
 
-Order: native-protocol (M1–M6), persistent-mode, multi-tenant-server, cluster-mode, step by step
+Order: native-protocol (M1–M6), persistent-mode, server-mode, cluster-mode, step by step
 in `openspec/reference/project/execution-plan.md`. Each mode reuses the protocol and the session
 code of the one before; the coordinator is never on the data path. Beside the modes, after
 native-protocol's M1: tool-integration (unmodified builds of popular tools, a one-variable switch,
@@ -91,9 +91,9 @@ without root) and windows-client.
   Ed25519 keys made on each machine and added to the other side by public key;
   coordinator-signed tickets in cluster mode.
 - Isolation: on Linux, namespaces per session; on other hosts, the build's own uid and a mount
-  that only that uid can enter. On shared servers, one uid per tenant (multi-tenant-server D9).
-- Least privilege: no root in one-shot and persistent modes; a shared server runs under its own
-  account, and root is needed once, to give that account its subordinate uid ranges.
+  that only that uid can enter. On a server, namespaces per session keep its clients apart (server-mode D2, D7).
+- Least privilege: no root in any mode on the build host; a server runs under the user's own
+  account.
 - Trusted (unencrypted) mode only by explicit choice, per run or per host.
 
 ### P5. Observability
@@ -102,7 +102,7 @@ without root) and windows-client.
 - Long-running components: Prometheus text format over HTTP, on localhost by default, with
   `/healthz` and `/readyz` on servers and the coordinator. The local daemon serves metrics when
   configured.
-- No paths, file names, command lines or environment values in metrics; tenant labels can be
+- No paths, file names, command lines or environment values in metrics; client labels can be
   turned off; the number of series does not grow with files, builds or sessions.
 
 ### P6. Non-goals
@@ -110,7 +110,7 @@ without root) and windows-client.
 - Windows build hosts, and build hosts without FUSE. Windows is a client platform (change
   windows-client).
 - Splitting one build across machines: compile-step distributors can run inside a remote build.
-- Tree content on build-host disks beyond scratch and staging; caches shared across tenants.
+- Tree content on build-host disks beyond scratch and staging; caches shared across clients.
 - Compiler wrappers or build-tool plugins.
 
 ## Risks / Trade-offs
@@ -119,9 +119,9 @@ without root) and windows-client.
   its session code; one-shot stays the default.
 - [Older machines held back by their crypto library] → per-class defaults (native-protocol D20);
   on a LAN, direct sockets use rbuild's own crypto (aws-lc-rs).
-- [Shared servers concentrate trust] → per-tenant uid ranges, caches encrypted with client keys, no
-  sharing across tenants, short-lived tickets. Tenants that must not share a kernel get separate
-  hosts (cluster-mode constraints).
+- [A server holds several clients' trees] → namespaces per session, caches encrypted with client
+  keys, no sharing across clients, short-lived tickets. Several users use separate servers under
+  their own accounts.
 - [Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor by default
   (`kernel.apparmor_restrict_unprivileged_userns`) [?] task 1.5] → an administrator adds an
   AppArmor profile that allows `userns` for the agent; rbuild's error names the sysctl and the
@@ -129,6 +129,4 @@ without root) and windows-client.
 
 ## Open Questions
 
-- Shared account with forced commands, or per-user accounts, for the first team server?
-  (multi-tenant-server)
 - Does builder swap, and is its swap encrypted? (task 1.2)

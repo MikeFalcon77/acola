@@ -45,10 +45,10 @@ issue tickets for it again. A server SHALL be able to rotate its key without lea
   removes the old key
 - **THEN** the server stays healthy throughout, and the old key is refused
 
-### Requirement: Tenants managed once
-Tenants SHALL be added and removed on the coordinator, which SHALL push the change to every server
+### Requirement: Clients managed once
+Clients SHALL be added and removed on the coordinator, which SHALL push the change to every server
 within one heartbeat.
 
-#### Scenario: New tenant
-- **WHEN** an operator adds a tenant on the coordinator
-- **THEN** within 5 seconds every server accepts that tenant's keys
+#### Scenario: New client
+- **WHEN** an operator adds a client on the coordinator
+- **THEN** within 5 seconds every server accepts that client's keys

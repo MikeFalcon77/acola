@@ -8,7 +8,7 @@ context: |
   sshfs/ is the working prototype (POSIX sh, sftp-server + sshfs); it stays unchanged as the
   reference. native/ is the Rust implementation with its own protocol (change native-protocol).
   After native-protocol come persistent-mode (local daemon, long-lived remote sessions),
-  multi-tenant-server and cluster-mode (coordinator and fleet); windows-client adds the
+  server-mode and cluster-mode (coordinator and fleet); windows-client adds the
   Windows client, tool-integration presets, shims and kernel builds, and build-environments
   remote environments and cross toolchains, all after native-protocol's M1. Project-wide specs and decisions
   are in change project-requirements.

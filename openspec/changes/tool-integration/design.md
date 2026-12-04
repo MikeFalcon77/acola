@@ -63,6 +63,13 @@ every item, and `.rbuild-scratch` keeps working.
 | Gradle | `build.gradle`, `build.gradle.kts` | `.gradle/`, `build/` | `build/libs/`, `build/distributions/` | `~/.gradle` |
 | npm, yarn, pnpm | `package.json` | `node_modules/` | everything else the build writes (`dist/`, `build/`) | the tool's cache |
 | Bun | `bun.lock` or `bun.lockb` (before `package.json`'s preset) | `node_modules/` | everything else the build writes, including `bun build --compile` executables | `~/.bun/install/cache` |
+| .NET (C#, F#) | `*.sln`, `*.slnx`, `*.csproj`, `*.fsproj`, `global.json` | `obj/` in each project | `bin/` in each project; `dotnet publish` output | `~/.nuget/packages` |
+| Python (uv, pip, Poetry, Hatch, PDM; maturin, scikit-build-core, setuptools extensions) | `pyproject.toml`, `setup.py` | `.venv/`, `build/`, `.tox/`, `.nox/`; bytecode under scratch through `PYTHONPYCACHEPREFIX` | `dist/` (wheels, sdists) | `~/.cache/uv`, `~/.cache/pip` |
+| Meson | `meson.build` | the build directory (`build/`, `builddir/`), `subprojects/packagecache/` | executables, libraries, `compile_commands.json` (T5) | — |
+| Zig | `build.zig` | `.zig-cache/` | `zig-out/` | `~/.cache/zig` |
+| SwiftPM | `Package.swift` | `.build/` | products named in `fetch` (default: the executables of `.build/release/` and `.build/debug/`) | `~/.cache/org.swift.swiftpm` |
+| sbt (Scala) | `build.sbt` | `target/` and `project/target/` in each module | `*.jar` in `target/scala-*/` | `~/.ivy2`, `~/.cache/coursier`, `~/.sbt` |
+| Mix (Elixir), rebar3 (Erlang) | `mix.exs`, `rebar.config` | `_build/`, `deps/` | releases in `_build/<env>/rel/` | `~/.hex`, `~/.mix`, `~/.cache/rebar3` |
 | Linux kernel | `Kbuild` and `MAINTAINERS` | `$RBUILD_SCRATCH/linux` as `KBUILD_OUTPUT` | the images named in `fetch` (default: `arch/*/boot/*Image`) | — |
 | FreeBSD src | `Makefile.inc1` and `sys/conf` | `$RBUILD_SCRATCH/obj` as `MAKEOBJDIRPREFIX` | the files named in `fetch` | — |
 
@@ -72,6 +79,22 @@ every item, and `.rbuild-scratch` keeps working.
   and are shared by the user's trees, as on a local machine.
 - Several presets can apply (a Cargo workspace with a `Makefile`); their scratch and fetch rules
   add up.
+- .NET: MSBuild's worker nodes and the Roslyn compiler server (`VBCSCompiler`) outlive a build. In
+  one-shot mode the preset sets `MSBUILDDISABLENODEREUSE=1` and `UseSharedCompilation=false`
+  (MSBuild reads environment variables as properties), so nothing is left running; in persistent
+  mode they stay as kept processes (persistent-mode `keep_processes`) and warm builds reuse them.
+  `PathMap` maps the mount path to the local one in PDBs and `CallerFilePath` (T5). The apphost in
+  `bin/` is built for the host; `-r osx-arm64` builds one for the local machine
+  (build-environments E5).
+- Python: a `.venv` made on the host holds the host's paths and binaries, so it stays there as
+  scratch; the editor keeps its own local environment. Extensions built in place
+  (`pip install -e .`, `maturin develop`) are host binaries; wheels for the local machine come
+  from targets (build-environments E5).
+- Without a preset yet, configured in `.rbuild.toml` until users ask for one: Android (Gradle with
+  the Android SDK from a build environment), Haskell (cabal's `dist-newstyle/`, stack's
+  `.stack-work/`), OCaml (dune's `_build/`), Dart and Flutter (`.dart_tool/`, `build/`), and Bazel
+  (unchanged; its output base is in the host user's cache, so outputs come back through fetch
+  rules).
 
 ### T4. The persistent scratch directory
 
@@ -148,6 +171,9 @@ every item, and `.rbuild-scratch` keeps working.
 | `cargo check`, `cargo clippy`, cargo-audit, cargo-deny | `cargo` shim | `target/` (scratch), advisory database | output |
 | tsc (`--noEmit`), ESLint, `bun test` | `npx`, `npm`, `bunx`, `bun`, `tsc` and `eslint` shims | `node_modules/` (scratch), ESLint's cache in scratch | output, report files |
 | mypy, Ruff, Pylint | `mypy`, `ruff`, `pylint` shims | `.mypy_cache/`, `.ruff_cache/` as scratch | output |
+| `dotnet format --verify-no-changes`, Roslyn analyzers, `dotnet list package --vulnerable` | `dotnet` shim | `obj/` (scratch), NuGet caches | output, SARIF from `-p:ErrorLog=` |
+| pytest, pip-audit, Bandit | `uv` shim (`uv run`), `pytest`, `pip-audit` and `bandit` shims | `.pytest_cache/` as scratch | output, JUnit XML and JSON reports |
+| Credo, Dialyzer | `mix` shim | `_build/` with Dialyzer's PLTs (scratch) | output |
 | clang-tidy, cppcheck | `clang-tidy`, `cppcheck` shims | the build directory with the host's `compile_commands.json` | output, fix files |
 | Trivy, Grype, Semgrep, gitleaks, ShellCheck, hadolint | a shim each | vulnerability and rule databases in the host user's cache | output, SARIF and JSON reports |
 

@@ -9,7 +9,7 @@ on that server, as with a host given by name.
 - **THEN** the build runs on one of the servers, and `--stats` names it
 
 ### Requirement: Constraints
-The coordinator SHALL pick only healthy servers that are not draining, that allow the tenant, and
+The coordinator SHALL pick only healthy servers that are not draining, that allow the client, and
 that meet the client's constraints on architecture and labels. When none does, rbuild SHALL exit
 with an error naming the constraints.
 

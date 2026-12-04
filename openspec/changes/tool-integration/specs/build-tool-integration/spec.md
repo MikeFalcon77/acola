@@ -1,7 +1,8 @@
 ## ADDED Requirements
 
 ### Requirement: Unmodified builds of popular tools
-Projects built with Cargo, Go, Make, CMake, Maven, Gradle, npm, yarn, pnpm or Bun SHALL build with
+Projects built with Cargo, Go, Make, CMake, Meson, Maven, Gradle, sbt, npm, yarn, pnpm, Bun, .NET,
+Python build backends, Zig, SwiftPM or Mix SHALL build with
 `rbuild HOST -- CMD`, where CMD is the project's usual command, without any change to the project.
 The artifacts the user needs locally SHALL land in the local tree.
 

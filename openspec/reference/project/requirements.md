@@ -28,16 +28,16 @@ MacBook included, and teams that share build hosts.
 | R5 | Older machines are supported and never slower than the prototype; gates run in the environment at hand (now the development Mac against builder), and each further environment repeats them later without blocking | platform-support | native-protocol tasks 5.9 and 11.x, project-requirements task 1.4 |
 | R6 | ssh first, with the user's own ssh configuration; the cheapest cipher by default | tree-transport | native-protocol |
 | R7 | The build starts at once, demand goes first, parallel builds scale, results are local before exit | remote-build, tree-transport, remote-tree-view, result-writeback | native-protocol |
-| R8 | Modes: one-shot (default), persistent, shared server, cluster | operating-modes | persistent-mode, multi-tenant-server, cluster-mode |
+| R8 | Modes: one-shot (default), persistent, server, cluster | operating-modes | persistent-mode, server-mode, cluster-mode |
 | R9 | Same results in every mode and over every transport | operating-modes | project-requirements task 1.1 |
 | R10 | Encrypted and authenticated by default; trusted mode explicit; private keys never leave their machine | security-baseline | every change, project-requirements task 1.2 |
-| R11 | Tenants isolated on shared servers | security-baseline | multi-tenant-server |
-| R12 | Client statistics; Prometheus metrics for long-running components; no file names in metrics | observability | native-protocol D15, multi-tenant-server, cluster-mode, project-requirements task 1.3 |
+| R11 | Clients of one server isolated from each other; one user per server | security-baseline | server-mode |
+| R12 | Client statistics; Prometheus metrics for long-running components; no file names in metrics | observability | native-protocol D15, server-mode, cluster-mode, project-requirements task 1.3 |
 | R13 | Direct sockets without ssh: rbuild's listener on the build host, keys added once on both sides | tree-transport | native-protocol (M5) |
 | R14 | The build's stdout and stderr reach the user as separate streams, complete before the exit code; Ctrl-C reaches the build | remote-build | native-protocol |
 | R15 | Local changes are detected on every client platform: the platform's change journal where it can be read, a bulk check where not; never stale | platform-support, remote-metadata-cache | native-protocol (D22), windows-client |
 | R16 | A tree is identified by a local id, not its path; its host state (mount path, a persistent scratch directory, caches, kept outputs) survives between sessions, so incremental builds stay incremental | remote-build, result-writeback, build-tool-integration | native-protocol (D24, D25), tool-integration (T4) |
-| R17 | Cargo, Go, Make, CMake, Maven, Gradle, npm and Bun projects build without changes, and one variable (`RBUILD_HOST` with rbuild's shims on PATH) switches between local and remote builds, as `CC=distcc` does | build-tool-integration | tool-integration |
+| R17 | Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET and Python projects build without changes (then Meson, Zig, SwiftPM, sbt and Mix), and one variable (`RBUILD_HOST` with rbuild's shims on PATH) switches between local and remote builds, as `CC=distcc` does | build-tool-integration | tool-integration |
 | R18 | Large trees build: the Linux kernel, FreeBSD's userland and kernel (natively, or cross-built from Linux) | build-tool-integration | tool-integration |
 | R19 | Build environments set up easily, without root, as the agent's user: OS packages in a unified environment, toolchains, cross-compilation for the supported tools, with examples that work as written | build-environments | build-environments |
 | R20 | Linters, type checkers and security scanners (golangci-lint, govulncheck, clippy, tsc, ESLint, Trivy, Semgrep and others) offload as transparently as builds, with examples | build-tool-integration | tool-integration (T9) |
@@ -46,7 +46,7 @@ MacBook included, and teams that share build hosts.
 Where the rest is:
 
 - Hardware profiles and where gates run: project-requirements P1 and the platform-support spec.
-- Host platforms: native-protocol D23 (remote platform layer), multi-tenant-server D9 (server
+- Host platforms: native-protocol D23 (remote platform layer), server-mode D7 (server
   backends).
 - Builds as they are, environments and cross builds: project-requirements P7.
 - Modes and roadmap: project-requirements P2; the order of work: `execution-plan.md`.

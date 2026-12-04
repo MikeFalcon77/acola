@@ -152,9 +152,30 @@ background and in predicted order (D12).
 ### D5. Framing
 
 - Each lane and direction is a stream of frames: `len varint | type u8 | flags u8 | body`.
-  Bodies are hand-encoded (varints, length-prefixed bytes); data bodies are zero-copy slices.
-  Rejected: serde formats (an allocation per message, and the wire format would drift with the
-  Rust types).
+  Bodies are encoded by code generated from one message table in `rbuild-proto` (a declarative
+  macro): fields are varints, fixed integers and length-prefixed bytes in a fixed order; data
+  bodies are zero-copy slices of the receive buffer; names in DIR entries are slices too, not
+  `String`s. The same table generates the codecs, the property tests, the fuzz targets and the
+  message list in `native/docs/protocol.md` (tasks 2.1–2.4).
+- Evolution: a message may gain fields only at its end, each behind a capability agreed in HELLO
+  (task 2.3); a decoder skips trailing bytes it does not know. Both peers are rbuild of nearby
+  releases (`rbuild --install HOST` copies the agent of the same release, D14), so this is enough; a version gap beyond it
+  ends at HELLO with an error naming both versions.
+- Alternatives considered:
+
+| Format | For | Against |
+|---|---|---|
+| Protocol Buffers (`prost`) | a schema file, field-number evolution, every language, well known | a tag per field; `String` and `Vec` per name and entry on decode, so a 4,096-entry DIR page costs thousands of allocations; a `protoc` or `prost-build` step; length-delimited nesting means the header of a DATA message cannot be written before its size is known without copying. Evolution is its real strength, and D5's capability rule covers rbuild's case |
+| FlatBuffers, Cap'n Proto | zero-copy reads of whole messages; Cap'n Proto has RPC with promise pipelining | alignment and offset tables make small messages 1.5–2× larger, which counts at 6 MB/s (packed Cap'n Proto shrinks it, at a decode cost); builder-style Rust APIs; rbuild's lanes, priorities and pushes are its own, so their RPC layers go unused |
+| serde formats (`bincode`, `postcard`, `rkyv`) | no schema to write; compact (`postcard` uses varints) | the wire format is whatever the Rust types are, so a refactor changes the protocol silently; an allocation per owned field; Rust only |
+| MessagePack, CBOR | self-describing, easy to debug | field names or indices on the wire, larger and slower to decode, no schema checks |
+| gRPC (HTTP/2 + protobuf) | tooling, deadlines, streaming | one HTTP/2 connection shares one TCP window and its own flow control, which D2's lanes and D4's priorities replace; a whole stack between rbuild and the socket |
+
+  Verdict: the custom framing stays. What protobuf would add (a schema, checked evolution,
+  readable docs) comes from the generated message table; what it costs (allocations, a tag per
+  field, no zero-copy) is on the hot path. Third-party clients, if they ever matter, get
+  `protocol.md` and the fuzzed reference decoder. Protobuf stays an option for the coordinator's
+  API in cluster mode, which is control traffic only.
 - The sender writes everything queued with one `writev` and never waits to fill a batch:
   latency comes before packet efficiency.
 - Bulk frames are cut to `clamp(rate × min(4 ms, RTT / 4), 8 KiB, 256 KiB)`. On builder that is
@@ -448,7 +469,7 @@ Scheduling:
 - The listener is `rbuild-agent --listen [ADDRESS:]PORT`, run as the build host's user: a systemd
   user unit, a launchd agent on macOS, or started by hand. It needs no root. It starts one session per connection, with the
   namespaces and the kill on disconnect of a session started over ssh. In the later modes the
-  persistent agent (persistent-mode) and the server (multi-tenant-server) listen the same way.
+  persistent agent (persistent-mode) and the server (server-mode) listen the same way.
 - Keys are made once, where they are used, and only public keys are exchanged:
   - the listener makes its Ed25519 key on first start (`~/.rbuild/listener_key`, mode 0600), and
     `rbuild-agent --key` prints the public key and its fingerprint;
@@ -733,8 +754,13 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
 | Gradle | JUnit 5 | `./gradlew assemble` | — |
 | npm, TypeScript | the TypeScript compiler | `npm ci && npx hereby local` | tsc, ESLint |
 | Bun | a Bun-built project, for example Elysia or Hono's monorepo | `bun install && bun run build` | `bun test` |
+| .NET | Jellyfin, or PowerShell | `dotnet build -c Release` | `dotnet format --verify-no-changes` |
+| Python with native extensions | pydantic-core (maturin), or NumPy (Meson) | `uv build --wheel` | Ruff, mypy, pip-audit |
 | all | the whole corpus | — | Trivy, Semgrep |
 
+- A second set, timed when their presets come (tool-integration task 2.4): Meson (GLib), Zig
+  (Ghostty), SwiftPM (swift-nio, or SwiftPM itself), sbt (Cats, or the Scala 3 compiler), Mix
+  (Plausible Analytics, with Credo and Dialyzer).
 - Later, on hosts that can take them: the Linux kernel (`defconfig`, on builder and a many-core
   host) and the FreeBSD kernel (`GENERIC`, natively on a FreeBSD runner and from Linux through
   `make.py`) (tool-integration T6).
@@ -764,8 +790,8 @@ In order of what they remove, all without root:
   build go to rbuild after a warm start; the alternatives below are prototyped only if that time
   is a real share of the build.
 
-Without any user-space hop, considered (each needs root, so a shared server or a host where the
-user has root, never one-shot mode on an ordinary account):
+Without any user-space hop, considered (each needs root, so a host where the user has root, never
+an ordinary account):
 
 | Alternative | How it works | Against |
 |---|---|---|
@@ -788,17 +814,82 @@ Purely in user space, with no kernel file system at all (no root):
 | Approach | How it works | Against |
 |---|---|---|
 | seccomp user notification with fd injection (Linux 5.9+) | path-based calls of the build (`openat`, `statx`, `access`, `readlink`, `execve`) stop in the kernel and wake the agent, which opens the file in a tmpfs it fills on demand and injects the descriptor (`SECCOMP_IOCTL_NOTIF_ADDFD`); reads, `getdents` and `mmap` on that descriptor then run natively | a BPF filter cannot read path strings, so every path-based call of every path goes to the agent, including repeats that FUSE answers from the dentry cache; io_uring's file operations bypass seccomp, so it must be blocked for the build; many calls to cover (`openat2`, `*at` variants, `execveat`) |
-| `LD_PRELOAD` interposition | the C library's file calls are rewritten in the build's processes | static binaries (Go, musl, Rust with `-static`) and direct system calls bypass it |
+| `LD_PRELOAD` interposition | the C library's file calls are answered in the build's own processes, from memory shared with the agent | static binaries and direct system calls bypass it; evaluated below as a fast path on top of FUSE, not a replacement |
 | ptrace (as PRoot does) | the agent edits each system call | two context switches per call; several times slower on builds |
-| A user-space kernel (gVisor's `runsc --rootless`) | the build runs on gVisor's own VFS in user space, with files served by rbuild | every system call of the build is handled in user space, a large overhead on compiler workloads [?]; its value is sandboxing, which multi-tenant servers could use separately |
+| A user-space kernel (gVisor's `runsc --rootless`) | the build runs on gVisor's own VFS in user space, with files served by rbuild | every system call of the build is handled in user space, a large overhead on compiler workloads [?]; its value is sandboxing, which servers could use separately |
 
 - None of these takes the kernel–user-space hop away: they move it from the file system to the
   system-call boundary, where the kernel's caches no longer help. seccomp with fd injection is the
   best of them, since reads stay native; task 9.7 measures it against FUSE on builder.
 
+#### `LD_PRELOAD` as a fast path
+
+Builds whose binaries are static (the Go toolchain, `-static` musl tools) are not served by it;
+they keep using FUSE, and so does everything else the library does not cover. FUSE stays the
+ground truth, so a call the library misses is slower, never wrong.
+
+- `librbuild_preload.so` is set in the build's `LD_PRELOAD` by the agent. It maps a read-only
+  table the agent shares (a `memfd`): path → attributes, state and, for content already in the RAM
+  store, the backing file in the session's tmpfs. Entries carry a generation, read under a seqlock,
+  so invalidations (D10) apply without locks in the build.
+- Answered in process, with no system call: `stat`, `lstat`, `fstatat`, `statx`, `access`,
+  `faccessat`, `readlink` of known names, and negative lookups. `open` and `fopen` for reading
+  of a file whose content is present open the tmpfs backing file directly: reads and `mmap` then
+  run at tmpfs speed with no FUSE request, on every kernel (passthrough needs Linux 6.9+, and
+  FreeBSD and macOS hosts have none).
+- Left to FUSE: opens for writing (outputs must be journaled, D13), directories (`opendir` and
+  `getdents`; READDIRPLUS already keeps them in the kernel), unknown names and misses.
+- Identity: a descriptor opened on a backing file would show tmpfs's device and inode, so the
+  library tracks the descriptors it opened and answers `fstat`, `readlink("/proc/self/fd/N")` and
+  `realpath` on them with the mount's identity and path; tools that compare `st_dev`/`st_ino`
+  (`cp`, `make`, `git`) see one file. `dup`, `fork` and `exec` keep the table consistent (it lives
+  in the shared mapping, keyed by descriptor and pid).
+- Coverage: glibc's internal calls do not go through the interposed symbols (`fopen` does not
+  call `open`), so each entry point is wrapped on its own: the `open`, `stat` and `access`
+  families with their `64` and `*at` variants, `fopen`, `freopen`, `realpath`, `canonicalize_file_name`.
+  musl's dynamic binaries need their own symbol list [?] task 9.8.
+- Where it does not apply, silently: static binaries; set-uid binaries (the loader ignores
+  `LD_PRELOAD`); builds that clear the environment (`env -i`, some sandboxes); direct system
+  calls (Go's runtime even in dynamic binaries). On macOS hosts, `DYLD_INSERT_LIBRARIES` is
+  stripped for SIP-protected binaries (`/bin/sh`, `/usr/bin/*`) and for hardened-runtime binaries
+  without the entitlement, so it helps Homebrew and toolchain binaries only. FreeBSD's loader
+  takes `LD_PRELOAD` as Linux's does.
+- What it saves: a stat that FUSE's caches answer costs about 1 µs in the kernel (est.); from the
+  shared table, under 0.1 µs. The bigger saving is the first `open` of a known file (one FUSE
+  request, est. 10–20 µs) and reads where passthrough is missing. Task 9.8 measures it on builder.
+- Risk: an interposition bug gives a wrong answer, not an error. `RBUILD_PRELOAD_CHECK=1` makes the
+  library ask FUSE as well and abort on any difference; the corpus runs with it in task 9.8, and
+  the same-results check (project-requirements task 1.1) runs with the library on.
+
+#### The miss path without user space
+
+A kernel file system (`rbuildfs`, above) still sends misses to the agent in user space, and the
+agent to the network. A kernel module can own sockets itself (`sock_create_kern`), as NFS, SMB,
+Ceph and 9p do, so the miss path could stay in the kernel:
+
+- Encryption: kTLS encrypts and decrypts TLS records in the kernel, and the handshake is done in
+  user space once per connection through the kernel's handshake upcall (`net/handshake`, Linux
+  6.5+, used by NFS over TLS with `tlshd`). ssh cannot run in the kernel, so this applies only to
+  direct sockets (D16, D17) and trusted mode, never to the ssh path, which already crosses user
+  space twice (agent and ssh).
+- Design: the module owns one data lane with kTLS for demand reads and listings; the agent keeps
+  control, pushes and the journal, and hands the lane to the module after the handshake.
+- What it gains: user-space hops on a miss cost about 20–40 µs together (FUSE request and reply,
+  the socket send and the wake-up on the reply; est.). Against builder's 121 ms round trip that is
+  0.03%; on a LAN with 100–500 µs round trips, 4–30%; on a 25 µs link, most of the time.
+- A user-space alternative with the same effect: FUSE over io_uring (task 9.2) and the lane's
+  socket on one ring, with a polling thread (`SQPOLL`) and busy polling on the socket, removes the
+  context switches and system calls at the cost of a core spinning while builds run. It needs no
+  module and works with rustls.
+- NFS or SMB from the local machine instead, with the kernel's own clients: rejected. A round trip
+  per lookup and per open (NFSv4 compounds help only in part), no prediction or push, root to
+  mount on the host, and a server exported from the user's machine.
+- Verdict: only for a LAN with direct sockets, and only after the polling variant has been
+  measured; task 11.10 adds a kTLS lane to the `rbuildfs` prototype to compare the two.
 
 - Verdict for now: FUSE with the techniques of the first table, everywhere; seccomp interception
-  and a custom kernel module only if tasks 9.7 and 11.10 show a clear gain. fanotify pre-content
+  and a custom kernel module only if tasks 9.7 and 11.10 show a clear gain; the `LD_PRELOAD` fast
+  path if task 9.8 shows one on dynamic toolchains, on every host system. fanotify pre-content
   on tmpfs is the strongest candidate for servers with root: placeholders cost nothing on tmpfs,
   content stays in RAM, and the metadata cache makes the up-front listing cheap on warm starts.
   Task 11.9 prototypes it on a host with root and a 6.14+ kernel, and compares it with FUSE on the
@@ -906,7 +997,7 @@ ssh comes first: M1–M4 make the ssh path fast, and direct sockets follow in M5
   QUIC decision (task 9.4).
 - `sshfs/` stays until M3. Then the native version becomes the default, and whether `sshfs/` stays
   as a fallback is decided then.
-- After M6: the changes persistent-mode, multi-tenant-server and cluster-mode, in that order
+- After M6: the changes persistent-mode, server-mode and cluster-mode, in that order
   (project-requirements P2). They reuse this change's protocol and agent, and add their messages
   under new protocol versions.
 

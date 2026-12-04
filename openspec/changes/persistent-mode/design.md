@@ -24,7 +24,7 @@ that survive a dropped connection or a sleeping laptop; the same results as one-
 
 Non-goals: a remote terminal (stdin stays `/dev/null` and there is no pty, as in one-shot mode);
 watch mode that rebuilds on save (a later change could add it on top of push on save); serving
-several users (multi-tenant-server).
+several clients from one server (server-mode).
 
 ## What persistent mode saves
 
@@ -147,7 +147,7 @@ side; and tool daemons that may miss changes (D3).
 
 - ssh forwarding needs `AllowStreamLocalForwarding`, on by default in OpenSSH [?] builder, task
   1.3.
-- The same methods reach a shared server (multi-tenant-server).
+- The same methods reach a server (server-mode).
 
 ### D7. One connection per host
 

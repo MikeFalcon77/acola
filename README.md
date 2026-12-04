@@ -33,12 +33,12 @@ Native version (designed):
   go before predicted data and uploads, in both directions.
 - **Prediction**: metadata and files the build will read are pushed ahead, from traces of earlier
   runs and from what changed locally.
-- **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm and Bun projects build without
-  changes. With rbuild's shims on PATH, `RBUILD_HOST=builder cargo build` builds remotely and plain
+- **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (C#, F#) and Python
+  projects build without changes; Meson, Zig, SwiftPM, sbt and Mix follow. With rbuild's shims on PATH, `RBUILD_HOST=builder cargo build` builds remotely and plain
   `cargo build` locally, as `CC=distcc` switches distcc. Presets keep bulky outputs (`target/`,
   `node_modules/`) on the host and bring artifacts back.
 - **Checks and scans**: linters, type checkers and security scanners (golangci-lint, govulncheck,
-  clippy, tsc, ESLint, mypy, clang-tidy, Trivy, Semgrep) offload the same way, with their output,
+  clippy, tsc, ESLint, mypy, `dotnet format`, clang-tidy, Trivy, Semgrep) offload the same way, with their output,
   exit codes and reports unchanged; git hooks and CI scripts that call them keep working.
 - **Large trees**: the Linux kernel, FreeBSD's userland and kernel (on a FreeBSD host, or
   cross-built from Linux).
@@ -55,7 +55,7 @@ Native version (designed):
   and a LAN profile. Any way in: a custom ssh command, a connect command such as
   `virtctl ssh` or `kubectl exec`, and direct sessions through forwarded ports.
 - **Modes**: one-shot (default); persistent (a local daemon and a long-lived remote session);
-  a shared multi-tenant server; a cluster whose coordinator picks a server from a fleet.
+  a server for several clients of one user, isolated from each other; a cluster whose coordinator picks a server from a fleet.
 - **Observability**: `--stats` per build; Prometheus metrics for the daemon, servers and the
   coordinator.
 
@@ -73,7 +73,8 @@ Native version (designed):
 - Source content is never written to the host's disk: it stays in RAM for the session. Only
   scratch directories, staged outputs and kept outputs (encrypted with a key only your machine
   holds) are on disk.
-- Shared servers give each tenant its own uids and limits, and share nothing across tenants.
+- A server keeps its clients apart (namespaces, cgroups and limits per client) and shares no
+  tree data between them.
 
 ## How it compares
 
@@ -88,5 +89,5 @@ against the live local tree. The full comparison is in
 | Path | What |
 |---|---|
 | `sshfs/` | the prototype, its examples and smoke tests |
-| `openspec/changes/` | the changes in progress: native-protocol, persistent-mode, multi-tenant-server, cluster-mode, windows-client, tool-integration, build-environments, project-requirements |
+| `openspec/changes/` | the changes in progress: native-protocol, persistent-mode, server-mode, cluster-mode, windows-client, tool-integration, build-environments, project-requirements |
 | `openspec/reference/project/` | the project requirements, the comparison and the execution plan |
