@@ -449,6 +449,8 @@ fn config_rejects() {
         "fetch = [{ from = \"a\", to = \"b\", mode = 1 }]",
         "returns = [\"../x\"]",
         "scratch = [\".\"]",
+        "vars = { \"A=B\" = \"1\" }",
+        "[preset.cargo]\nvars = { \"\" = \"1\" }",
         "scratch = [\"*/build\"]",
         "scratch = [{ marker = \"app/pom.xml\", dir = \"target\" }]",
         "fetch = [{ from = \"./\" }]",

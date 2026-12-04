@@ -187,6 +187,10 @@ impl Config {
         if self.scratch_store_fallback == Some(Store::Encrypted) {
             return Err(Error("scratch_store_fallback cannot be `encrypted`".into()));
         }
+        let override_vars = self.preset.values().flat_map(|o| o.vars.keys());
+        for name in self.vars.keys().chain(override_vars) {
+            var_name(name)?;
+        }
         check_rules(&self.scratch, &self.returns, &self.keep, &self.fetch)?;
         check_rules(&[], &[], &[], &self.push)?;
         for o in self.preset.values() {
@@ -243,9 +247,7 @@ fn check_rules(
             }
             Scratch::OutOfTree { dir, var } => {
                 relative("scratch", dir)?;
-                if var.is_empty() || var.contains('=') {
-                    return Err(Error(format!("scratch `{dir}`: bad variable name `{var}`")));
-                }
+                var_name(var)?;
             }
         }
     }
@@ -257,6 +259,14 @@ fn check_rules(
         if !t.to.is_empty() {
             relative("to", &t.to)?;
         }
+    }
+    Ok(())
+}
+
+/// A name that can be set in an environment.
+fn var_name(name: &str) -> Result<(), Error> {
+    if name.is_empty() || name.contains(['=', '\0']) {
+        return Err(Error(format!("bad variable name `{name}`")));
     }
     Ok(())
 }

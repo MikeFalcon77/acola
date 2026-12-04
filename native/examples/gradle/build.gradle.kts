@@ -3,5 +3,5 @@ plugins {
 }
 
 application {
-    mainClass = "example.Hello"
+    mainClass.set("example.Hello")
 }
