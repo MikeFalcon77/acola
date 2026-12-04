@@ -142,13 +142,18 @@ background and in predicted order (D12).
   token after the handshake (D17). Lanes carry only bulk classes (C4, C5, U4); lane 0 keeps
   control and demand.
 - Lanes are off by default: on builder 4 channels or 4 connections gave no gain [v]. They help
-  where one channel's window (OpenSSH session window, 2 MB [?] task 1.3) or one TCP flow caps the
-  throughput: 1 Gbit/s at 121 ms needs about 15 MB in flight.
-- Small frames and Nagle: OpenSSH may leave TCP_NODELAY off for sessions without a tty
-  [?] task 1.3. A small frame sent while earlier bytes are unacknowledged could then wait up to a
-  round trip. If 1.3 confirms it: locally, ssh runs with `ProxyCommand` set to rbuild itself, which
-  owns the socket (TCP_NODELAY, TCP_NOTSENT_LOWAT, RTT and window from TCP_CONNECTION_INFO); on the
-  build host, a raw-mode pty session (`-tt`) makes sshd treat the session as interactive.
+  where one channel's window or one TCP flow caps the throughput: 1 Gbit/s at 121 ms needs about
+  15 MB in flight. The sshd session window is 2 MiB with 32 KiB packets, about 17 MB/s per channel
+  at 121 ms [v] (task 1.3, 2026-12-04, `ssh -vvv`: `rcvd adjust 2097152`, `rmax 32768`; builder's
+  OpenSSH 8.9p1 and the many-core test host's OpenSSH 9.9).
+- Small frames and Nagle: ssh and sshd send small frames without Nagle's delay on sessions
+  without a tty, so rbuild runs no `ProxyCommand` of its own and no pty for it [v] (task 1.3,
+  2026-12-04, `native/checks/ssh-nagle` over `ssh -T` from the development Mac's OpenSSH 10.5p1,
+  medians of 5–7). A 64-byte frame sent 5 ms after another arrives 5–6 ms after it in both
+  directions on builder and on the many-core test host, and no later than 6 ms after 64 KiB or
+  1 MiB of bulk data; idle round trips are 105–121 ms and 112 ms. A socket rbuild owns, or a
+  `ProxyCommand` relay in between, needs TCP_NODELAY: through a relay without it the same frame
+  waited 97 ms (control, builder).
 - Direct sockets (TCP with or without TLS) are D16–D19. They use no ssh at all.
 
 ### D5. Framing
@@ -262,32 +267,54 @@ Remote → local:
 ### D10. Remote filesystem
 
 - Validated entries and attributes get kernel timeouts of an hour, renewed while the session runs;
-  local changes invalidate them (FUSE notify inval entry/inode). Missing names in a complete
-  listing are answered as negative entries with the same timeout [?] task 1.2.
+  local changes invalidate them (FUSE notify inval entry/inode) [v]. Missing names in a complete
+  listing are answered as negative entries (node id 0) with the same timeout; the kernel caches
+  them, and a plain ENOENT is not cached [v].
 - `open` never goes over the network: rbuild answers it locally, or the kernel does not send it
   (`NO_OPEN_SUPPORT`, below). FOPEN_KEEP_CACHE keeps the page cache across opens; `readdir` is
-  served from the listing and cached by the kernel (FOPEN_CACHE_DIR).
+  served from the listing and cached by the kernel (FOPEN_CACHE_DIR): a 1000-name listing is 41
+  READDIRPLUS, the `stat`s after it need no lookup, and a second listing sends no request [v].
 - Content lives in a RAM store, by default min(25% of RAM, 4 GiB), with LRU eviction; pushed
   content nobody used is evicted first. Pushed data for an inode the kernel already knows may go
-  straight into the page cache (FUSE notify store) [?] task 1.2.
+  straight into the page cache (FUSE notify store): pushed pages are read with no READ [v].
 - FUSE init requests the performance options the kernel offers and runs without the rest: an
   option the kernel (or macFUSE, FreeBSD's `fusefs`, `fuser`) lacks is skipped, listed once in
-  `rbuild --explain` and in `--stats`, and never fails the mount. The list lives in the code, and
-  task 1.2 records which each host offers [?] task 1.2. Performance options: async reads and
-  direct I/O, parallel dirops, READDIRPLUS always, cached symlinks, `MAX_PAGES` and the largest
-  `max_write`, `max_readahead` and `max_background`.
+  `rbuild --explain` and in `--stats`, and never fails the mount. The list lives in the code.
+  Performance options: async reads and direct I/O, parallel dirops, READDIRPLUS always, cached
+  symlinks, `MAX_PAGES` and the largest `max_write`, `max_readahead` and `max_background`.
+- Both hosts offer every option here and in D13 and D28 but passthrough and FUSE over io_uring
+  (builder: kernel 6.8, FUSE 7.39; the many-core test host: 5.14, FUSE 7.37); `fuser` accepts
+  all the others, and the mount and every check succeed with them on and those two skipped [v].
+  Of the options outside these lists, builder also offers `DIRECT_IO_ALLOW_MMAP` and
+  `HAS_INODE_DAX`; neither offers `HAS_RESEND`, `ALLOW_IDMAP` or `REQUEST_TIMEOUT` [v].
+- READDIRPLUS always, not `READDIRPLUS_AUTO`: with AUTO the kernel went back to READDIR after the
+  first batch when no lookups followed, and 975 of 1000 later `stat`s went upstream [v].
+- `MAX_PAGES` gives 256 pages (from `max_write` 1 MiB). Both hosts cap `max_readahead` at 128 KiB,
+  so buffered reads come as 128 KiB READs, 256 KiB after `POSIX_FADV_SEQUENTIAL`; more needs the
+  mount's `read_ahead_kb`, which needs root [v].
 - Options that change behaviour are decided where that behaviour is, each with its fallback:
   - `NO_OPEN_SUPPORT` and `NO_OPENDIR_SUPPORT` only while passthrough is off, since passthrough's
-    backing file and `FOPEN_KEEP_CACHE` travel in the open reply; whether the kernel keeps the
-    page cache across opens without open replies [?] task 1.2.
+    backing file and `FOPEN_KEEP_CACHE` travel in the open reply. Without open replies the
+    kernel still keeps the page cache across opens: one OPEN and one OPENDIR answered ENOSYS
+    were the only ones, and the inval-inode and notify-store checks passed [v].
   - `EXPLICIT_INVAL_DATA`, not `AUTO_INVAL_DATA` (a GETATTR per open): rbuild invalidates itself
     with the notify messages above.
   - Writeback cache: D13. Passthrough, `splice` and FUSE over io_uring: D28.
-- One dispatch thread at first [?] task 1.2. `fuser` has several event loops per session
-  (`Config::n_threads`) and cloned descriptors (`FUSE_DEV_IOC_CLONE`) [v] D14. Cloned `/dev/fuse`
-  queues, one per CPU,
-  come in if a many-core run saturates it (tasks 9.1, 11.5). Passthrough needs a newer kernel than
-  builder's 6.8 [?] (task 9.2).
+- Replies can be deferred: a lookup answered from another thread 300 ms later did not hold up a
+  lookup in the same directory meanwhile (under 0.4 ms) [v].
+- One dispatch thread at first, `fuser`'s `Config::n_threads` and cloned descriptors
+  (`FUSE_DEV_IOC_CLONE`, D14) when a build saturates it (tasks 9.1, 11.5). Trivial GETATTRs
+  (`fstat` with attribute timeout 0) from N client threads, all options on, as an upper bound for
+  real requests [v]: builder 42k/s (N = 1), 71k/s (2), 171k/s (4, the thread at 87% of a core);
+  the many-core test host 216k/s (1), 420k/s (2), then 290k–330k/s up to N = 64 with the thread at
+  100%, saturated, where 8 event loops on cloned descriptors reach 0.78M/s (N = 16–32).
+- `fuser`'s unmount through `fusermount3` reported EBUSY in 1 of 10 runs on builder although the
+  mount was gone: the connection outlived its wait [v]. The agent's cleanup treats that as done.
+- The facts marked [v] in this section are from task 1.2, 2026-12-04: `native/checks/fuse`, a
+  `fuser` 0.19 file system without libfuse that requests these options, on builder and on the
+  many-core test host, inside the agent script's namespaces (`unshare --user --map-root-user
+  --mount --pid`, where `fuser` mounts with mount(2)) and outside them (where it falls back to
+  `fusermount3`); all checks pass in every run.
 - The build's writes go to staging (D13) and are read back from there; listings show the
   session's changes over the local listing.
 
@@ -435,7 +462,7 @@ Scheduling:
 - builder [v] (`/etc/os-release`, `uname`, `/boot/config-*`, 2026-12-04): Ubuntu 22.04.5 LTS,
   kernel 6.8.0-1053-aws, no `CONFIG_FUSE_IO_URING` (6.14+), io_uring enabled
   (`kernel.io_uring_disabled` 0). io_uring for FUSE is tested on a newer host (task 11.9's).
-- Crates to confirm in tasks 1.1–1.2: `fuser`, `zstd`, `aws-lc-rs` (the cache's ciphers, and
+- Crates: `fuser` [v] (task 1.2, D10). To confirm: `zstd`, `aws-lc-rs` (the cache's ciphers, and
   rustls's provider in D17), `blake3`, `nix`, an embedded store for the cache (`redb` [?]),
   `inotify` (Linux), `notify` (Windows) and FSEvents bindings (D22) [?].
 - Namespaces: at first the prototype's agent script launches `rbuild remote` in place of sshfs;
@@ -444,7 +471,8 @@ Scheduling:
   (`native/scripts/build-linux.sh`, Docker Desktop's Linux VM) [v] (task 1.1, 2026-12-04: 2 min 17 s
   cold, a 581 KB static-pie binary with aws-lc-rs that runs on builder and on the many-core test
   host). builder's own Rust (1.75) is too old for the workspace (edition 2024). FreeBSD and macOS
-  binaries later (task 11.6).
+  binaries later (task 11.6). One-off checks are standalone Cargo projects under
+  `native/checks/` (own `[workspace]`), built the same way by `native/checks/build.sh NAME`.
   `rbuild --install HOST` picks the binary by the host's `uname -sm` and copies it.
 
 ### D15. Observability
@@ -700,6 +728,11 @@ has is a fast path behind this layer, never something the protocol depends on.
 | Swap check (project-requirements P4) | `/proc/swaps`, dm-crypt | `swapinfo`, `.eli` devices | swap is encrypted by default [?] |
 | Listener service (D17) | systemd user unit | started by hand or from cron `@reboot` | launchd agent |
 
+- Linux hosts checked [v] (2026-12-04): builder (Ubuntu 22.04) and the many-core test host (RHEL
+  CoreOS 9, SELinux enforcing, `/dev/fuse` 0666, `fusermount3` 3.10.2 without `user_allow_other`)
+  both mount FUSE without privileges, in a user namespace and through `fusermount3` (D10 has their
+  kernels and FUSE options). On the many-core test host io_uring is off entirely
+  (`kernel.io_uring_disabled` 2), `/var` is XFS (no fscrypt) and `/dev/shm` is a 94 GB tmpfs.
 - Without a mount namespace, two sessions of one tree at once cannot share the mount path: the
   second gets `src.2` and a warning that absolute paths in its outputs differ.
 - HELLO carries the host's system and architecture; the client picks per-host defaults by them.
@@ -854,7 +887,7 @@ In order of what they remove, all without root:
 |---|---|---|
 | Long entry and attribute timeouts with invalidation, negative entries (D10) | repeated `lookup`, `stat` | every FUSE |
 | READDIRPLUS with long timeouts: one listing fills the kernel's entries and attributes for a whole directory | the first `lookup` and `stat` of each listed name | Linux, FreeBSD [?] task 9.6 |
-| Notify store (D10): pushed content goes straight into the page cache | the first `read` of pushed files | Linux [?] task 1.2 |
+| Notify store (D10): pushed content goes straight into the page cache | the first `read` of pushed files | Linux [v] task 1.2 |
 | `FOPEN_KEEP_CACHE`, `FOPEN_CACHE_DIR`, writeback cache | reads after open, `readdir`, small writes | Linux; macFUSE in part [?] task 11.6 |
 | Passthrough: an open file is backed by a file in tmpfs or staging, read and written by the kernel directly | every `read`, `write` and `mmap` of an open file | Linux 6.9+ (task 9.2) |
 | FUSE over io_uring: requests through shared rings, one queue per CPU | the system call per request, wake-ups | Linux 6.14+ with the `fuse` module's `enable_uring` set by root; not in `fuser` (D14) (task 9.2) |
@@ -1036,8 +1069,10 @@ Remote → local:
   a missing coverage marker turns the start into VALIDATE (D11).
 - [A watcher that drops events: inotify out of watches or queue, a full ReadDirectoryChangesW
   buffer] → on macOS history from the last id; elsewhere VALIDATE of the tree (D22).
-- [One FUSE dispatch thread saturates on many-core hosts] → cloned queues (tasks 9.1, 11.5).
-- [Nagle on non-tty ssh sessions] → measured in task 1.3; ProxyCommand or pty mitigations.
+- [One FUSE dispatch thread saturates on many-core hosts] → seen with trivial requests (task 1.2,
+  D10); cloned queues (tasks 9.1, 11.5).
+- [Nagle on non-tty ssh sessions] → not seen on either host (task 1.3); sockets rbuild owns set
+  TCP_NODELAY.
 - [Remote RAM on small hosts (builder: 7 GiB)] → content store cap; pushes stop when it is full.
 - [Case and Unicode normalization: the Mac usually folds both, Linux neither] → names are used as
   stored; a lookup that works only on the Mac fails on the build host, as it would on any Linux;
