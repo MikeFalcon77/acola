@@ -39,7 +39,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | Nushell | Cargo | — | 183.4 s | ❌ failed¹ | … | … |
 | Prometheus | `go build` | — | 52.0 s | 55.3 s | … | … |
 | Apache Maven | Maven, `-T 1C` | — | 23.4 s | ❌ failed² | … | … |
-| JUnit 5 | Gradle, `--parallel` | — | 59.2 s | 74.4 s³ | … | … |
+| JUnit 5 | Gradle, `--parallel` | — | 59.2 s | ⚠️ 74.4 s³ | … | … |
 | TypeScript | npm, hereby | — | 21.7 s | 25.4 s | … | … |
 | TypeScript | Bun, hereby | — | … | … | … | … |
 | Mattermost webapp (v12.1.1) | Bun | — | … | … | … | … |
