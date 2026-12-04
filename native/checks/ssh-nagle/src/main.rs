@@ -4,8 +4,9 @@
 //!   ssh-nagle proxy HOST PORT [nagle] ssh ProxyCommand; sets TCP_NODELAY unless `nagle` (a control)
 //! Each test sends a first frame (64 bytes or bulk), then 5 ms later a 64-byte frame, and reports
 //! how long after the first frame's last byte the small one arrived. After a 64-byte frame that is
-//! about 5 ms without Nagle and about a round trip with it. After bulk data it tells nothing apart:
-//! with Nagle the bulk data's tail waits too, and the small frame arrives with it.
+//! about 5 ms without Nagle, and a round trip or more with it (a delayed ACK may add to it). After
+//! bulk data it tells nothing apart: with Nagle the bulk data's tail waits too, and the small frame
+//! arrives with it.
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -95,9 +96,15 @@ fn proxy(host: &str, port: &str, nagle: bool) {
 
 fn stats(mut v: Vec<f64>) -> String {
     v.sort_by(f64::total_cmp);
+    let n = v.len();
+    let median = if n % 2 == 1 {
+        v[n / 2]
+    } else {
+        (v[n / 2 - 1] + v[n / 2]) / 2.0
+    };
     format!(
         "median {:6.1} ms, min {:6.1}, max {:6.1}",
-        v[v.len() / 2],
+        median,
         v[0],
         v[v.len() - 1]
     )
@@ -175,7 +182,9 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     match a.get(1).map(String::as_str) {
         Some("remote") => remote(),
-        Some("proxy") => proxy(&a[2], &a[3], a.get(4).is_some_and(|s| s == "nagle")),
+        Some("proxy") if a.len() >= 4 => {
+            proxy(&a[2], &a[3], a.get(4).is_some_and(|s| s == "nagle"))
+        }
         Some("local") => {
             let reps = a
                 .get(2)
@@ -216,6 +225,10 @@ mod tests {
         assert_eq!(
             stats(vec![3.0, 1.0, 2.0]),
             "median    2.0 ms, min    1.0, max    3.0"
+        );
+        assert_eq!(
+            stats(vec![4.0, 1.0, 2.0, 3.0]),
+            "median    2.5 ms, min    1.0, max    4.0"
         );
     }
 }

@@ -1,7 +1,8 @@
 //! Task 1.2: checks the FUSE behaviour design.md D10 relies on, with fuser and no libfuse.
 //! Usage: fuse-check MOUNTPOINT [DISPATCH_THREADS [BENCH_SECONDS [+FLAG|-FLAG...]]]
 //! FLAG is an InitFlags name such as FUSE_READDIRPLUS_AUTO, added to or removed from D10's set.
-//! Run it inside `unshare -Urm` (mount(2) directly) or outside (fuser falls back to fusermount3).
+//! Run it inside the agent script's namespaces, `unshare --user --map-root-user --mount --pid
+//! --fork` (fuser mounts with mount(2)), or outside them (fuser falls back to fusermount3).
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -470,7 +471,7 @@ fn main() {
     cfg.clone_fd = threads > 1;
     let t0 = Instant::now();
     let session = fuser::spawn_mount(fs_, &mnt, &cfg).expect("mount");
-    // the first request waits for INIT
+    // spawn_mount returns after the INIT handshake
     let root_ino = fs::metadata(&mnt).expect("stat root").ino();
     println!(
         "mounted in {:?} (root ino {root_ino}), dispatch threads {threads}",
@@ -491,17 +492,20 @@ fn main() {
         "{} negative entry (node id 0, entry timeout 1 h) cached: {missing} lookup(s) for 2 stats; plain ENOENT: {other} lookups for 2 stats",
         verdict(missing == 1 && other == 2)
     );
+    let negative_cached = missing == 1;
 
-    // 2. notify inval entry, on the cached negative entry
+    // 2. notify inval entry, on the cached negative entry (fuser reports the kernel's ENOENT as
+    // Ok, so this means something only if check 1 found the entry cached)
     let r = n.inval_entry(INodeNo(ROOT), OsStr::new("missing"));
     let _ = fs::metadata(mnt.join("missing"));
     let missing = lookups(&c, ROOT, "missing");
     println!(
         "{} notify inval entry ({r:?}): lookups after it {missing}",
-        verdict(r.is_ok() && missing == 2)
+        verdict(negative_cached && r.is_ok() && missing == 2)
     );
 
-    // 3. deferred reply, with a second lookup in the same directory while it is pending
+    // 3. deferred reply, with a second lookup in the same directory while it is pending: with one
+    // dispatch thread, and PARALLEL_DIROPS for the two lookups in one directory
     let m = mnt.clone();
     let slow = thread::spawn(move || {
         let t = Instant::now();
@@ -515,7 +519,11 @@ fn main() {
     let slow = slow.join().unwrap();
     println!(
         "{} deferred reply: slow lookup answered from another thread after {slow:?}; a lookup in the same directory meanwhile took {quick:?}",
-        verdict(slow >= Duration::from_millis(290) && quick < Duration::from_millis(100))
+        if threads > 1 {
+            "SKIP (more than one dispatch thread)"
+        } else {
+            verdict(slow >= Duration::from_millis(290) && quick < Duration::from_millis(100))
+        }
     );
 
     // 4. notify inval inode: cached v1 survives a server change until invalidated
@@ -564,16 +572,26 @@ fn main() {
         .sum();
     println!(
         "{} listing: {l1}/{l2} entries, READDIRPLUS {rdp}, READDIR {rd}, requests for the second listing {again}, lookups for {DIR_N} stats after it {lk}",
-        verdict(rdp > 0 && again == 0 && lk == 0)
+        verdict(l1 == DIR_N as usize && l2 == DIR_N as usize && rdp > 0 && again == 0 && lk == 0)
     );
 
-    // 7. request sizes (max_pages), plain and with FADV_SEQUENTIAL (doubles the readahead window)
-    for advise in [false, true] {
+    // 7. request sizes: buffered (readahead), with FADV_SEQUENTIAL (doubles the readahead window)
+    // and O_DIRECT (one 8 MiB read, split by max_pages)
+    for mode in ["", " with FADV_SEQUENTIAL", " with O_DIRECT"] {
         let _ = n.inval_inode(INodeNo(BIG), 0, 0);
         c.max_read.store(0, Relaxed);
         let reads0 = reads(&c, BIG);
-        let mut f = fs::File::open(mnt.join("big")).unwrap();
-        if advise {
+        let mut f = if mode.ends_with("O_DIRECT") {
+            use std::os::unix::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECT)
+                .open(mnt.join("big"))
+                .unwrap()
+        } else {
+            fs::File::open(mnt.join("big")).unwrap()
+        };
+        if mode.ends_with("FADV_SEQUENTIAL") {
             use std::os::fd::AsRawFd;
             unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_SEQUENTIAL) };
         }
@@ -581,9 +599,8 @@ fn main() {
             .read_to_end(&mut Vec::with_capacity(BIG_LEN as usize))
             .unwrap();
         println!(
-            "{} reads{}: {total} bytes in {} READs, largest READ {} KiB",
+            "{} reads{mode}: {total} bytes in {} READs, largest READ {} KiB",
             verdict(total as u64 == BIG_LEN),
-            if advise { " with FADV_SEQUENTIAL" } else { "" },
             reads(&c, BIG) - reads0,
             c.max_read.load(Relaxed) >> 10
         );

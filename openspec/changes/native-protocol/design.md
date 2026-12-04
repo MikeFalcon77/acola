@@ -143,19 +143,21 @@ background and in predicted order (D12).
   control and demand.
 - Lanes are off by default: on builder 4 channels or 4 connections gave no gain [v]. They help
   where one channel's window or one TCP flow caps the throughput: 1 Gbit/s at 121 ms needs about
-  15 MB in flight. The sshd session window is 2 MiB with 32 KiB packets, about 17 MB/s per channel
-  at 121 ms [v] (task 1.3, 2026-12-04, `ssh -vvv`: `rcvd adjust 2097152`, `rmax 32768`; builder's
-  OpenSSH 8.9p1 and the many-core test host's OpenSSH 9.9).
+  15 MB in flight. sshd's session window, which caps data to the build host, is 2 MiB with 32 KiB
+  packets, about 17 MB/s per channel at 121 ms [v] (task 1.3, 2026-12-04, `ssh -vvv`: `rcvd
+  adjust 2097152`, `rmax 32768`; builder's OpenSSH 8.9p1 and the many-core test host's OpenSSH
+  9.9). The local ssh's window, which caps data from the build host, is not measured [?].
 - Small frames and Nagle: ssh and sshd send small frames without Nagle's delay on sessions
   without a tty, so rbuild runs no `ProxyCommand` of its own and no pty for it [v] (task 1.3,
   2026-12-04, `native/checks/ssh-nagle` over `ssh -T` from the development Mac's OpenSSH 10.5p1,
   medians of 5–7). A 64-byte frame sent 5 ms after another, while the first is unacknowledged,
   arrives 5–6 ms after it in both directions on builder and on the many-core test host; idle round
   trips are 105–121 ms and 111–112 ms. Through a `ProxyCommand` relay without TCP_NODELAY the same
-  frame sent upstream waited 170 ms, a round trip plus a delayed ACK (control, builder), so a socket
-  rbuild owns, or a relay in between, needs TCP_NODELAY. TCP_NODELAY holds for the whole socket, so frames after bulk data are not delayed
-  either; sent after 64 KiB or 1 MiB, a small frame arrived with the bulk data's tail both with and
-  without Nagle, so that variant cannot tell them apart.
+  frame sent upstream waited 170 ms, a round trip plus a delayed ACK (control, builder), so a
+  socket rbuild owns, or a relay in between, needs TCP_NODELAY. TCP_NODELAY holds for the whole
+  socket, so frames after bulk data are not delayed either; sent after 64 KiB or 1 MiB, a small
+  frame arrived with the bulk data's tail both with and without Nagle, so that variant cannot tell
+  them apart.
 - Direct sockets (TCP with or without TLS) are D16–D19. They use no ssh at all.
 
 ### D5. Framing
@@ -275,7 +277,8 @@ Remote → local:
 - `open` never goes over the network: rbuild answers it locally, or the kernel does not send it
   (`NO_OPEN_SUPPORT`, below). FOPEN_KEEP_CACHE keeps the page cache across opens; `readdir` is
   served from the listing and cached by the kernel (FOPEN_CACHE_DIR): a 1000-name listing is 41
-  READDIRPLUS, the `stat`s after it need no lookup, and a second listing sends no request [v].
+  READDIRPLUS, the `stat`s after it need no lookup, and a second listing sends no request, both
+  with open replies and without them (`NO_OPEN_SUPPORT`, `NO_OPENDIR_SUPPORT`) [v].
 - Content lives in a RAM store, by default min(25% of RAM, 4 GiB), with LRU eviction; pushed
   content nobody used is evicted first. Pushed data for an inode the kernel already knows may go
   straight into the page cache (FUSE notify store): pushed pages are read with no READ [v].
@@ -292,9 +295,9 @@ Remote → local:
 - READDIRPLUS always, not `READDIRPLUS_AUTO`: with AUTO the kernel went back to READDIR after the
   first batch when no lookups followed, and 975 of 1000 later `stat`s went upstream [v].
 - `MAX_PAGES` reaches the kernel's limit of 256 pages, so 1 MiB is the largest useful `max_write`
-  (`fuser` sizes `max_pages` from it) [v]. Both hosts cap `max_readahead` at 128 KiB,
-  so buffered reads come as 128 KiB READs, 256 KiB after `POSIX_FADV_SEQUENTIAL`; more needs the
-  mount's `read_ahead_kb`, which needs root [v].
+  (`fuser` sizes `max_pages` from it): an 8 MiB O_DIRECT read comes as 1 MiB READs [v]. Both
+  hosts cap `max_readahead` at 128 KiB, so buffered reads come as 128 KiB READs, 256 KiB after
+  `POSIX_FADV_SEQUENTIAL`; more needs the mount's `read_ahead_kb`, which needs root [v].
 - Options that change behaviour are decided where that behaviour is, each with its fallback:
   - `NO_OPEN_SUPPORT` and `NO_OPENDIR_SUPPORT` only while passthrough is off, since passthrough's
     backing file and `FOPEN_KEEP_CACHE` travel in the open reply. Without open replies the
@@ -303,8 +306,9 @@ Remote → local:
   - `EXPLICIT_INVAL_DATA`, not `AUTO_INVAL_DATA` (a GETATTR per open): rbuild invalidates itself
     with the notify messages above.
   - Writeback cache: D13. Passthrough, `splice` and FUSE over io_uring: D28.
-- Replies can be deferred: a lookup answered from another thread 300 ms later did not hold up a
-  lookup in the same directory meanwhile (under 0.4 ms) [v].
+- Replies can be deferred: with one dispatch thread, a lookup answered from another thread 300 ms
+  later did not hold up a lookup in the same directory meanwhile (under 0.4 ms, with parallel
+  dirops) [v].
 - One dispatch thread at first, `fuser`'s `Config::n_threads` and cloned descriptors
   (`FUSE_DEV_IOC_CLONE`, D14) when a build saturates it (tasks 9.1, 11.5). Trivial GETATTRs
   (`fstat` with attribute timeout 0) from N client threads, all options on, as an upper bound for
@@ -317,7 +321,8 @@ Remote → local:
   `fuser` 0.19 file system without libfuse that requests these options, on builder and on the
   many-core test host, inside the agent script's namespaces (`unshare --user --map-root-user
   --mount --pid`, where `fuser` mounts with mount(2)) and outside them (where it falls back to
-  `fusermount3`); all checks pass in every run.
+  `fusermount3`), with these options and with `NO_OPEN_SUPPORT` and `NO_OPENDIR_SUPPORT` off; all
+  checks pass in every run.
 - The build's writes go to staging (D13) and are read back from there; listings show the
   session's changes over the local listing.
 
