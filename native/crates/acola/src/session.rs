@@ -16,16 +16,11 @@ use acola_link::lane::Config;
 use acola_link::{Job, Result, codec};
 use acola_local::{Applier, Failure, Op, Pool, Request, Transport, TreeEntry};
 use acola_local::{Tree, push_path, root_attr};
-use acola_proto::hello::caps;
+use acola_proto::hello::OFFER;
 use acola_proto::{
     Bye, Class, EnvVar, HelloHead, LocalHello, LocalMsg, Message, RemoteMsg, Run, SigNum, Signal,
     Stream,
 };
-
-/// The capabilities the client offers.
-const OFFER: u64 = caps::ZSTD | caps::FAST_CODEC;
-/// How long the end of the session waits for the agent to close the link.
-const CLOSE_WAIT: Duration = Duration::from_secs(5);
 
 /// What to run where.
 pub struct Params {
@@ -231,11 +226,19 @@ pub fn run(
         .collect();
     out.send(&LocalMsg::Run(Run { argv, cwd, env }));
 
-    // Until EXIT or the end of the link, forwarding signals.
+    // Until EXIT or the end of the link, forwarding signals. A second signal ends the session
+    // here, for a link that no longer answers.
     let mut g = shared.state.lock().unwrap();
+    let mut forwarded = false;
+    let mut gave_up = false;
     while g.exit.is_none() && !h.stopped() {
         if let Some(sig) = signal() {
+            if forwarded {
+                gave_up = true;
+                break;
+            }
             out.send(&LocalMsg::Signal(Signal { signal: sig }));
+            forwarded = true;
         }
         g = shared
             .cv
@@ -244,17 +247,20 @@ pub fn run(
             .0;
     }
     let (end, stats) = g.exit.take().unwrap_or_else(|| {
-        let why = link
-            .error()
-            .unwrap_or_else(|| "the connection ended".into());
+        let why = match gave_up {
+            true => "interrupted twice".into(),
+            false => link
+                .error()
+                .unwrap_or_else(|| "the connection ended".into()),
+        };
         (End::Lost(why), Vec::new())
     });
     let failures = g.applier.finish().to_vec();
     let _ = g.stdout.flush();
     let _ = g.stderr.flush();
     drop(g);
-    // Answers still queued (readahead the build never used) would wait for ACKs the agent stops
-    // sending after BYE: the pool stops and they go.
+    // Answers still queued (readahead the build never used) are of no use now: the pool stops
+    // and they go.
     let pool = pool.lock().unwrap().take();
     drop(pool);
     for &c in &Class::ALL[1..] {
@@ -265,11 +271,11 @@ pub fn run(
         out.send(&LocalMsg::Bye(Bye {}));
     }
     h.close();
-    // A frame begun before the discard may still wait for an ACK that never comes: the session
-    // is over either way.
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || tx.send(link.join()));
-    let _ = rx.recv_timeout(CLOSE_WAIT);
+    // Ends when the agent closes its side after BYE, or the connection goes; a link given up on
+    // ends when the caller stops ssh.
+    if !gave_up {
+        let _ = link.join();
+    }
     let (wire, rtt, rate) = h.with(|o| (o.stats().wire, o.pacer().rtt(), o.pacer().rate()));
     let n = |a: &AtomicU64| a.load(Ordering::Relaxed);
     let classes = Class::ALL
@@ -313,9 +319,8 @@ fn frame(out: &Out, s: &Shared, pool: &Mutex<Option<Pool>>, ty: u8, body: &[u8])
     let mut g = s.state.lock().unwrap();
     if let Some(op) = Op::from_msg(&msg) {
         g.applier.journal(op);
-        let r = g.applier.report();
-        if !r.hashed.is_empty() || !r.errors.is_empty() {
-            r.send(out)?;
+        if g.applier.has_news() {
+            g.applier.report().send(out)?;
         }
         return Ok(());
     }

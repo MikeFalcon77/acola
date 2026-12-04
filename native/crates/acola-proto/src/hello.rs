@@ -21,6 +21,9 @@ pub const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
 /// Capability bits in HELLO. A feature is used only when both sides offer it; a field added to
 /// the end of a message is sent only under its capability (D5).
+/// The capabilities this release offers.
+pub const OFFER: u64 = caps::ZSTD | caps::FAST_CODEC;
+
 pub mod caps {
     pub const ZSTD: u64 = 1 << 0;
     pub const FAST_CODEC: u64 = 1 << 1;

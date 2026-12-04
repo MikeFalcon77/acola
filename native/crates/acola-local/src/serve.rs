@@ -22,7 +22,7 @@ use crate::platform::{self, Stat, err};
 /// Entries per DIR page (D1).
 pub const PAGE: usize = 4096;
 /// Largest DATA body: files up to this size move whole (D1).
-pub const CHUNK: usize = 256 * 1024;
+pub const CHUNK: usize = acola_proto::CHUNK as usize;
 /// Reads or listings retried while the object changes under them.
 const ATTEMPTS: usize = 3;
 

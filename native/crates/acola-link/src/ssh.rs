@@ -211,23 +211,36 @@ pub struct Session {
     pub stdout: ChildStdout,
 }
 
-/// Runs `argv` with piped stdin and stdout; stderr stays the user's. Ctrl-C at the terminal is
-/// acola's to forward (D21): ssh ignores SIGINT and SIGQUIT, as it keeps an ignored signal.
-pub fn spawn(argv: &[String]) -> Result<Session> {
+/// How the launched command shares the terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Terminal {
+    /// stderr stays the user's, and Ctrl-C ends it with acola.
+    Shared,
+    /// A build session (D21): Ctrl-C is acola's to forward, so the command ignores SIGINT and
+    /// SIGQUIT (OpenSSH keeps an ignored signal), and its stderr is copied to acola's through a
+    /// pipe, so it cannot make a descriptor acola writes the build's output to non-blocking.
+    Session,
+}
+
+/// Runs `argv` with piped stdin and stdout.
+pub fn spawn(argv: &[String], terminal: Terminal) -> Result<Session> {
     let mut cmd = command(argv);
-    // SAFETY: signal is async-signal-safe.
-    unsafe {
-        cmd.pre_exec(|| {
-            libc::signal(libc::SIGINT, libc::SIG_IGN);
-            libc::signal(libc::SIGQUIT, libc::SIG_IGN);
-            Ok(())
-        });
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
+    if terminal == Terminal::Session {
+        cmd.stderr(Stdio::piped());
+        // SAFETY: signal is async-signal-safe.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::signal(libc::SIGINT, libc::SIG_IGN);
+                libc::signal(libc::SIGQUIT, libc::SIG_IGN);
+                Ok(())
+            });
+        }
     }
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(launch_error(argv))?;
+    let mut child = cmd.spawn().map_err(launch_error(argv))?;
+    if let Some(mut err) = child.stderr.take() {
+        std::thread::spawn(move || std::io::copy(&mut err, &mut std::io::stderr()));
+    }
     let stdin = child.stdin.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");
     Ok(Session {
@@ -284,17 +297,18 @@ impl Launcher {
 
     /// Starts `remote` on the host: lane 0, or another lane (each runs the command again; over
     /// ssh it shares the master).
-    pub fn spawn(&self, remote: &str) -> Result<Session> {
+    pub fn spawn(&self, remote: &str, terminal: Terminal) -> Result<Session> {
         if let Some(c) = &self.control {
             prepare(c, self.master_pid().is_some())?;
         }
-        spawn(&plan(
+        let argv = plan(
             &self.via,
             &self.host,
             remote,
             self.control.as_ref(),
             self.ciphers.as_deref(),
-        ))
+        );
+        spawn(&argv, terminal)
     }
 
     /// The cipher the master negotiated, once it is up.
@@ -405,7 +419,7 @@ mod tests {
             true,
         )
         .unwrap();
-        let mut s = l.spawn("tr a-z A-Z").unwrap();
+        let mut s = l.spawn("tr a-z A-Z", Terminal::Session).unwrap();
         s.stdin.write_all(b"lane\n").unwrap();
         drop(s.stdin);
         let mut out = String::new();

@@ -261,10 +261,7 @@ pub struct Fs {
 }
 
 fn now_ns() -> i64 {
-    match SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => d.as_nanos() as i64,
-        Err(e) => -(e.duration().as_nanos() as i64),
-    }
+    acola_proto::wire_time(SystemTime::now())
 }
 
 fn io_errno(e: &io::Error) -> Errno {
@@ -341,10 +338,6 @@ impl Fs {
         f(&mut s, &*self.up)
     }
 
-    pub fn upstream(&self) -> &dyn Upstream {
-        &*self.up
-    }
-
     /// A message from the local side for the file system: listings, data, errors, APPLIED.
     pub fn on_msg(&self, msg: &LocalMsg<'_>) {
         self.with(|s, up| s.on_msg(up, msg));
@@ -392,7 +385,7 @@ impl Fs {
     }
 
     pub fn read(&self, ino: Ino, offset: u64, size: u32, done: Done<Vec<u8>>) {
-        self.with(|s, up| s.read(up, ino, offset, size as u64, timed(true, done)));
+        self.with(|s, up| s.read(up, ino, offset, size as u64, true, timed(true, done)));
     }
 
     pub fn write(&self, fh: u64, offset: u64, data: &[u8]) -> Result<u32, Errno> {
@@ -496,7 +489,7 @@ impl Fs {
             let mut buf = vec![0; len];
             // A staged file that can't be read back (a bug or a failing disk): the piece goes
             // empty, so the client reports the content missing.
-            if !matches!(read_at(&file, &mut buf, offset), Ok(n) if n == len) {
+            if file.read_exact_at(&mut buf, offset).is_err() {
                 buf.clear();
                 self.lock().stats.errors += 1;
             }
@@ -1064,7 +1057,16 @@ impl State {
         }
     }
 
-    fn read(&mut self, up: &dyn Upstream, ino: Ino, offset: u64, size: u64, done: Then<Vec<u8>>) {
+    /// A read; `first` is false when it runs again after a wait, so readahead sees it once.
+    fn read(
+        &mut self,
+        up: &dyn Upstream,
+        ino: Ino,
+        offset: u64,
+        size: u64,
+        first: bool,
+        done: Then<Vec<u8>>,
+    ) {
         let n = match self.node(ino) {
             Ok(n) => n,
             Err(e) => return done(self, Err(e)),
@@ -1089,7 +1091,9 @@ impl State {
                 .copy_wait
                 .entry(ino)
                 .or_default()
-                .push(Box::new(move |s, up| s.read(up, ino, offset, size, done)));
+                .push(Box::new(move |s, up| {
+                    s.read(up, ino, offset, size, first, done)
+                }));
         }
         let (version, file_size) = (n.version, n.size);
         let end = offset.saturating_add(size).min(file_size);
@@ -1104,20 +1108,24 @@ impl State {
         let missing: Vec<u64> = (c0..=c1)
             .filter(|&c| !self.store.contains((ino, c), version))
             .collect();
-        self.readahead(up, ino, c0, c1);
-        if let Some(&first) = missing.first() {
-            if !self.inflight.contains_key(&(ino, first)) {
-                self.request_chunks(up, ino, &missing);
-            } else {
-                self.stats.coalesced += 1;
-            }
+        if let Some(&wait) = missing.first()
+            && self.inflight.contains_key(&(ino, wait))
+        {
+            self.stats.coalesced += 1;
+        }
+        // What the reader waits for goes before what it may read next.
+        self.request_chunks(up, ino, &missing);
+        if first {
+            self.readahead(up, ino, c0, c1);
+        }
+        if let Some(&wait) = missing.first() {
             self.stats.data_misses += 1;
             return self
                 .chunk_wait
-                .entry((ino, first))
+                .entry((ino, wait))
                 .or_default()
                 .push(Box::new(move |s: &mut State, up| {
-                    s.read(up, ino, offset, size, done)
+                    s.read(up, ino, offset, size, false, done)
                 }));
         }
         self.stats.store_hits += 1;
@@ -1216,7 +1224,7 @@ impl State {
         if self.read_only {
             return Err(libc::EROFS);
         }
-        if self.node(parent)?.r.0 & MOUNT_POINT != 0 && !self.node(parent)?.r.is_remote() {
+        if self.node(parent)?.r.is_mount_point() {
             return Err(libc::EROFS);
         }
         Ok(())
@@ -1543,7 +1551,7 @@ impl State {
         if let Err(e) = self.changeable(parent).and(self.changeable(new_parent)) {
             return done(self, Err(e));
         }
-        if flags & !rename_flags::NOREPLACE != 0 {
+        if flags & !acola_proto::rename_flags::NOREPLACE != 0 {
             return done(self, Err(libc::EINVAL));
         }
         // Both listings, and that of a directory being replaced, to know it is empty.
@@ -1592,7 +1600,7 @@ impl State {
             if dst == src {
                 return Ok(());
             }
-            if flags & rename_flags::NOREPLACE != 0 {
+            if flags & acola_proto::rename_flags::NOREPLACE != 0 {
                 return Err(libc::EEXIST);
             }
             match (src_dir, self.nodes[&dst].kind == Kind::Dir) {
@@ -1824,14 +1832,6 @@ impl State {
             }
         }
     }
-}
-
-/// The bit of a local NodeRef that marks a mount point (D3): shown read-only.
-const MOUNT_POINT: u64 = 1 << 62;
-
-mod rename_flags {
-    /// `RENAME_NOREPLACE`, Linux's value as on the wire.
-    pub const NOREPLACE: u32 = 1;
 }
 
 fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {

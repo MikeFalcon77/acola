@@ -11,7 +11,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::platform;
-use acola_proto::hex;
+use acola_proto::{hex, unhex};
 
 /// Files that mark a tree root.
 pub const MARKERS: [&str; 2] = [".acola.toml", ".acola-scratch"];
@@ -228,17 +228,6 @@ fn parse(line: &str) -> Option<TreeEntry> {
         path,
         used,
     })
-}
-
-fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
-    if s.len() != 2 * N {
-        return None;
-    }
-    let mut out = [0u8; N];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
-    }
-    Some(out)
 }
 
 /// Path bytes as one line: `\` escapes itself, tab, newline and bytes that are not UTF-8.

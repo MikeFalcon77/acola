@@ -40,7 +40,7 @@ pub fn anonymous_file(dir: &Path) -> io::Result<File> {
 }
 
 /// Random bytes; the names only need to differ between concurrent sessions.
-pub fn random(buf: &mut [u8]) {
+fn random(buf: &mut [u8]) {
     use std::hash::{BuildHasher, Hasher};
     for chunk in buf.chunks_mut(8) {
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();

@@ -6,13 +6,13 @@
 //! once the last byte arrives. Operations that cannot be applied are collected for APPLIED and
 //! for exit 70.
 
+use acola_proto::system_time;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, FileTimes, Permissions};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
 
 use acola_proto::{Applied, AppliedOutput, ApplyError, HashAnswer, LocalMsg, NodeRef, RemoteMsg};
 
@@ -419,6 +419,11 @@ impl Applier {
             outputs: std::mem::take(&mut self.outputs),
             hashed: std::mem::take(&mut self.hashed),
         }
+    }
+
+    /// Whether [`Applier::report`] has errors, outputs or hash answers not reported yet.
+    pub fn has_news(&self) -> bool {
+        self.failures.len() > self.reported || !self.outputs.is_empty() || !self.hashed.is_empty()
     }
 
     /// Every failure so far.
@@ -1095,13 +1100,4 @@ pub(crate) fn is_temp(name: &[u8]) -> bool {
         .and_then(|n| n.strip_suffix(b".tmp"))
         .and_then(|n| n.split_last_chunk::<13>())
         .is_some_and(|(id, r)| r[0] == b'-' && hex(id) && hex(&r[1..]))
-}
-
-fn system_time(ns: i64) -> SystemTime {
-    let d = Duration::from_nanos(ns.unsigned_abs());
-    if ns >= 0 {
-        SystemTime::UNIX_EPOCH + d
-    } else {
-        SystemTime::UNIX_EPOCH - d
-    }
 }

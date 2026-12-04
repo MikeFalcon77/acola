@@ -13,7 +13,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use acola_proto::hello::{caps, cpu};
+use acola_proto::hello::{OFFER, cpu};
 use acola_proto::{
     Attr, AttrReply, Bye, Class, Exit, GetAttr, HelloHead, Kind, LocalHello, LocalMsg, Message,
     NodeRef, RemoteHello, RemoteMsg, Run, Stat,
@@ -23,13 +23,12 @@ use crate::codec;
 use crate::io::{Handle, Link};
 use crate::lane::Config;
 use crate::sched::{DataOut, Job, WDataOut};
-use crate::ssh::Launcher;
+use crate::ssh::{Launcher, Terminal};
 use crate::{Error, Result};
 
 const CHUNK: usize = 1 << 20;
 /// Bulk kept queued while a phase pushes.
 const QUEUED: usize = 4 * CHUNK;
-const OFFER: u64 = caps::ZSTD | caps::FAST_CODEC;
 
 /// Phase lengths.
 #[derive(Debug, Clone, Copy)]
@@ -754,7 +753,7 @@ fn cpu_secs(pid: u32) -> Option<f64> {
 /// The whole benchmark against the host `launcher` reaches, with `agent` as the agent's path.
 pub fn run(launcher: &Launcher, agent: &str, opt: &Options) -> Result<Report> {
     let started = Instant::now();
-    let mut session = launcher.spawn(&format!("{agent} --bench-link"))?;
+    let mut session = launcher.spawn(&format!("{agent} --bench-link"), Terminal::Shared)?;
     // The master is up once the agent has answered.
     let (mut master, mut cpu0) = (None, None);
     let (mut report, link) = drive(session.stdout, session.stdin, opt, started, || {
@@ -779,7 +778,7 @@ pub fn run(launcher: &Launcher, agent: &str, opt: &Options) -> Result<Report> {
 
 /// ssh's rate to the host: random bytes into `--bench-sink` for `secs`.
 fn ssh_down(launcher: &Launcher, agent: &str, secs: f64) -> Result<f64> {
-    let mut s = launcher.spawn(&format!("{agent} --bench-sink"))?;
+    let mut s = launcher.spawn(&format!("{agent} --bench-sink"), Terminal::Shared)?;
     let block = random(CHUNK, 0x51);
     let end = Instant::now() + Duration::from_secs_f64(secs);
     while Instant::now() < end {
@@ -798,7 +797,7 @@ fn ssh_down(launcher: &Launcher, agent: &str, secs: f64) -> Result<f64> {
 
 /// ssh's rate from the host: `--bench-source` for `secs`.
 fn ssh_up(launcher: &Launcher, agent: &str, secs: f64) -> Result<f64> {
-    let mut s = launcher.spawn(&format!("{agent} --bench-source {secs}"))?;
+    let mut s = launcher.spawn(&format!("{agent} --bench-source {secs}"), Terminal::Shared)?;
     drop(s.stdin);
     let (n, first) = count(s.stdout)?;
     let _ = s.child.wait();

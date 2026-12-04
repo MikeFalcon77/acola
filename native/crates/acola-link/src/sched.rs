@@ -1,6 +1,8 @@
 //! Priority scheduler (D5, D7): strict order between classes; within a class, shortest remaining
 //! first with aging and round-robin by file; data cut into frames of the link's bulk size.
 
+use std::collections::HashMap;
+
 use acola_proto::{Class, Data, LocalMsg, Message, NodeRef, RemoteMsg, WData};
 
 /// How much faster than its size a waiting job's score drops: a job ages by twice the bytes its
@@ -51,6 +53,8 @@ pub struct Job {
     /// Round-robin key: the file the data belongs to; `None` for messages of no file.
     file: Option<u64>,
     kind: Kind,
+    /// Leaves after the earlier ordered jobs of its key, e.g. build output (D21).
+    ordered: bool,
     /// Data bytes already cut.
     pos: usize,
     /// A frame was cut (data of zero bytes still sends one).
@@ -71,15 +75,11 @@ impl Job {
 
     /// A whole message that keeps its order among the jobs of `key`, e.g. build output (D21).
     pub fn ordered<'a, M: Message<'a>>(m: &M, key: u64) -> Job {
-        let p = piece(m.priority(), m, false);
-        Job::new(
-            p.class,
-            Some(key),
-            Kind::Whole {
-                ty: p.ty,
-                body: p.body,
-            },
-        )
+        Job {
+            file: Some(key),
+            ordered: true,
+            ..Job::message(m)
+        }
     }
 
     fn new(class: Class, file: Option<u64>, kind: Kind) -> Job {
@@ -87,6 +87,7 @@ impl Job {
             class,
             file,
             kind,
+            ordered: false,
             pos: 0,
             started: false,
         }
@@ -259,15 +260,15 @@ impl Scheduler {
         let clock = self.clock[i];
         let queue = &mut self.queues[i];
         let score = |e: &Entry| e.job.remaining() as i64 - AGE_WEIGHT * (clock - e.mark) as i64;
-        // Jobs of one file go in the order they were queued.
-        let first_of_file = |e: &Entry| {
-            e.job.file.is_none()
-                || !queue
-                    .iter()
-                    .any(|o| o.job.file == e.job.file && o.seq < e.seq)
-        };
+        // An ordered job waits for the earlier ordered jobs of its key.
+        let mut first: HashMap<Option<u64>, u64> = HashMap::new();
+        for e in queue.iter().filter(|e| e.job.ordered) {
+            let seq = first.entry(e.job.file).or_insert(e.seq);
+            *seq = (*seq).min(e.seq);
+        }
+        let eligible = |e: &Entry| !e.job.ordered || first[&e.job.file] == e.seq;
         let best = (0..queue.len())
-            .filter(|&k| first_of_file(&queue[k]))
+            .filter(|&k| eligible(&queue[k]))
             .min_by_key(|&k| (score(&queue[k]), queue[k].seq))
             .expect("a non-empty class");
         let piece = queue[best].job.cut(cut);

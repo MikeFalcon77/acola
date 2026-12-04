@@ -49,21 +49,7 @@ fn errno(e: Errno) -> FuseErrno {
     FuseErrno::from_i32(e)
 }
 
-fn time(ns: i64) -> SystemTime {
-    let d = Duration::from_nanos(ns.unsigned_abs());
-    if ns >= 0 {
-        SystemTime::UNIX_EPOCH + d
-    } else {
-        SystemTime::UNIX_EPOCH - d
-    }
-}
-
-fn ns(t: SystemTime) -> i64 {
-    match t.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => d.as_nanos() as i64,
-        Err(e) => -(e.duration().as_nanos() as i64),
-    }
-}
+use acola_proto::{system_time as time, wire_time as ns};
 
 fn file_type(k: Kind) -> FileType {
     match k {

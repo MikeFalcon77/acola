@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use acola_link::io::{Handle, Link};
 use acola_link::lane::Config;
 use acola_link::{Error, Job, Result, WDataOut, codec};
-use acola_proto::hello::{caps, cpu};
+use acola_proto::hello::{OFFER, cpu};
 use acola_proto::{
     Class, Exit, HelloHead, Io, LocalMsg, Message, NodeRef, RemoteHello, RemoteMsg, SigNum, Stat,
     Stream,
@@ -25,8 +25,6 @@ use crate::fs::{Fs, Upstream};
 use crate::platform::{self, Launch};
 use crate::{store, workdir};
 
-/// The capabilities this agent offers.
-const OFFER: u64 = caps::ZSTD | caps::FAST_CODEC;
 /// IO frames hold at most this much (D21).
 const IO_FRAME: usize = 16 << 10;
 /// The pipes are read while less than this much output waits to be sent (D21).
@@ -373,11 +371,7 @@ fn pump(
 
 /// `acola-agent forget ID`: removes a tree's host state (D24).
 pub fn forget(home: &Path, id: &str) -> io::Result<bool> {
-    let bytes = (0..id.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(id.get(i..i + 2)?, 16).ok())
-        .collect::<Option<Vec<u8>>>()
-        .and_then(|b| <[u8; 16]>::try_from(b).ok())
+    let bytes = acola_proto::unhex::<16>(id)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a tree id"))?;
     workdir::forget(&workdir::work_root(home), &bytes)
 }

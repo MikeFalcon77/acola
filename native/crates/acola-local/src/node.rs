@@ -16,7 +16,7 @@ use acola_proto::{Kind, NodeRef};
 use crate::platform::{self, RawEntry, Stat, err};
 
 /// Ids of mount points: bit 62, below the remote ids' bit 63.
-const MOUNT_BIT: u64 = 1 << 62;
+const MOUNT_BIT: u64 = NodeRef::MOUNT;
 /// Names remembered per hard-linked file.
 const MAX_LINKS: usize = 4;
 /// Deepest path resolved.

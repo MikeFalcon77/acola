@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 /// A file up to this size moves whole; larger files move in chunks of this size (D1).
-pub const CHUNK: u64 = 256 << 10;
+pub use acola_proto::CHUNK;
 
 /// The default cap: min(25% of RAM, 4 GiB), at least 64 MiB.
 pub fn default_cap() -> u64 {

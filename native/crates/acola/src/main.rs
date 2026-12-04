@@ -56,39 +56,6 @@ fn raw_stdout() -> std::io::Result<std::fs::File> {
     Ok(std::io::stdout().as_fd().try_clone_to_owned()?.into())
 }
 
-fn raw_stderr() -> std::io::Result<std::fs::File> {
-    use std::os::fd::AsFd;
-    Ok(std::io::stderr().as_fd().try_clone_to_owned()?.into())
-}
-
-/// A writer that waits while the descriptor is full. ssh shares our stdout or stderr when the
-/// user redirects both to one place, and makes it non-blocking.
-struct Waiting(std::fs::File);
-
-impl Write for Waiting {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        use std::os::fd::AsRawFd;
-        loop {
-            match self.0.write(buf) {
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    let mut p = libc::pollfd {
-                        fd: self.0.as_raw_fd(),
-                        events: libc::POLLOUT,
-                        revents: 0,
-                    };
-                    // SAFETY: one valid pollfd.
-                    unsafe { libc::poll(&mut p, 1, -1) };
-                }
-                r => return r,
-            }
-        }
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
@@ -135,7 +102,10 @@ fn agent_session(read_only: bool) -> Result<(), Box<dyn std::error::Error>> {
         agent: std::env::current_exe()?,
         read_only,
     };
-    acola_remote::agent::run(opts, std::io::stdin(), raw_stdout()?)?;
+    // The lane owns fd 1 itself: closing it is the end of the stream the client waits for.
+    // SAFETY: nothing else in the agent writes to stdout.
+    let out = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(1) };
+    acola_remote::agent::run(opts, std::io::stdin(), out)?;
     Ok(())
 }
 
@@ -169,13 +139,16 @@ fn agent_forget(id: &str) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(not(target_os = "linux"))]
+const NOT_A_HOST: &str = "build hosts run Linux for now";
+
+#[cfg(not(target_os = "linux"))]
 fn agent_session(_: bool) -> Result<(), Box<dyn std::error::Error>> {
-    Err("build hosts run Linux for now".into())
+    Err(NOT_A_HOST.into())
 }
 
 #[cfg(not(target_os = "linux"))]
 fn agent_mount(_: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    agent_session(false)
+    Err(NOT_A_HOST.into())
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -185,7 +158,7 @@ fn agent_exec(_: &[std::ffi::OsString]) -> ExitCode {
 
 #[cfg(not(target_os = "linux"))]
 fn agent_forget(_: &str) -> Result<(), Box<dyn std::error::Error>> {
-    agent_session(false)
+    Err(NOT_A_HOST.into())
 }
 
 /// How to reach the host, from the command line.
@@ -214,6 +187,17 @@ impl Reach {
     }
 
     fn launcher(&self, home: &Path, host: &str) -> acola_link::Result<Launcher> {
+        let cpus = HostCpus::load(&settings::host_cpus_path(home));
+        self.launcher_with(home, host, &cpus)
+    }
+
+    /// Resolves how to reach `host` (`--ssh`/`--connect`, the environment, the configuration).
+    fn launcher_with(
+        &self,
+        home: &Path,
+        host: &str,
+        cpus: &HostCpus,
+    ) -> acola_link::Result<Launcher> {
         let config = settings::Config::load(&settings::config_path(home))?;
         let env = |k: &str| std::env::var(k).ok();
         let via = Sources::new(
@@ -223,8 +207,30 @@ impl Reach {
             config.host(host),
         )
         .resolve(home.to_str())?;
-        let cpus = HostCpus::load(&settings::host_cpus_path(home));
         Launcher::new(via, host, home, cpus.aes(host))
+    }
+
+    /// Runs `remote` on `host`, with `input` as its stdin and its stdout copied to ours.
+    fn remote(
+        &self,
+        home: &Path,
+        host: &str,
+        remote: &str,
+        input: Option<std::fs::File>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut s = self
+            .launcher(home, host)?
+            .spawn(remote, ssh::Terminal::Shared)?;
+        if let Some(mut f) = input {
+            std::io::copy(&mut f, &mut s.stdin)?;
+        }
+        drop(s.stdin);
+        std::io::copy(&mut s.stdout, &mut std::io::stdout())?;
+        let status = s.child.wait()?;
+        if !status.success() {
+            return Err(format!("{host}: {status}").into());
+        }
+        Ok(())
     }
 }
 
@@ -325,7 +331,7 @@ fn run_build(
         sh_quote(reach.agent()),
         if read_only { " --read-only" } else { "" }
     );
-    let mut child = launcher.spawn(&remote)?;
+    let mut child = launcher.spawn(&remote, ssh::Terminal::Session)?;
     catch_signals();
     let params = session::Params {
         tree,
@@ -339,8 +345,8 @@ fn run_build(
         params,
         child.stdout,
         child.stdin,
-        Box::new(Waiting(raw_stdout()?)),
-        Box::new(Waiting(raw_stderr()?)),
+        Box::new(raw_stdout()?),
+        Box::new(std::io::stderr()),
         pending_signal,
     )?;
     if matches!(outcome.end, session::End::Lost(_)) {
@@ -472,20 +478,12 @@ fn install(args: &[String]) -> ExitCode {
             Some(f) => f,
             None => linux_agent()?,
         };
-        let mut src = std::fs::File::open(&file)?;
+        let src = std::fs::File::open(&file)?;
         let agent = sh_quote(reach.agent());
         let remote = format!(
             "mkdir -p \"$(dirname {agent})\" && cat > {agent}.new && chmod 755 {agent}.new && mv -f {agent}.new {agent} && {agent} --version"
         );
-        let mut s = reach.launcher(&home, host)?.spawn(&remote)?;
-        std::io::copy(&mut src, &mut s.stdin)?;
-        drop(s.stdin);
-        std::io::copy(&mut s.stdout, &mut std::io::stdout())?;
-        let status = s.child.wait()?;
-        if !status.success() {
-            return Err(format!("installing on {host}: {status}").into());
-        }
-        Ok(())
+        reach.remote(&home, host, &remote, Some(src))
     })();
     match r {
         Ok(()) => ExitCode::SUCCESS,
@@ -518,13 +516,7 @@ fn forget(args: &[String]) -> ExitCode {
         };
         if let Some(host) = host {
             let remote = format!("{} forget {id}", sh_quote(reach.agent()));
-            let mut s = reach.launcher(&home, &host)?.spawn(&remote)?;
-            drop(s.stdin);
-            std::io::copy(&mut s.stdout, &mut std::io::stdout())?;
-            let status = s.child.wait()?;
-            if !status.success() {
-                return Err(format!("forgetting on {host}: {status}").into());
-            }
+            reach.remote(&home, &host, &remote, None)?;
         }
         registry.forget(&root)?;
         println!("forgot tree {id} ({})", root.display());
@@ -537,25 +529,23 @@ fn forget(args: &[String]) -> ExitCode {
 }
 
 fn bench_link(args: &[String]) -> ExitCode {
-    let (mut ssh, mut connect, mut agent, mut host) = (None, None, AGENT.to_string(), None);
+    let (mut reach, mut host) = (Reach::default(), None);
     let mut opt = bench::Options::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        let mut value = || it.next().cloned();
+        match reach.take(a, &mut it) {
+            Some(true) => continue,
+            Some(false) => return usage(),
+            None => {}
+        }
         match a.as_str() {
-            "--ssh" => ssh = value(),
-            "--connect" => connect = value(),
-            "--agent" => match value() {
-                Some(v) => agent = v,
-                None => return usage(),
-            },
             "--secs" | "--idle-secs" => {
                 let slot = if a == "--secs" {
                     &mut opt.secs
                 } else {
                     &mut opt.idle_secs
                 };
-                match value().and_then(|v| v.parse::<f64>().ok()) {
+                match it.next().and_then(|v| v.parse::<f64>().ok()) {
                     Some(v) if v.is_finite() && v > 0.0 => *slot = v,
                     _ => return usage(),
                 }
@@ -567,7 +557,7 @@ fn bench_link(args: &[String]) -> ExitCode {
     let (Some(host), Some(home)) = (host, home()) else {
         return usage();
     };
-    let report = match run_bench(&home, &host, ssh, connect, &agent, &opt) {
+    let report = match run_bench(&home, &host, &reach, &opt) {
         Ok(r) => r,
         Err(e) => return fail("acola", e),
     };
@@ -579,23 +569,17 @@ fn bench_link(args: &[String]) -> ExitCode {
     }
 }
 
-/// Resolves how to reach `host` (`--ssh`/`--connect`, the environment, the configuration),
-/// runs the benchmark, and remembers the host's AES flag.
+/// Runs the benchmark, and remembers the host's AES flag.
 fn run_bench(
     home: &Path,
     host: &str,
-    ssh: Option<String>,
-    connect: Option<String>,
-    agent: &str,
+    reach: &Reach,
     opt: &bench::Options,
 ) -> acola_link::Result<bench::Report> {
-    let config = settings::Config::load(&settings::config_path(home))?;
-    let env = |k: &str| std::env::var(k).ok();
-    let via = Sources::new(ssh, connect, env, config.host(host)).resolve(home.to_str())?;
     let cpus_path = settings::host_cpus_path(home);
     let mut cpus = HostCpus::load(&cpus_path);
-    let launcher = Launcher::new(via, host, home, cpus.aes(host))?;
-    let report = bench::run(&launcher, agent, opt)?;
+    let launcher = reach.launcher_with(home, host, &cpus)?;
+    let report = bench::run(&launcher, reach.agent(), opt)?;
     if cpus.set(host, report.host_aes)
         && let Err(e) = cpus.save(&cpus_path)
     {

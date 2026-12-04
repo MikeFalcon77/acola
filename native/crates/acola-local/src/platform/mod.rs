@@ -250,11 +250,7 @@ pub fn unlink_at(dir: BorrowedFd, name: &[u8], dir_flag: bool) -> io::Result<()>
     cvt(unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), flags) }).map(drop)
 }
 
-/// `renameat2` flags, by their Linux values (the wire's numbering).
-pub mod rename_flags {
-    pub const NOREPLACE: u32 = 1;
-    pub const EXCHANGE: u32 = 2;
-}
+pub use acola_proto::rename_flags;
 
 /// Sets access and modification times without following a symlink; None leaves a time as it is.
 pub fn set_times_at(

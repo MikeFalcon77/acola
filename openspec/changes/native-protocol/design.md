@@ -858,10 +858,11 @@ older Intel Mac client.
 - Rejected: the build's output on ssh's stderr, as in the prototype. A socket has no such channel,
   ssh gives no order between it and EXIT, and stdout and stderr would stay merged.
 - M1 (task 5.5): IO frames of both streams share one scheduler key, so they leave in the order
-  read. The client writes them to its stdout and stderr and waits while a descriptor is full:
-  ssh makes a descriptor it shares with acola non-blocking (`2>&1`), and writes ignoring EAGAIN
-  lost the end of a 1.3 MB output [v]. ssh starts with SIGINT and SIGQUIT ignored, which OpenSSH
-  keeps, so Ctrl-C reaches acola only and goes to the build as SIGNAL.
+  read. ssh gets its own pipe for stderr, which a thread copies to acola's: ssh makes a
+  descriptor it shares non-blocking, and acola's writes to it failed with EAGAIN and lost the end
+  of a 1.3 MB output [v]. ssh starts with SIGINT and SIGQUIT ignored, which OpenSSH keeps, so
+  Ctrl-C reaches acola only and goes to the build as SIGNAL; a second Ctrl-C ends the session
+  without waiting (exit 255).
 - The build starts through `acola-agent --exec`, which resets SIGHUP, SIGINT, SIGQUIT, SIGTERM
   and SIGPIPE to their defaults and unblocks all signals: util-linux `unshare --fork` on the
   many-core host (RHEL 9) left SIGINT and SIGTERM ignored in the namespace, and a shell cannot trap
@@ -1117,8 +1118,9 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
 - [?] In the first two runs a session hung after the build's output until the suite's 120 s
   timeout, and one more did in a manual run; none in about 30 runs since. A likely cause, fixed:
   answers to readahead the build never used stayed queued after BYE, waiting for ACKs the agent
-  had stopped sending. The client now stops answering at EXIT, drops what is queued, and waits at
-  most 5 s for the agent to close the link.
+  had stopped sending, and the agent's stdout stayed open in a child, so ssh never saw EOF. The
+  client now stops answering at EXIT and drops what is queued, and the agent's link owns its
+  stdout, so closing the link ends the stream.
 
 - Projects that take 5 to 10 minutes to build cold on an older Intel Mac client itself, one or more per
   supported tool, pinned by commit in `native/bench/corpus.toml`, plus acola building itself.
