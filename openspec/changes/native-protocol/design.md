@@ -730,11 +730,13 @@ has is a fast path behind this layer, never something the protocol depends on.
 | Swap check (project-requirements P4) | `/proc/swaps`, dm-crypt | `swapinfo`, `.eli` devices | swap is encrypted by default [?] |
 | Listener service (D17) | systemd user unit | started by hand or from cron `@reboot` | launchd agent |
 
-- Linux hosts checked [v] (2026-12-04): builder (Ubuntu 22.04) and the many-core test host (RHEL
-  CoreOS 9, SELinux enforcing, `/dev/fuse` 0666, `fusermount3` 3.10.2 without `user_allow_other`)
-  both mount FUSE without privileges, in a user namespace and through `fusermount3` (D10 has their
-  kernels and FUSE options). On the many-core test host io_uring is off entirely
-  (`kernel.io_uring_disabled` 2), `/var` is XFS (no fscrypt) and `/dev/shm` is a 94 GB tmpfs.
+- Linux hosts checked [v] (2026-12-04: `/etc/os-release`, `getenforce`, `ls -l /dev/fuse`,
+  `fusermount3 -V`, `/etc/fuse.conf`, `sysctl`, `df -T`, and task 1.2's mounts): builder (Ubuntu
+  22.04.5, `fusermount3` 3.10.5) and the many-core test host (RHEL CoreOS 9.8, SELinux enforcing,
+  `fusermount3` 3.10.2) have `/dev/fuse` 0666 and no `user_allow_other`, and both mount FUSE
+  without privileges, in a user namespace and through `fusermount3` (D10 has their kernels and
+  FUSE options). On the many-core test host io_uring is off entirely (`kernel.io_uring_disabled`
+  2), `/var` is XFS (no fscrypt) and `/dev/shm` is a 135 GB tmpfs.
 - Without a mount namespace, two sessions of one tree at once cannot share the mount path: the
   second gets `src.2` and a warning that absolute paths in its outputs differ.
 - HELLO carries the host's system and architecture; the client picks per-host defaults by them.
