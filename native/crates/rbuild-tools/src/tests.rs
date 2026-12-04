@@ -655,3 +655,15 @@ fn every_variant_has_a_name() {
         assert!(!p.name().is_empty());
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn symlinked_module_marker() {
+    let t = tree(&["pom.xml", "real/pom.xml", "mod/"]);
+    std::os::unix::fs::symlink(t.path().join("real/pom.xml"), t.path().join("mod/pom.xml"))
+        .unwrap();
+    assert_eq!(
+        plan(&t).scratch,
+        paths(&["mod/target", "real/target", "target"])
+    );
+}

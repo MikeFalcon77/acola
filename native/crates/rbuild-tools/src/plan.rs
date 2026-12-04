@@ -315,7 +315,7 @@ fn scan(
             if !VCS.iter().any(|v| name == *v) {
                 subdirs.push(rel.join(name));
             }
-        } else if t.is_file() {
+        } else if t.is_file() || (t.is_symlink() && e.path().is_file()) {
             for i in globs.matches(&name) {
                 let m = &markers[i];
                 owners
