@@ -52,7 +52,6 @@ struct RuleSet {
 
 /// Directories the scan for module markers never enters.
 const VCS: &[&str] = &[".git", ".hg", ".svn"];
-const MAX_DEPTH: usize = 12;
 
 fn glob(pattern: &str) -> Result<Glob, Error> {
     GlobBuilder::new(pattern)
@@ -171,7 +170,7 @@ impl Plan {
         }
         if !markers.is_empty() {
             let globs = marker_globs.build().map_err(|e| Error(e.to_string()))?;
-            scan(root, Path::new(""), 0, &globs, &markers, &mut owners);
+            scan(root, Path::new(""), &globs, &markers, &mut owners);
         }
 
         // A directory inside another scratch directory is covered by it.
@@ -301,7 +300,6 @@ fn resolve_in_tree(root: &Path, p: &str) -> Result<Vec<PathBuf>, Error> {
 fn scan(
     root: &Path,
     rel: &Path,
-    depth: usize,
     globs: &GlobSet,
     markers: &[Marker],
     owners: &mut HashMap<PathBuf, Owner>,
@@ -314,7 +312,7 @@ fn scan(
         let Ok(t) = e.file_type() else { continue };
         let name = e.file_name();
         if t.is_dir() {
-            if depth < MAX_DEPTH && !VCS.iter().any(|v| name == *v) {
+            if !VCS.iter().any(|v| name == *v) {
                 subdirs.push(rel.join(name));
             }
         } else if t.is_file() {
@@ -330,7 +328,7 @@ fn scan(
     }
     for d in subdirs {
         if !owners.contains_key(&d) {
-            scan(root, &d, depth + 1, globs, markers, owners);
+            scan(root, &d, globs, markers, owners);
         }
     }
 }

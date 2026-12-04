@@ -70,7 +70,8 @@ pub struct Config {
 }
 
 /// Replaces items of one preset's rules; an absent key keeps the preset's default. `vars`
-/// merge by name.
+/// merge by name. Keys do not follow each other: `fetch` paths name scratch directories, so a
+/// new `scratch` may need a new `fetch` too.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PresetOverride {

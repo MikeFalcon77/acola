@@ -1,1 +1,2 @@
 dist/hello-0.1.0-cp39-abi3-*.whl
+dist/.gitignore
