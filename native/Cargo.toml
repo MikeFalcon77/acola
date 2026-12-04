@@ -12,6 +12,7 @@ repository = "https://github.com/soylent-io/rbuild"
 [workspace.dependencies]
 rbuild-proto = { path = "crates/rbuild-proto" }
 aws-lc-rs = "1.19"
+arbitrary = "1.4"
 
 [profile.release]
 lto = "thin"
