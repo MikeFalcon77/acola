@@ -19,7 +19,8 @@ to builder; group 5 repeats them elsewhere and blocks no step.
 
 - [ ] 3.1 Shims (T2): `rbuild shims`, `RBUILD_HOST`, the local fallthrough, read-only subcommands run locally, no recursion; verify both "Switch with one variable" scenarios and that a shim inside a remote build is not on PATH
 - [ ] 3.2 `rbuild init` and `rbuild --explain` (T7); verify the "New project" scenario for every example
-- [ ] 3.3 Gate, from the development Mac to builder: every example builds through rbuild and through its shim with the "Example projects" scenario's result; a second unchanged build of each sends no content in either direction (counter: bytes sent); record in design.md
+- [ ] 3.3 Checks and scans (design.md T9): their shims, caches as scratch, SARIF path rewriting, and `native/examples/checks/`; verify the "Go checks" and "Scan report" scenarios, and that every checks example gives the same output and exit code through rbuild as directly on builder
+- [ ] 3.4 Gate, from the development Mac to builder: every example builds through rbuild and through its shim with the "Example projects" scenario's result, and the corpus's checks (native-protocol design.md D27) run faster through rbuild than locally on the development Mac (counter: wall time); a second unchanged build of each sends no content in either direction (counter: bytes sent); record in design.md
 
 ## 4. Large source trees
 
@@ -32,4 +33,4 @@ to builder; group 5 repeats them elsewhere and blocks no step.
 
 - [ ] 5.1 FreeBSD `buildworld` from a Linux host through `make.py`, on a many-core host; verify it succeeds and record its time against a direct build
 - [ ] 5.2 On a FreeBSD build host: `make buildworld buildkernel` natively, and `installworld` with `-DNO_ROOT` into a staging root; verify the "FreeBSD builds" requirement there
-- [ ] 5.3 From an Apple Silicon Mac and a modern Intel machine: task 3.3's gate and task 4.2's kernel build
+- [ ] 5.3 From an Apple Silicon Mac and a modern Intel machine: task 3.4's gate and task 4.2's kernel build

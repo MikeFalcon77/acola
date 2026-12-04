@@ -189,3 +189,33 @@ side, and SHALL NOT read or write anything outside the tree.
 - **WHEN** a frame with an invalid length or an unknown type arrives
 - **THEN** the session ends with an error naming the frame, the build is stopped, and rbuild exits
   with a non-zero code
+
+### Requirement: Custom connection commands
+A host's settings SHALL be able to replace `ssh` with another ssh-compatible command, to which
+rbuild still passes its ssh options, or with any command that connects its standard input and
+output to a shell on the host, to which rbuild appends the agent's command line.
+
+#### Scenario: Custom ssh command
+- **WHEN** a host sets `ssh_command` to a wrapper script that logs its arguments and runs `ssh`
+- **THEN** the build runs through the wrapper, and the logged arguments include rbuild's master
+  socket and cipher options
+
+#### Scenario: Connect command
+- **WHEN** a host sets `connect` to a command that runs `ssh -T builder` with the agent's command
+  line, standing in for `virtctl ssh --command` or `kubectl exec -i`
+- **THEN** the build runs, its results match an ssh run, and no ssh option of rbuild's is passed
+
+### Requirement: Forwarded ports
+With a host's `address` set to a local address and port, a direct session SHALL connect there,
+to a listener reached through a port forward, and SHALL still check the listener's key. With
+`forward` set, rbuild SHALL start the forward itself, wait until the port accepts, and stop it
+after the persist period.
+
+#### Scenario: Forwarded port
+- **WHEN** `ssh -L 7700:127.0.0.1:7700 builder` runs, the listener on builder binds
+  127.0.0.1:7700, and the host's `address` is `127.0.0.1:7700`
+- **THEN** `rbuild --transport tcp` builds through the forward with the listener's key checked
+
+#### Scenario: Forward started by rbuild
+- **WHEN** the host's `forward` is that `ssh -L` command and no forward is running
+- **THEN** rbuild starts it, builds through it, and the forward is gone after the persist period

@@ -666,6 +666,62 @@ has is a fast path behind this layer, never something the protocol depends on.
 - Rejected: keeping source content as well. It breaks the project's premise (the tree is not
   copied to the host's disk), and predictive push (D12) already covers sources.
 
+### D26. Custom connection commands and forwarded ports
+
+- `ssh_command` per host replaces `ssh` with any ssh-compatible client: a wrapper script, or a tool
+  that takes ssh's options and destination. rbuild still adds its options (master socket, cipher
+  order, `Compression=no`), so every ssh feature stays.
+- `connect` per host names a command that gives a byte stream to a shell on the host on its
+  stdin and stdout, such as `virtctl ssh --command`, `kubectl exec -i` or `docker exec -i`. rbuild
+  appends the agent's command line as the last argument. Nothing ssh-specific applies: no master,
+  no cipher choice; each lane runs the command again.
+
+```toml
+[hosts.vm1]
+connect = ["virtctl", "ssh", "-n", "builds", "vmi/vm1", "--local-ssh=false", "--command"]
+
+[hosts.vm2]   # every ssh feature kept: a ProxyCommand in ~/.ssh/config does the same
+ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/vm2.builds 22"]
+```
+
+- A ProxyCommand in the user's ssh configuration (`virtctl port-forward --stdio=true`) needs no
+  rbuild setting and keeps the master; the README shows it first.
+- Forwarded ports: `address = "127.0.0.1:7700"` per host makes `tcp` connect there instead of to
+  the host's name, for a port that `ssh -L`, `kubectl port-forward` or `virtctl port-forward`
+  forwards to the listener, which can then bind only the host's loopback
+  (`rbuild-agent --listen 127.0.0.1:7700`). The listener's key is still checked (D17), so a forward
+  cannot stand in for another host.
+- `forward = ["kubectl", "port-forward", "pod/builder-0", "7700:7700"]` per host lets rbuild start
+  the forward itself: it runs the command, waits until the local port accepts (up to 10 s), keeps
+  it for the persist period (remote-build, "Session reuse") and stops it then. Lanes open more
+  connections to the same port.
+- `tcp-plain` over a forward is allowed in trusted mode only, as anywhere (D19).
+
+### D27. Benchmark corpus
+
+- Projects that take 5 to 10 minutes to build cold on the development Mac itself, one or more per
+  supported tool, pinned by commit in `native/bench/corpus.toml`, plus rbuild building itself.
+  Candidates, timed in task 1.5; one outside 5–10 minutes is replaced by the next candidate:
+
+| Tool | Project (candidates) | Command | Checks (tool-integration T9) |
+|---|---|---|---|
+| Cargo (self-hosted) | rbuild's own `native/` workspace | `cargo build --release` | clippy |
+| Make, autotools | curl | `./configure --with-openssl && make` | — |
+| Make | git | `make` | — |
+| CMake, C++ | Protocol Buffers | `cmake -B build && cmake --build build` | clang-tidy |
+| Cargo | Nushell, or rust-analyzer | `cargo build --release` | clippy, cargo-audit |
+| Go | Prometheus, or Hugo | `go build ./...` | golangci-lint, govulncheck |
+| Maven | Apache Maven | `mvn -DskipTests package` | — |
+| Gradle | JUnit 5 | `./gradlew assemble` | — |
+| npm, TypeScript | the TypeScript compiler | `npm ci && npx hereby local` | tsc, ESLint |
+| all | the whole corpus | — | Trivy, Semgrep |
+
+- Later, on hosts that can take them: the Linux kernel (`defconfig`, on builder and a many-core
+  host) and the FreeBSD kernel (`GENERIC`, natively on a FreeBSD runner and from Linux through
+  `make.py`) (tool-integration T6).
+- Dependencies (crates, Maven artifacts, npm packages, Go modules) come from the host's own caches
+  and registries, warmed once before timing, so the corpus measures the tree's traffic.
+
 ## Messages
 
 All integers are varints; ids are NodeRefs or remote ids; `req` pairs a reply with its request.
@@ -781,6 +837,5 @@ ssh comes first: M1–M4 make the ssh path fast, and direct sockets follow in M5
   and 3.2) and the performance gates?
 - Socket modes on builder need one inbound port (security group or host firewall) and the
   listener running there. Until then, they are tested on other hosts.
-- Which projects make up the benchmark corpus (task 1.5)?
 - Default values (whole-file limit, horizon, waste budget, store sizes) are tuned from `--stats` on
   the corpus.

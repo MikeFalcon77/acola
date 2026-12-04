@@ -37,6 +37,9 @@ Native version (designed):
   changes. With rbuild's shims on PATH, `RBUILD_HOST=builder cargo build` builds remotely and plain
   `cargo build` locally, as `CC=distcc` switches distcc. Presets keep bulky outputs (`target/`,
   `node_modules/`) on the host and bring artifacts back.
+- **Checks and scans**: linters, type checkers and security scanners (golangci-lint, govulncheck,
+  clippy, tsc, ESLint, mypy, clang-tidy, Trivy, Semgrep) offload the same way, with their output,
+  exit codes and reports unchanged; git hooks and CI scripts that call them keep working.
 - **Large trees**: the Linux kernel, FreeBSD's userland and kernel (on a FreeBSD host, or
   cross-built from Linux).
 - **Build environments**: a project declares its base image, OS packages, toolchains and cross
@@ -49,7 +52,8 @@ Native version (designed):
   applied whole before `rbuild` exits; stdout and stderr stay separate.
 - **Transports**: ssh first, with your own ssh configuration and the cheapest cipher for your
   machine; direct TLS sockets without ssh (keys added once on both sides); an explicit trusted mode
-  and a LAN profile.
+  and a LAN profile. Any way in: a custom ssh command, a connect command such as
+  `virtctl ssh` or `kubectl exec`, and direct sessions through forwarded ports.
 - **Modes**: one-shot (default); persistent (a local daemon and a long-lived remote session);
   a shared multi-tenant server; a cluster whose coordinator picks a server from a fleet.
 - **Observability**: `--stats` per build; Prometheus metrics for the daemon, servers and the

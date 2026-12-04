@@ -24,6 +24,23 @@ not. A shim SHALL NOT call itself.
 - **WHEN** `cargo build` runs in the same shell without `RBUILD_HOST`
 - **THEN** the local `cargo` runs, and no connection to a host is made
 
+### Requirement: Checks and scans offloaded
+Linters, type checkers and security scanners (such as golangci-lint, govulncheck, clippy, tsc,
+ESLint, mypy, clang-tidy, Trivy and Semgrep) SHALL run on the build host through the same switch as
+builds, unchanged, and SHALL give the same output, exit code and report files as a local run, with
+local paths in SARIF reports.
+
+#### Scenario: Go checks
+- **WHEN** `RBUILD_HOST=builder golangci-lint run ./...` and `RBUILD_HOST=builder govulncheck ./...`
+  run in a Go project with one lint finding and one known vulnerable dependency
+- **THEN** both report the finding with the local file paths and exit non-zero, as they would
+  locally
+
+#### Scenario: Scan report
+- **WHEN** `RBUILD_HOST=builder trivy fs --format sarif -o trivy.sarif .` runs in a tree
+- **THEN** `trivy.sarif` is in the local tree, its locations name local paths, and the local
+  machine downloaded no vulnerability database
+
 ### Requirement: Scratch and artifacts per tool
 For each detected tool, rbuild SHALL keep the tool's bulky intermediate outputs on the host and
 SHALL send back only its artifacts, as its preset defines. A project's `.rbuild.toml` SHALL be able

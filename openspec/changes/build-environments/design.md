@@ -79,7 +79,9 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 
 - Installers built into rbuild fetch official releases and check them against upstream checksums
   or signatures: rustup (with components and targets), Go, Zig, Node, a JDK (Eclipse Temurin),
-  Maven, Gradle, CMake, Ninja, and cross GCC toolchains (Bootlin's for Linux targets) [?] task 3.1.
+  Maven, Gradle, CMake, Ninja, cross GCC toolchains (Bootlin's for Linux targets), and the
+  checkers and scanners of tool-integration T9 (golangci-lint, govulncheck, staticcheck, Trivy,
+  Grype, Semgrep, gitleaks, ShellCheck) [?] task 3.1.
 - `rust@1.83` pins a version; `rust@stable` resolves at `rbuild env update`.
 - Toolchains are installed into the store, never into `~/.cargo` or `~/go`, so they do not clash
   with what the user installed on the host by hand.

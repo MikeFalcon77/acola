@@ -14,7 +14,7 @@ When this change is archived, its open group-11 tasks move to
 - [ ] 1.2 With a minimal `fuser` file system inside the prototype's namespaces on builder, check: the kernel caches negative entries, replies can be deferred to other threads, notify inval entry/inode and notify store work, D10's init flags are accepted; measure the single dispatch thread's ops/s; record the results in design.md D10 ([v], or change the decision)
 - [ ] 1.3 Over `ssh -T builder`, measure the latency of small frames sent while bulk data is unacknowledged (Nagle), and the session channel window of builder's sshd; choose D4's mitigation if one is needed; record in design.md D4
 - [ ] 1.4 On the Mac, check FSEvents: history since an event id for a subtree with file-level events, behaviour after the history is purged, the volume UUID; check that APFS does not reuse inode numbers after a delete; check that the `notify` crate reports file-level events with inotify on Linux; record in design.md D3, D11 and D22
-- [ ] 1.5 Choose and pin the benchmark corpus in `native/bench/corpus.toml`: a C/C++ CMake project of 1,000–5,000 files, a Rust workspace with dependencies, a multi-module Maven project, a TypeScript project. Write `native/bench/run.sh`, which builds each on builder from a copy on the host's disk (lower bound) and through `sshfs/rbuild` (prototype); verify it prints both wall times per project; record the baseline table in design.md
+- [ ] 1.5 Benchmark corpus (design.md D27): time each candidate's cold build locally on the development Mac, keep one per row that takes 5–10 minutes, and pin them by commit in `native/bench/corpus.toml`, with rbuild's own workspace once it builds. Write `native/bench/run.sh`, which builds each on builder from a copy on the host's disk (lower bound) and through `sshfs/rbuild` (prototype); verify it prints both wall times per project; record the baseline table in design.md
 - [ ] 1.6 Cipher costs on the machines there are (the development Mac's row with Apple's ssh is measured): from the development Mac with an OpenSSL-based ssh if one is installed, send 64 MiB of random data to builder over ssh with `aes128-gcm@openssh.com`, `aes256-gcm@openssh.com` and `chacha20-poly1305@openssh.com`, and measure the CPU of ssh and sshd (handshake subtracted, as in design.md Context), and record the row in design.md D20's table with [v] numbers; the Apple Silicon and modern Intel rows are task 11.1
 
 ## 2. Wire format (`rbuild-proto`)
@@ -31,6 +31,8 @@ When this change is archived, its open group-11 tasks move to
 - [ ] 3.3 ACK, RTT and rate estimation, pacing window and probing, plus an in-process link simulator (delay, rate, buffer, loss); verify that with saturating bulk the demand latency stays ≤ RTT + 2 bulk frames and throughput ≥ 90% of the simulated rate
 - [ ] 3.4 ssh launcher: own master socket, `ControlPersist=10m`, `Compression=no`, D20's cipher order (the host's effective `Ciphers` from `ssh -G`, the table from 1.6, the build host's AES flag remembered from HELLO), and the socket tuning chosen in 1.3; verify on builder that a second run reaches the agent's HELLO within 400 ms, that `--stats` names the cipher D20's table gives for the local machine, and that on a machine whose table puts AES-GCM first, a host whose ssh configuration allows only `chacha20-poly1305@openssh.com` and `aes256-gcm@openssh.com` gets `aes256-gcm@openssh.com`
 - [ ] 3.5 `rbuild bench-link HOST`: demand round trip under saturating bulk in both directions; verify on builder against the tree-transport scenarios (idle RTT + 20 ms, RTT ≤ 1.2 × idle, ≥ 90% of the ssh rate) and record the results in design.md
+
+- [ ] 3.6 Custom connection commands (design.md D26): `ssh_command` and `connect`, lanes through `connect`; verify the tree-transport "Custom ssh command" and "Connect command" scenarios with wrapper scripts around ssh to builder (a KubeVirt VM through `virtctl`: task 11.8)
 
 ## 4. Local tree server (`rbuild-local`)
 
@@ -81,7 +83,8 @@ When this change is archived, its open group-11 tasks move to
 - [ ] 8.5 `auto`: the listener when the host's settings name one, connect timeout 1 s or 3 × the last RTT, fallback to ssh remembered per host for a day, never after a key mismatch; verify the "No listener configured" scenario on builder and the "Listener not answering" scenario
 - [ ] 8.6 LAN profile (D18): selection by RTT and rate or `--profile lan`, write and reply fast paths, in-memory listings on the local side, larger whole-file and readahead limits, `--busy-poll`; verify with `--profile lan` against builder that the smoke suite passes and the fast paths are taken (statistics); the LAN gate is task 11.4
 - [ ] 8.7 Zero copy for raw DATA frames in `tcp-plain` (sendfile on the local side); verify with tests that zero-copy and copied frames give the same bytes; CPU per GB on a LAN is task 11.4
-- [ ] 8.8 Add transports, the listener's setup (systemd user unit, keys, `--pair`), `--trusted`, `--profile` and `--busy-poll` to `native/README.md`; verify the commands run as written
+- [ ] 8.8 Forwarded ports (D26): `address` and `forward` per host, the persist period for a started forward, lanes on the same port; verify the tree-transport "Forwarded port" and "Forward started by rbuild" scenarios against the listener on builder bound to its loopback
+- [ ] 8.9 Add transports, the listener's setup (systemd user unit, keys, `--pair`), `--trusted`, `--profile` and `--busy-poll` to `native/README.md`; verify the commands run as written
 
 ## 9. Scale-out (M6, only where the gates call for it)
 
@@ -106,3 +109,4 @@ When this change is archived, its open group-11 tasks move to
 - [ ] 11.5 Many-core host: measure FUSE dispatch saturation with `make -j$(nproc)` on the C/C++ project; if one queue saturates, turn cloned queues on by default and verify that ops/s grows with workers
 - [ ] 11.6 FreeBSD and macOS build hosts: host binaries for both, D23's columns (`fusefs` with `vfs.usermount`, macFUSE's FSKit backend or FUSE-T, the reaper, descendant tracking, invalidation support), `rbuild --install` by `uname -sm`; verify the smoke suite and task 5.9's comparison on each, and record D23's [?] facts
 - [ ] 11.7 Other clients and hosts: the Linux client (x86-64, arm64) and a Linux arm64 build host; verify the smoke suite and task 5.9's comparison on each (project-requirements task 1.5)
+- [ ] 11.8 A KubeVirt VM as a build host: through `connect` with `virtctl ssh`, and through `virtctl port-forward` as a ProxyCommand and as `forward`; verify the smoke suite on each path

@@ -16,7 +16,7 @@ Users: developers whose machine is slower than a build host, and teams that shar
 
 These span every change, so they live in `openspec/reference/project/`, outside this change:
 
-- `requirements.md`: the project requirements R1–R19 with the specs that state them, and the
+- `requirements.md`: the project requirements R1–R21 with the specs that state them, and the
   comparison of rbuild with existing projects and products, with what rbuild takes from them.
 - `execution-plan.md`: the order of work across all changes, with gates.
 

@@ -31,21 +31,21 @@ specs are read, not documents. So the order lives here, in `openspec/reference/`
 | # | Step | Change, tasks | Needs | Gate | From the user |
 |---|---|---|---|---|---|
 | S0 | Prototype | `sshfs/` | — | its 14 smoke checks pass on builder [v] | — |
-| S1 | Groundwork: workspace and Linux build, FUSE checks, Nagle, FSEvents and `notify`, corpus, cipher costs | native-protocol 1.1–1.6 | — | the [?] facts of D3, D4, D10, D11, D14 and D20 checked; baseline table recorded | the corpus projects (1.5) |
+| S1 | Groundwork: workspace and Linux build, FUSE checks, Nagle, FSEvents and `notify`, corpus, cipher costs | native-protocol 1.1–1.6 | — | the [?] facts of D3, D4, D10, D11, D14 and D20 checked; corpus chosen (D27) and baseline table recorded | approval of the corpus (1.5) |
 | S2 | Wire format | native-protocol 2.1–2.4 | S1's task 1.1 | property tests; 10 minutes of fuzzing without a crash | — |
-| S3 | Link: scheduler, compression, pacing, ssh launcher | native-protocol 3.1–3.5 | S2 | 3.5: the tree-transport latency and rate scenarios on builder | — |
+| S3 | Link: scheduler, compression, pacing, ssh launcher | native-protocol 3.1–3.6 | S2 | 3.5: the tree-transport latency and rate scenarios on builder | — |
 | S4 | Local tree server, local platform layer, tree identity | native-protocol 4.1–4.5 | S2 | tests on case-insensitive APFS and on a case-sensitive volume; the "Tree identity" scenarios | — |
 | S5 | Remote file system behind the remote platform layer (Linux); command, output and signals (M1) | native-protocol 5.1–5.9 | S3, S4 | 5.9: faster than `sshfs/` on every corpus project from the development Mac to builder | — |
 | S6 | Metadata cache and kept outputs (M2) | native-protocol 6.1–6.7 | S5 | 6.7 | — |
 | S7 | Predictive push (M3, M4) | native-protocol 7.1–7.7 | S6 | 7.3 (M3) and 7.5 | — |
-| S8 | Sockets without ssh, trusted mode, LAN profile (M5) | native-protocol 8.1–8.8 | S5 | 8.1–8.6, over an ssh-forwarded port to builder | — |
+| S8 | Sockets without ssh, trusted mode, LAN profile (M5) | native-protocol 8.1–8.9 | S5 | 8.1–8.6 and 8.8, over an ssh-forwarded port to builder | — |
 | S9 | Scale-out where gates call for it, overlayfs check, QUIC decision (M6) | native-protocol 9.1–9.5 | S5; 9.3 and 9.4 also S8 | 9.1–9.5 on builder | — |
 | S10 | Integration: native by default, the future of `sshfs/` | native-protocol 10.1–10.2 | S7 | 10.2, then native-protocol is archived | — |
 | S11 | Persistent mode | persistent-mode 1.1–5.2 | S7; 4.3 also S8 | 5.2 | the JVM build tool and project (1.1) |
 | S12 | Multi-tenant server (Linux backend) | multi-tenant-server 1.1–5.2 | S11; 3.3 also S8 | 5.1 and 5.2 on builder | builder set up by the user as root (service account, subordinate ids, sshd block) |
 | S13 | Cluster mode | cluster-mode 1.1–4.2 | S12 | 4.2 on two servers on builder | — |
 | S14 | Windows client | windows-client 1.1–4.2 | S5; 4.1 also S11 | 3.1, and 4.1 for persistent mode | a Windows 11 machine; until then the step waits, and blocks nothing |
-| S15 | Tool integration: presets, shims, persistent scratch, kernel and FreeBSD builds | tool-integration 1.1–4.4 | S5; group 4 also S7 and S16's task 2.2 | 3.3; 4.2 and 4.3 for large trees | a Linux kernel and a FreeBSD src checkout on a case-sensitive local volume |
+| S15 | Tool integration: presets, shims, persistent scratch, checks and scans, kernel and FreeBSD builds | tool-integration 1.1–4.4 | S5; group 4 also S7 and S16's task 2.2 | 3.4; 4.2 and 4.3 for large trees | a Linux kernel and a FreeBSD src checkout on a case-sensitive local volume |
 | S16 | Build environments: images, packages, toolchains, cross targets | build-environments 1.1–4.6 | S5; 4.4 also S12 | 4.6 | — |
 | X | Checks across modes, and the README | project-requirements 1.1–2.1 | at the gates below | below | — |
 
@@ -75,6 +75,7 @@ a task here starts when its environment exists, which the user provides.
 | A LAN host | native-protocol 11.4 |
 | A many-core host | native-protocol 11.5; multi-tenant-server 6.1; tool-integration 5.1 |
 | FreeBSD and macOS build hosts | native-protocol 11.6; persistent-mode 6.3; multi-tenant-server 6.2, 6.3; tool-integration 5.2; build-environments 5.2 |
+| A KubeVirt VM | native-protocol 11.8 |
 | Linux client, Linux arm64 build host | native-protocol 11.7; build-environments 5.1 |
 | A fleet of three hosts | cluster-mode 5.1 |
 | Windows 11 machine | windows-client (step S14) |

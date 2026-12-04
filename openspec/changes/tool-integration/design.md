@@ -33,13 +33,15 @@ source trees work.
 ### T2. The switch: shims on PATH
 
 - `rbuild shims` installs symlinks to `rbuild` named `cargo`, `go`, `make`, `gmake`, `cmake`,
-  `ninja`, `mvn`, `gradle`, `npm`, `npx`, `yarn` and `pnpm` in its shim directory and prints the
+  `ninja`, `mvn`, `gradle`, `npm`, `npx`, `yarn` and `pnpm`, and the checkers and scanners of T9,
+  in its shim directory and prints the
   line that puts it first in PATH. ccache's masquerade directory works the same way.
 - A shim run with `RBUILD_HOST` set (or `host` in the tree's `.rbuild.toml` and `RBUILD=1`) runs
   the same command on that host, as `rbuild $RBUILD_HOST -- <tool> <args>`. Without it, the shim
   runs the next tool of that name on PATH, locally, so leaving the directory on PATH costs nothing.
-- Subcommands that only read the project (`cargo metadata`, `cargo check` from an editor, `go
-  list`, `npm view`) run locally by default; the list is in the configuration.
+- Subcommands that only answer a question about the project (`cargo metadata`, `go list`, `npm
+  view`) run locally by default; the list is in the configuration. Checks that use CPU (`cargo
+  check`, `cargo clippy`, `go vet`) run remotely, as builds do (T9).
 - No recursion: inside a remote build the shim directory is not on PATH, and a shim never calls
   itself (it skips its own directory when it looks up the next tool).
 - Rejected: a per-compiler switch (`CC="rbuild cc"`). That is distcc's model, compile steps
@@ -132,6 +134,41 @@ every item, and `.rbuild-scratch` keeps working.
   one command that builds it. They are the integration tests: CI runs every example against the
   test host.
 
+### T9. Checks and scans
+
+- Linters, type checkers and security scanners use CPU for every file they read and write little:
+  text, an exit code, sometimes a report file. They move to a host as builds do, through the same
+  shims and `RBUILD_HOST` (T2), with no change to how they are called.
+
+| Tool | Reached through | Kept on the host | Comes back |
+|---|---|---|---|
+| `go vet`, golangci-lint, staticcheck | `go` shim; `golangci-lint`, `staticcheck` shims | Go caches, golangci-lint's cache in the host user's home | output, report files |
+| govulncheck | `govulncheck` shim | module cache, vulnerability database | output, `-format sarif` or `json` files |
+| `cargo check`, `cargo clippy`, cargo-audit, cargo-deny | `cargo` shim | `target/` (scratch), advisory database | output |
+| tsc (`--noEmit`), ESLint | `npx`, `npm`, `tsc` and `eslint` shims | `node_modules/` (scratch), ESLint's cache in scratch | output, report files |
+| mypy, Ruff, Pylint | `mypy`, `ruff`, `pylint` shims | `.mypy_cache/`, `.ruff_cache/` as scratch | output |
+| clang-tidy, cppcheck | `clang-tidy`, `cppcheck` shims | the build directory with the host's `compile_commands.json` | output, fix files |
+| Trivy, Grype, Semgrep, gitleaks, ShellCheck, hadolint | a shim each | vulnerability and rule databases in the host user's cache | output, SARIF and JSON reports |
+
+- A report file the tool writes into the tree (`-o report.sarif`) comes back as any output does;
+  paths inside it name the mount path unless `same_path` is on (T5), and rbuild rewrites the mount
+  prefix in SARIF reports as it does in `compile_commands.json`.
+- Exit codes and both output streams pass through unchanged (native-protocol D21), so git hooks,
+  `pre-commit`, Makefile targets and CI scripts that call these tools keep working; they inherit
+  PATH and so the shims.
+- Scanners read every file of the tree. Without persistent mode each run reads the tree's content
+  over the link again, since sources are not kept on the host's disk (native-protocol D25);
+  persistent mode keeps it in RAM between runs (persistent-mode D4). `rbuild --explain` says which
+  applies.
+- Databases (Trivy's, Grype's, govulncheck's) are fetched by the host, so the local machine never
+  downloads them.
+- Language servers stay local: an editor needs answers within milliseconds.
+- The tools come from the host or a build environment (build-environments E4).
+- Examples: `native/examples/checks/` runs golangci-lint and govulncheck on a Go project, clippy
+  and cargo-audit on a Rust project, tsc and ESLint on a TypeScript project, mypy and Ruff on a
+  Python project, clang-tidy on a CMake project, and Trivy and Semgrep on a whole tree, each with
+  the one command that runs it.
+
 ## Risks / Trade-offs
 
 - [A preset guesses wrong (an artifact kept on the host, or a huge directory sent back)] →
@@ -145,8 +182,8 @@ every item, and `.rbuild-scratch` keeps working.
 
 ## Migration Plan
 
-- After native-protocol's M1: presets, shims, scratch, fetch, `init`, `--explain`, examples
-  (groups 1–3).
+- After native-protocol's M1: presets, shims, scratch, fetch, checks and scans, `init`,
+  `--explain`, examples (groups 1–3).
 - After M4 and build-environments' image provider: large trees (group 4).
 
 ## Open Questions

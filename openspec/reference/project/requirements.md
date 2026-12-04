@@ -40,6 +40,8 @@ MacBook included, and teams that share build hosts.
 | R17 | Cargo, Go, Make, CMake, Maven, Gradle and npm projects build without changes, and one variable (`RBUILD_HOST` with rbuild's shims on PATH) switches between local and remote builds, as `CC=distcc` does | build-tool-integration | tool-integration |
 | R18 | Large trees build: the Linux kernel, FreeBSD's userland and kernel (natively, or cross-built from Linux) | build-tool-integration | tool-integration |
 | R19 | Build environments set up easily, without root, as the agent's user: OS packages in a unified environment, toolchains, cross-compilation for the supported tools, with examples that work as written | build-environments | build-environments |
+| R20 | Linters, type checkers and security scanners (golangci-lint, govulncheck, clippy, tsc, ESLint, Trivy, Semgrep and others) offload as transparently as builds, with examples | build-tool-integration | tool-integration (T9) |
+| R21 | Any way into a host: a custom ssh command, a connect command (`virtctl ssh`, `kubectl exec`), and direct sessions through forwarded ports | tree-transport | native-protocol (D26) |
 
 Where the rest is:
 
