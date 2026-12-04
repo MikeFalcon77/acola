@@ -65,6 +65,15 @@ warm = "npm ci"
 clean = "git clean -fdxq"
 build = "npm ci --prefer-offline && npx hereby local"
 
+# TypeScript with Bun: the npm row's checkout; Bun's cache is emptied for every run.
+[typescript-bun]
+repo = "https://github.com/microsoft/TypeScript"
+src = "typescript"
+tag = "v6.0.3"
+commit = "050880ce59e30b356b686bd3144efe24f875ebc8"
+clean = "git clean -fdxq && bun pm cache rm"
+build = "bun install && bun run hereby local"
+
 [jellyfin]
 repo = "https://github.com/jellyfin/jellyfin"
 tag = "v12.4"
@@ -84,26 +93,36 @@ warm = "cargo fetch"
 clean = "git clean -fdxq"
 build = "python3 -m build --wheel --no-isolation"
 
-# One Node.js project built two ways, in one checkout: webpack's production build after an
-# install. npm installs from its warmed cache; Bun's cache is emptied for every run, so Bun's
-# install downloads every package (`bun install` migrates package-lock.json, so the versions
-# are the same). Bun runs webpack under its own runtime.
-[jellyfin-web-npm]
-repo = "https://github.com/jellyfin/jellyfin-web"
-src = "jellyfin-web"
-tag = "v10.11.11"
-commit = "35c0793ece3adbd247eab290ae1effab851f3d37"
-warm = "npm ci"
+# acola's own Rust workspace. The commit is not public yet: its tree is cloned into place
+# from a bundle of this repository.
+[acola]
+src = "acola"
+commit = "7cbc3a2d54bd64d46a046678bb205047833dca45"
+warm = "cd native && cargo fetch"
 clean = "git clean -fdxq"
-build = "npm ci --prefer-offline && npm run build:production"
+build = "cd native && cargo build --release --workspace"
 
-[jellyfin-web-bun]
-repo = "https://github.com/jellyfin/jellyfin-web"
-src = "jellyfin-web"
-tag = "v10.11.11"
-commit = "35c0793ece3adbd247eab290ae1effab851f3d37"
+# Mattermost's webapp (npm workspaces; postinstall builds the platform packages, then webpack),
+# built two ways in one shallow checkout. npm installs from its warmed cache; Bun's cache is
+# emptied for every run, so Bun's install downloads every package. Wants Node 24 and npm 11.
+[mattermost-npm]
+repo = "https://github.com/mattermost/mattermost"
+src = "mattermost"
+tag = "v12.1.1"
+commit = "e3b9a7f69af5aab484992cbec2f3f98bba40e597"
+shallow = "true"
+warm = "cd webapp && npm ci"
+clean = "git clean -fdxq"
+build = "cd webapp && npm ci && npm run build"
+
+[mattermost-bun]
+repo = "https://github.com/mattermost/mattermost"
+src = "mattermost"
+tag = "v12.1.1"
+commit = "e3b9a7f69af5aab484992cbec2f3f98bba40e597"
+shallow = "true"
 clean = "git clean -fdxq && bun pm cache rm"
-build = "bun install && bun --bun run build:production"
+build = "cd webapp && bun install && bun run build"
 
 # Kernels. Linux is the release tarball, checked against kernel.org's signed sha256sums.asc.
 [linux]
