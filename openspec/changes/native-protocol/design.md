@@ -117,10 +117,9 @@ background and in predicted order (D12).
 
 - A local object's NodeRef is its file id from the platform layer (D22): the inode number on
   macOS and Linux. Two names with one id are a hard link.
-- APFS does not reuse inode numbers [v] (`native/checks/fsevents/macos`, on an APFS disk image,
-  2026-12-04): 40,000 files created and deleted one at a time and in batches of 100 got 40,000
-  distinct numbers, rising from one volume-wide counter, which continued after a remount. Birth
-  time still detects reuse on file systems that reuse freed numbers (Linux's).
+- APFS does not reuse inode numbers [v] (`native/checks/fsevents/macos`, 2026-12-04: 40,000
+  files created and deleted, singly and in batches, got 40,000 distinct numbers, also across a
+  remount). Birth time detects reuse where freed numbers come back (Linux).
 - Version = the change time (ctime) in nanoseconds; it changes with content or attributes.
 - Objects the build creates get remote ids (top bit set) until the local side has applied them.
 - The tree is one local filesystem; a mount point inside it shows as an empty, read-only
@@ -299,40 +298,38 @@ Remote → local:
   instructions (D20), with a random nonce per record and a per-tree key that only the local side
   stores and sends in HELLO. The cache header names the cipher. A lost key means the cache is
   discarded.
-- Token: (volume id, position in the local change journal) up to which the cache is valid; the
-  journal is the platform's (D22): FSEvents event ids on macOS. The local side remembers, per host
-  and tree, the token the remote last confirmed.
+- Token: the position in the local change journal (D22) up to which the cache is valid; on macOS
+  the volume's FSEvents UUID (`FSEventsCopyUUIDForDevice`) and an event id. The local side
+  remembers, per host and tree, the token the remote last confirmed.
 - Start, with no extra round trip: the local side reads the journal from the confirmed token to
-  now and turns it into invalidations. A changed file loses its attributes and data; a directory
-  with created, removed or renamed entries loses its listing; history gaps and "must scan subdirs"
-  events invalidate the subtree. It sends them as CACHE_DELTA in the first flight.
-- FSEvents history [v] (`native/checks/fsevents/macos`, own FFI to CoreServices, on an APFS disk
-  image attached with `hdiutil`, 2026-12-04):
-  - A stream on the tree's root with `kFSEventStreamCreateFlagFileEvents` and `sinceWhen` set to
-    the token gives the subtree's file-level events, then `HistoryDone`; events elsewhere on the
-    volume are left out. A few events: 0.1 s; 100,000 events: 1.8 s.
-  - History is coalesced: one record per path with the union of its flags and its last id, not in
-    the order of the changes (`Created,Removed` for a file made and deleted). A rename gives two
-    unpaired `Renamed` records, old path and new path. So each record invalidates the path and its
-    parent's listing, and the local side `lstat`s the path for its current state.
-  - No signal for a gap: a `sinceWhen` older than the volume's history (id 1, or ids from before
-    a reset) returns what history there is, with no `MustScanSubDirs` and no other flag. Ids far
-    back cost time: 13–14 s before `HistoryDone` from ids 2 and 1000, 0.2 s from an id 870,000
-    events back.
-  - Purging without root is refused (`FSEventsPurgeEventsForDeviceUpToEventId`). A reset (the
-    volume's `.fseventsd` removed, the image remounted) gives the volume a new
-    `FSEventsCopyUUIDForDevice` UUID and starts history afresh. The UUID is the only sign of a
-    reset, so the token keeps it and a changed UUID drops the cache.
-  - A volume mounted with `nobrowse` is not logged at all: no UUID, no events, live or history.
-    Changes made then are missing from the history after a normal remount, and the UUID stays the
-    same. An external or image volume can also be changed on another machine. So the journal is
-    used only on the startup disk's volumes; trees on other volumes use VALIDATE.
-  - The history read runs alongside setup; if `HistoryDone` has not come within setup's time, the
-    tree is checked with VALIDATE instead of waiting (an old token costs seconds). The remote checks that its token matches and applies the delta before serving any cached
-  entry.
+  now and turns each record into invalidations: the path loses its attributes and data, and its
+  parent loses its listing. FSEvents history is coalesced, one record per path with the union of
+  its flags, in no particular order, and a rename gives two unpaired records, so the local side
+  `lstat`s each path for its current state. It sends the result as CACHE_DELTA as soon as the read
+  ends; the remote checks that its token matches and applies the delta before serving any cached
+  entry, and until then answers from the local side as without a cache.
+- History gives no sign of a gap [v]: from an event id older than what it holds (id 1, or an id
+  from before a reset), FSEvents returns the history it has with no `MustScanSubDirs` or other
+  flag. Hence:
+  - A changed volume UUID drops the cache: a reset of the volume's history gives a new UUID [v].
+  - Coverage marker: when the local side records a token, it creates a file named after that token
+    in its data directory; a delta counts only if the history read returns that file's record,
+    which proves the history reaches back to the token. Otherwise the cache is checked with
+    VALIDATE. This also covers history that fseventsd ages out while the UUID stays.
+  - The journal is used only for trees on the startup disk's volumes, where the data directory
+    (and its marker) lives, and which are mounted and logged whenever the system runs. A volume
+    mounted with `nobrowse` is not logged at all [v], and changes made then, or on another
+    machine, are missing from the history afterwards with the same UUID. Trees on other volumes
+    use VALIDATE.
+- Measured [v] (`native/checks/fsevents/macos` on an APFS disk image, 2026-12-04): the history of
+  the tree's root with `kFSEventStreamCreateFlagFileEvents` from an event id gives that subtree's
+  file-level events and then `HistoryDone`, in 0.1 s for a few events and 1.8 s for 100,000. A
+  start id far back costs more: 13–14 s from ids 2 and 1000. Purging needs root, so the reset was
+  made by removing the image's `.fseventsd`.
 - Token mismatch (the remote cache is older, newer or gone): the remote says so in HELLO. The local
-  side answers with a delta from the remote's token if the history covers it; otherwise the remote
-  drops its cache.
+  side answers with a delta from the remote's token if it still has that token's marker and the
+  history returns it (it keeps the markers of the last 3 tokens per host and tree); otherwise the
+  remote drops its cache.
 - After invalidation, the new listings of changed directories and the content of changed files are
   pushed first: an incremental build reads exactly those (D12, source 1).
 - During the session, the live watcher (D22) turns local edits into INVAL (C0); the remote updates
@@ -340,10 +337,8 @@ Remote → local:
 - At the end, the remote writes what it learned in the background, commits it with the new token,
   and confirms in EXIT; only then does the local side record the token. After a crash the old
   token stays, and the next start sends a longer delta.
-- Where the local side has no persistent journal (Linux; a volume other than the startup disk's,
-  or one whose journal is off or unreadable), cached entries start as suspect and are checked in
-  bulk:
-  the remote sends (NodeRef, version) pairs in trace order (VALIDATE, batches of 4096), the local
+- Where the local side has no usable journal (Linux; a volume other than the startup disk's; a
+  missing marker), cached entries start as suspect and are checked in bulk: the remote sends (NodeRef, version) pairs in trace order (VALIDATE, batches of 4096), the local
   side `lstat`s them and returns the changed ones. That costs one round trip per batch, pipelined.
 - Size caps: 64 MiB per tree and 512 MiB in total, LRU by tree. With concurrent sessions of one
   tree the first holds the write lock and the others use the cache read-only.
@@ -645,7 +640,7 @@ predictor and applier are the same code everywhere:
 | File id, birth time, change time | inode, `st_birthtime`, ctime | inode, `statx` btime, ctime | file index, CreationTime, ChangeTime |
 | Listing in bulk | `getattrlistbulk` | `getdents64` + `statx` | `FileIdExtdDirectoryInfo` |
 | Open without following links | `openat`, `O_NOFOLLOW` | `openat2`, `RESOLVE_BENEATH`, or `openat`, `O_NOFOLLOW` | `NtCreateFile` relative to the parent, `FILE_OPEN_REPARSE_POINT` |
-| Persistent journal (D11) | FSEvents history since an event id | none: VALIDATE | NTFS/ReFS USN journal |
+| Persistent journal (D11) | FSEvents history since an event id, startup disk's volumes only | none: VALIDATE | NTFS/ReFS USN journal |
 | Live watcher | FSEvents stream | `notify` (inotify) | `notify` (ReadDirectoryChangesW) |
 | Flush at a barrier (persistent-mode D3) | `FSEventStreamFlushSync` | drain inotify | read the USN journal to its end |
 
@@ -655,22 +650,22 @@ predictor and applier are the same code everywhere:
 - No portable library gives changes since the last run; that needs each platform's journal. Where
   there is none, VALIDATE is the portable path: a bulk `stat` check driven by the remote, one round
   trip per batch (D11). Persistent mode avoids it by watching between builds.
-- A watcher overflow or journal gap turns into a check of the affected subtree, never into stale
-  data. On macOS the watcher instead replays history from the last id it handled [v]
-  (`native/checks/fsevents/macos`, 2026-12-04): a live stream whose callback sleeps 2 s while
-  100,000 files are created got `MustScanSubDirs,UserDropped` on the root; history from before
-  the burst then gave all 100,377 events without drops in 1.8 s.
-- `notify` with inotify [v] (`native/checks/fsevents/linux-notify`, `notify` 8.2.2, static musl
-  binary, on builder (kernel 6.8, ext4) and the many-core test host (kernel 5.14, tmpfs and XFS),
-  2026-12-04): a recursive watch reports file-level create, data modify, rename (From, To and
-  Both, with paths) and remove in nested directories, plus `Access` events for opens and closes,
-  which the watcher ignores. It misses whatever is made in a new directory before notify has added
-  its watch there (`mkdir -p a/n1/n2` then a file in `n2`: no event for `n2`, the file, or later
-  changes under it); with 100 ms between the steps everything shows. So a directory create or
-  rename-in event makes the watcher list that directory's subtree itself and send it as changed.
-  notify reads inotify on its own thread into an unbounded channel: 33,768 files (twice
-  `max_queued_events`) gave no overflow and no `Rescan`, so the watcher drains the channel
-  promptly; an overflow (`Rescan`) checks the watched tree.
+- A watcher overflow never leaves stale data. On macOS the watcher reads history from the last
+  event id it handled, the same code as the start (D11) from another id. inotify's `Rescan` and a
+  full ReadDirectoryChangesW buffer name no subtree, so the whole tree is checked with VALIDATE.
+- A volume with no FSEvents UUID (mounted `nobrowse`) gets no events, live or history [v]; rbuild
+  runs a tree there without the remote cache, with short kernel timeouts (D10), and says so.
+- macOS overflow [v] (`native/checks/fsevents/macos`, 2026-12-04): a live stream whose callback
+  sleeps 2 s while 100,000 files are created gets `MustScanSubDirs,UserDropped` on the root;
+  history from before the burst then gives every event, without drop flags.
+- `notify` with inotify [v] (`native/checks/fsevents/linux-notify`, `notify` 8.2.2; builder,
+  ext4; the many-core test host, XFS and tmpfs; 2026-12-04): a recursive watch reports file-level
+  create, data modify, rename (From, To and Both) and remove in nested directories, plus `Access`
+  events, which the watcher ignores. What is made in a new directory before notify has added its
+  watch there is missed (`mkdir -p n1/n2` and a file in `n2` right away: no event for `n2` or the
+  file); later changes there are seen. So a directory create or rename-in event makes the watcher
+  list that directory's subtree once and send what it finds as changed. With notify's thread
+  stalled, inotify's queue (`max_queued_events` 16,384) overflows and notify sends one `Rescan`.
 - Names travel as UTF-8. The layer converts Windows' UTF-16 names and reports names it cannot
   convert (windows-client).
 - No Watchman: rbuild does not depend on an external watcher daemon, even where one runs.
@@ -1020,10 +1015,10 @@ Remote → local:
 
 - [First build of a new project, no trace] → structure and reference predictors; a miss costs one
   round trip, not three.
-- [Journal history gaps or coalesced events] → subtree invalidation; at worst the cache is
-  dropped.
-- [A watcher that drops events: inotify out of watches, a full ReadDirectoryChangesW buffer] → the
-  watcher reports the overflow, and that subtree is checked with VALIDATE (D22).
+- [Journal history gaps, which FSEvents does not report] → a new volume UUID drops the cache, and
+  a missing coverage marker turns the start into VALIDATE (D11).
+- [A watcher that drops events: inotify out of watches or queue, a full ReadDirectoryChangesW
+  buffer] → on macOS history from the last id; elsewhere VALIDATE of the tree (D22).
 - [One FUSE dispatch thread saturates on many-core hosts] → cloned queues (tasks 9.1, 11.5).
 - [Nagle on non-tty ssh sessions] → measured in task 1.3; ProxyCommand or pty mitigations.
 - [Remote RAM on small hosts (builder: 7 GiB)] → content store cap; pushes stop when it is full.

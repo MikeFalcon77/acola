@@ -3,26 +3,23 @@
 //! notify-check [BASE]   runs in a fresh directory under BASE (default /tmp) and removes it
 //!
 //! Phase 1: create, modify, rename and delete files and directories in nested directories,
-//! including a directory created after the watch started; prints each event and checks that every
-//! path shows up with the expected kind.
-//! Phase 1b: the same with a pause after each mkdir.
-//! Phase 2: overflow: a slow consumer and more events than inotify's queue holds; reports whether
-//! notify delivers a Rescan flag.
+//! including directories made right after their parent; checks that every path shows up with the
+//! expected kind.
+//! Phase 2: the same new directories with 100 ms pauses after each mkdir.
+//! Phase 3: 300 ms after phase 1's racing mkdirs, are later changes in those directories seen?
+//! Phase 4: overflow: notify's own thread is stalled while more events than inotify's queue holds
+//! are made; reports whether notify delivers a Rescan flag.
 
 use notify::event::{EventKind, Flag, ModifyKind, RenameMode};
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-fn drain(rx: &Receiver<notify::Result<Event>>, quiet: Duration) -> Vec<Event> {
-    let mut v = Vec::new();
-    while let Ok(r) = rx.recv_timeout(quiet) {
-        v.push(r.expect("watch error"));
-    }
-    v
-}
+type Seen = Vec<(PathBuf, &'static str)>;
 
 fn kind(k: &EventKind) -> &'static str {
     match k {
@@ -39,6 +36,38 @@ fn kind(k: &EventKind) -> &'static str {
     }
 }
 
+/// Events until `quiet` passes without one, as (path, kind) without Access events.
+fn drain(rx: &Receiver<notify::Result<Event>>, quiet: Duration, root: &PathBuf, print: bool) -> Seen {
+    let mut seen = Vec::new();
+    while let Ok(r) = rx.recv_timeout(quiet) {
+        let e = r.expect("watch error");
+        let k = kind(&e.kind);
+        if k == "access" {
+            continue;
+        }
+        for p in e.paths {
+            let rel = p.strip_prefix(root).unwrap_or(&p).to_path_buf();
+            if print {
+                println!("{k:<12} {}", rel.display());
+            }
+            seen.push((rel, k));
+        }
+    }
+    seen
+}
+
+fn check(phase: &str, seen: &Seen, want: &[(&str, &str)]) -> usize {
+    let missing: Vec<_> = want
+        .iter()
+        .filter(|(p, k)| !seen.iter().any(|(sp, sk)| sp == &PathBuf::from(p) && sk == k))
+        .collect();
+    for (p, k) in &missing {
+        println!("MISSING      {k} {p}");
+    }
+    println!("{phase}: {} of {} expected events missing", missing.len(), want.len());
+    missing.len()
+}
+
 fn main() {
     let base = std::env::args().nth(1).unwrap_or_else(|| "/tmp".into());
     let root = PathBuf::from(base).join(format!("notify-check-{}", std::process::id()));
@@ -46,9 +75,19 @@ fn main() {
     fs::write(root.join("a/b/old.c"), "1").unwrap();
     let root = root.canonicalize().unwrap();
     let r = |p: &str| root.join(p);
+    let quiet = Duration::from_millis(500);
 
+    // The handler runs on notify's inotify thread; while `stall` is set it blocks that thread.
     let (tx, rx) = channel();
-    let mut w = RecommendedWatcher::new(tx, Config::default()).unwrap();
+    let stall = Arc::new(AtomicBool::new(false));
+    let st = stall.clone();
+    let handler = move |ev| {
+        while st.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = tx.send(ev);
+    };
+    let mut w = RecommendedWatcher::new(handler, Config::default()).unwrap();
     w.watch(&root, RecursiveMode::Recursive).unwrap();
 
     // Phase 1
@@ -60,70 +99,95 @@ fn main() {
     fs::rename(r("a/n1"), r("a/m1")).unwrap(); // directory rename
     fs::write(r("a/m1/n2/deep.c"), "dd").unwrap(); // modify under the renamed dir
     fs::remove_file(r("a/b/old.c")).unwrap(); // delete
-    fs::remove_dir_all(r("a/m1")).unwrap(); // delete a tree
-    let events = drain(&rx, Duration::from_millis(500));
-    let mut seen: Vec<(String, &str)> = Vec::new();
-    for e in &events {
-        for p in &e.paths {
-            let rel = p.strip_prefix(&root).unwrap_or(p).display().to_string();
-            if kind(&e.kind) != "access" {
-                println!("{:<12} {rel}", kind(&e.kind));
-            }
-            seen.push((rel, kind(&e.kind)));
-        }
-    }
-    let want = [
-        ("a/b/new.c", "create"),
-        ("a/b/old.c", "modify-data"),
-        ("a/b/new.c", "rename-from"),
-        ("a/renamed.c", "rename-to"),
-        ("a/n1", "create"),
-        ("a/n1/n2", "create"),
-        ("a/n1/n2/deep.c", "create"),
-        ("a/n1", "rename-from"),
-        ("a/m1", "rename-to"),
-        ("a/m1/n2/deep.c", "modify-data"),
-        ("a/b/old.c", "remove"),
-        ("a/m1/n2/deep.c", "remove"),
-        ("a/m1/n2", "remove"),
-        ("a/m1", "remove"),
-    ];
-    let mut missing = 0;
-    for (p, k) in want {
-        if !seen.iter().any(|(sp, sk)| sp == p && *sk == k) {
-            println!("MISSING      {k} {p}");
-            missing += 1;
-        }
-    }
-    println!("phase 1: {} events, {missing} of {} expected missing", events.len(), want.len());
+    fs::create_dir_all(r("k1/k2")).unwrap(); // racing mkdirs kept for phase 3
+    fs::write(r("k1/k2/f.c"), "k").unwrap();
+    let seen = drain(&rx, quiet, &root, true);
+    let mut missing = check(
+        "phase 1",
+        &seen,
+        &[
+            ("a/b/new.c", "create"),
+            ("a/b/old.c", "modify-data"),
+            ("a/b/new.c", "rename-from"),
+            ("a/renamed.c", "rename-to"),
+            ("a/n1", "create"),
+            ("a/n1/n2", "create"),
+            ("a/n1/n2/deep.c", "create"),
+            ("a/n1", "rename-from"),
+            ("a/m1", "rename-to"),
+            ("a/m1/n2/deep.c", "modify-data"),
+            ("a/b/old.c", "remove"),
+            ("k1", "create"),
+            ("k1/k2", "create"),
+            ("k1/k2/f.c", "create"),
+        ],
+    );
+    fs::remove_dir_all(r("a/m1")).unwrap();
+    let seen = drain(&rx, quiet, &root, false);
+    missing += check(
+        "phase 1 removal",
+        &seen,
+        &[("a/m1/n2/deep.c", "remove"), ("a/m1/n2", "remove"), ("a/m1", "remove")],
+    );
 
-    // Phase 1b: the same in a new directory, with a pause after mkdir for notify to add its watch
+    // Phase 2
+    let pause = Duration::from_millis(100);
     fs::create_dir(r("p")).unwrap();
-    std::thread::sleep(Duration::from_millis(100));
+    std::thread::sleep(pause);
     fs::write(r("p/f.c"), "x").unwrap();
     fs::create_dir(r("p/q")).unwrap();
-    std::thread::sleep(Duration::from_millis(100));
+    std::thread::sleep(pause);
     fs::write(r("p/q/g.c"), "x").unwrap();
-    let events = drain(&rx, Duration::from_millis(500));
-    let got = |p: &str| events.iter().any(|e| e.paths.iter().any(|x| x == &r(p)) && kind(&e.kind) == "create");
-    println!("phase 1b: with 100 ms pauses, p/f.c {}, p/q/g.c {}", got("p/f.c"), got("p/q/g.c"));
+    let seen = drain(&rx, quiet, &root, false);
+    check("phase 2 (100 ms pauses)", &seen, &[("p/f.c", "create"), ("p/q/g.c", "create")]);
 
-    // Phase 2: overflow
-    let max = fs::read_to_string("/proc/sys/fs/inotify/max_queued_events").unwrap_or_default();
-    let n = 2 * max.trim().parse::<usize>().unwrap_or(16384) + 1000;
+    // Phase 3: the racing directories, well after their creation
+    fs::write(r("k1/k2/f.c"), "kk").unwrap();
+    fs::write(r("k1/k2/g.c"), "g").unwrap();
+    fs::create_dir(r("k1/k2/k3")).unwrap();
+    std::thread::sleep(pause);
+    fs::write(r("k1/k2/k3/h.c"), "h").unwrap();
+    let seen = drain(&rx, quiet, &root, false);
+    check(
+        "phase 3 (later changes in raced dirs)",
+        &seen,
+        &[
+            ("k1/k2/f.c", "modify-data"),
+            ("k1/k2/g.c", "create"),
+            ("k1/k2/k3", "create"),
+            ("k1/k2/k3/h.c", "create"),
+        ],
+    );
+
+    // Phase 4
+    let max: usize = fs::read_to_string("/proc/sys/fs/inotify/max_queued_events")
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(16384);
+    let n = 2 * max + 1000;
     fs::create_dir(r("flood")).unwrap();
-    std::thread::sleep(Duration::from_millis(200));
+    std::thread::sleep(pause);
+    drain(&rx, quiet, &root, false);
+    // Stall the handler first, then make one event so notify's thread blocks in it.
+    stall.store(true, Ordering::Relaxed);
+    fs::write(r("flood/first"), "").unwrap();
+    std::thread::sleep(pause);
     let t = Instant::now();
     for i in 0..n {
         fs::write(r(&format!("flood/{i}")), "").unwrap();
     }
     let made = t.elapsed();
-    let events = drain(&rx, Duration::from_millis(1000));
-    let rescan = events.iter().filter(|e| e.flag() == Some(Flag::Rescan)).count();
+    stall.store(false, Ordering::Relaxed);
+    let (mut events, mut rescan) = (0, 0);
+    while let Ok(ev) = rx.recv_timeout(Duration::from_secs(1)) {
+        events += 1;
+        if ev.is_ok_and(|e| e.flag() == Some(Flag::Rescan)) {
+            rescan += 1;
+        }
+    }
     println!(
-        "phase 2: {n} files in {made:?} (max_queued_events {}), {} events, {rescan} with Rescan",
-        max.trim(),
-        events.len()
+        "phase 4: {n} files in {made:?} with notify's thread stalled (max_queued_events {max}), \
+         {events} events, {rescan} with Rescan"
     );
     drop(w);
     fs::remove_dir_all(&root).unwrap();

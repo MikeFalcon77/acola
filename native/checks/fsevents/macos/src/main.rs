@@ -1,18 +1,20 @@
 //! FSEvents checks for design.md D3, D11, D22 (task 1.4). macOS only, no crates.
 //!
-//! fsevents-check now
-//! fsevents-check uuid PATH
-//! fsevents-check history PATH SINCE_ID [SECONDS]   file-level events since SINCE_ID until HistoryDone
-//! fsevents-check purge PATH UP_TO_ID               FSEventsPurgeEventsForDeviceUpToEventId
-//! fsevents-check inodes DIR ROUNDS                 does a new file get a deleted file's inode?
-//!
-//! LIVE=1 keeps the stream open for SECONDS after HistoryDone.
+//! LIVE=1 keeps a history stream open for SECS after HistoryDone.
 //! SLOW_MS=N delays each callback, to provoke dropped events (MustScanSubDirs).
 
 use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::time::{Duration, Instant};
+
+const USAGE: &str = "usage: fsevents-check
+  now                       current event id
+  uuid PATH                 FSEvents UUID of PATH's volume
+  history PATH SINCE [SECS] file-level events under PATH since SINCE until HistoryDone
+  purge PATH ID             purge the volume's history up to ID (needs root)
+  inodes DIR N              do new files get deleted files' inode numbers?";
 
 type CFRef = *const c_void;
 type Id = u64;
@@ -93,14 +95,22 @@ const FLAGS: &[(u32, &str)] = &[
     (0x400000, "Cloned"),
 ];
 
-fn flag_names(f: u32) -> String {
-    let v: Vec<&str> = FLAGS.iter().filter(|(b, _)| f & b != 0).map(|(_, n)| *n).collect();
-    if v.is_empty() { "None".into() } else { v.join(",") }
+fn write_flags(out: &mut impl Write, f: u32) {
+    let mut sep = "";
+    for (_, name) in FLAGS.iter().filter(|(b, _)| f & b != 0) {
+        let _ = write!(out, "{sep}{name}");
+        sep = ",";
+    }
+    if sep.is_empty() {
+        let _ = write!(out, "None");
+    }
 }
 
 struct State {
-    done: bool,
+    start: Instant,
+    done_at: Option<Duration>,
     events: usize,
+    slow: Option<Duration>,
 }
 
 extern "C" fn callback(
@@ -112,18 +122,19 @@ extern "C" fn callback(
     ids: *const Id,
 ) {
     let st = unsafe { &mut *(info as *mut State) };
-    let paths = paths as *const *const c_char;
-    if let Ok(ms) = std::env::var("SLOW_MS") {
-        std::thread::sleep(Duration::from_millis(ms.parse().unwrap()));
+    if let Some(d) = st.slow {
+        std::thread::sleep(d);
     }
+    let paths = paths as *const *const c_char;
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     for i in 0..n {
-        let (p, f, id) = unsafe {
-            (CStr::from_ptr(*paths.add(i)).to_string_lossy(), *flags.add(i), *ids.add(i))
-        };
-        println!("{id}\t{}\t{p}", flag_names(f));
+        let (p, f, id) = unsafe { (CStr::from_ptr(*paths.add(i)), *flags.add(i), *ids.add(i)) };
+        let _ = write!(out, "{id}\t");
+        write_flags(&mut out, f);
+        let _ = writeln!(out, "\t{}", p.to_string_lossy());
         st.events += 1;
-        if f & HISTORY_DONE != 0 {
-            st.done = true;
+        if f & HISTORY_DONE != 0 && st.done_at.is_none() {
+            st.done_at = Some(st.start.elapsed());
         }
     }
 }
@@ -133,14 +144,14 @@ fn dev(path: &str) -> i32 {
 }
 
 fn uuid(path: &str) -> String {
+    let u = unsafe { FSEventsCopyUUIDForDevice(dev(path)) };
+    if u.is_null() {
+        return "none".into();
+    }
+    let mut buf = [0 as c_char; 64];
     unsafe {
-        let u = FSEventsCopyUUIDForDevice(dev(path));
-        if u.is_null() {
-            return "none".into();
-        }
         let s = CFUUIDCreateString(std::ptr::null(), u);
-        let mut buf = [0 as c_char; 64];
-        CFStringGetCString(s, buf.as_mut_ptr(), 64, UTF8);
+        CFStringGetCString(s, buf.as_mut_ptr(), buf.len() as isize, UTF8);
         CFRelease(s);
         CFRelease(u);
         CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned()
@@ -148,7 +159,14 @@ fn uuid(path: &str) -> String {
 }
 
 fn history(path: &str, since: Id, secs: f64) {
-    let mut st = State { done: false, events: 0 };
+    let live = std::env::var_os("LIVE").is_some();
+    let limit = Duration::from_secs_f64(secs);
+    let mut st = State {
+        start: Instant::now(),
+        done_at: None,
+        events: 0,
+        slow: std::env::var("SLOW_MS").ok().map(|ms| Duration::from_millis(ms.parse().unwrap())),
+    };
     let ctx = Context {
         version: 0,
         info: &mut st as *mut State as *mut c_void,
@@ -157,86 +175,72 @@ fn history(path: &str, since: Id, secs: f64) {
         copy_description: std::ptr::null(),
     };
     let c = CString::new(path).unwrap();
-    unsafe {
+    let (s, arr, stream) = unsafe {
         let s = CFStringCreateWithCString(std::ptr::null(), c.as_ptr(), UTF8);
         let arr = CFArrayCreate(std::ptr::null(), &s, 1, &kCFTypeArrayCallBacks);
-        let stream = FSEventStreamCreate(
-            std::ptr::null(),
-            callback,
-            &ctx,
-            arr,
-            since,
-            0.0,
-            FILE_EVENTS | NO_DEFER,
-        );
+        let flags = FILE_EVENTS | NO_DEFER;
+        let stream = FSEventStreamCreate(std::ptr::null(), callback, &ctx, arr, since, 0.0, flags);
         FSEventStreamScheduleWithRunLoop(stream, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
         assert!(FSEventStreamStart(stream) != 0, "FSEventStreamStart failed");
-        let start = Instant::now();
-        let live = std::env::var_os("LIVE").is_some();
-        while (live || !st.done) && start.elapsed() < Duration::from_secs_f64(secs) {
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, 0);
-        }
-        let to_done = start.elapsed();
+        (s, arr, stream)
+    };
+    // The callback runs inside CFRunLoopRunInMode; st is only read between runs.
+    while (live || st.done_at.is_none()) && st.start.elapsed() < limit {
+        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, 0) };
+    }
+    unsafe {
         FSEventStreamStop(stream);
         FSEventStreamInvalidate(stream);
         FSEventStreamRelease(stream);
         CFRelease(arr);
         CFRelease(s);
-        eprintln!(
-            "history: {} events, HistoryDone {} after {:?}",
-            st.events,
-            if st.done { "seen" } else { "NOT seen" },
-            to_done
-        );
+    }
+    match st.done_at {
+        Some(t) => eprintln!("history: {} events, HistoryDone after {t:?}", st.events),
+        None => eprintln!("history: {} events, no HistoryDone within {limit:?}", st.events),
     }
 }
 
 fn inodes(dir: &str, rounds: usize) {
     // Single create/delete pairs, then batches: free a range of inodes, then allocate again.
     let mut seen = HashSet::new();
-    let mut reused = 0;
+    let mut made = 0;
+    let mut create = |p: &str| {
+        let f = std::fs::File::create(p).unwrap();
+        seen.insert(f.metadata().unwrap().ino());
+        made += 1;
+    };
     for i in 0..rounds {
         let p = format!("{dir}/f{i}");
-        std::fs::write(&p, b"x").unwrap();
-        let ino = std::fs::metadata(&p).unwrap().ino();
-        if !seen.insert(ino) {
-            reused += 1;
-        }
+        create(&p);
         std::fs::remove_file(&p).unwrap();
     }
     for b in 0..rounds / 100 {
         let names: Vec<String> = (0..100).map(|i| format!("{dir}/b{b}_{i}")).collect();
-        for p in &names {
-            std::fs::write(p, b"x").unwrap();
-            if !seen.insert(std::fs::metadata(p).unwrap().ino()) {
-                reused += 1;
-            }
-        }
-        for p in &names {
-            std::fs::remove_file(p).unwrap();
-        }
+        names.iter().for_each(|p| create(p));
+        names.iter().for_each(|p| std::fs::remove_file(p).unwrap());
     }
     let (lo, hi) = (seen.iter().min().unwrap(), seen.iter().max().unwrap());
-    println!("inodes: {} distinct, {reused} reused, range {lo}..{hi}", seen.len());
+    println!("inodes: {made} files, {} distinct, range {lo}..{hi}", seen.len());
 }
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
+    let arg = |i: usize| a.get(i).unwrap_or_else(|| panic!("{USAGE}"));
+    let num = |i: usize| arg(i).parse::<u64>().expect("number");
     match a.get(1).map(String::as_str) {
         Some("now") => println!("{}", unsafe { FSEventsGetCurrentEventId() }),
-        Some("uuid") => println!("{}", uuid(&a[2])),
-        Some("history") => history(
-            &a[2],
-            a[3].parse().unwrap(),
-            a.get(4).map_or(10.0, |s| s.parse().unwrap()),
-        ),
+        Some("uuid") => println!("{}", uuid(arg(2))),
+        Some("history") => {
+            history(arg(2), num(3), a.get(4).map_or(10.0, |s| s.parse().expect("seconds")))
+        }
         Some("purge") => {
-            let ok = unsafe { FSEventsPurgeEventsForDeviceUpToEventId(dev(&a[2]), a[3].parse().unwrap()) };
+            let ok = unsafe { FSEventsPurgeEventsForDeviceUpToEventId(dev(arg(2)), num(3)) };
             println!("purge: {}", if ok != 0 { "ok" } else { "refused" });
         }
-        Some("inodes") => inodes(&a[2], a[3].parse().unwrap()),
+        Some("inodes") => inodes(arg(2), num(3) as usize),
         _ => {
-            eprintln!("usage: now | uuid PATH | history PATH SINCE [SECS] | purge PATH ID | inodes DIR N");
+            eprintln!("{USAGE}");
             std::process::exit(2);
         }
     }
