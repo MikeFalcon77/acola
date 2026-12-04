@@ -312,8 +312,8 @@ Remote → local:
   from before a reset), FSEvents returns the history it has with no `MustScanSubDirs` or other
   flag. Hence:
   - A changed volume UUID drops the cache: a reset of the volume's history gives a new UUID [v].
-  - Coverage marker: to record a token, the local side first creates a new file in its data
-    directory, flushes the stream, and takes the token's event id after it. The start reads
+  - Coverage marker: before a token is taken (at the end of a session), the local side creates a
+    new file in its data directory and flushes the stream; the token's event id comes after it. The start reads
     history for the tree's root and the marker's directory from just before the marker's id; a
     delta counts only if that read returns the marker's record. Otherwise the cache is checked
     with VALIDATE. This also covers history that fseventsd ages out while the UUID stays,
@@ -336,8 +336,9 @@ Remote → local:
   pushed first: an incremental build reads exactly those (D12, source 1).
 - During the session, the live watcher (D22) turns local edits into INVAL (C0); the remote updates
   its cache and the kernel's.
-- At the end, the remote writes what it learned in the background, commits it with the new token,
-  and confirms in EXIT; only then does the local side record the token. After a crash the old
+- At the end, the local side creates the new token's marker, takes the token and sends it; the
+  remote writes what it learned in the background, commits it with that token, and confirms in
+  EXIT; only then does the local side record the token. After a crash the old
   token stays, and the next start sends a longer delta.
 - Where the local side has no usable journal (Linux; a volume other than the startup disk's; a
   missing marker), cached entries start as suspect and are checked in bulk: the remote sends
@@ -435,7 +436,7 @@ Scheduling:
   (`kernel.io_uring_disabled` 0). io_uring for FUSE is tested on a newer host (task 11.9's).
 - Crates to confirm in tasks 1.1–1.2: `fuser`, `zstd`, `aws-lc-rs` (the cache's ciphers, and
   rustls's provider in D17), `blake3`, `nix`, an embedded store for the cache (`redb` [?]),
-  `notify` and FSEvents bindings (D22) [?].
+  `inotify` (Linux), `notify` (Windows) and FSEvents bindings (D22) [?].
 - Namespaces: at first the prototype's agent script launches `rbuild remote` in place of sshfs;
   later the binary does it itself.
 - Host binaries: static musl for Linux, cross-built on the Mac in a `rust:1-alpine` container
@@ -654,8 +655,8 @@ predictor and applier are the same code everywhere:
   there is none, VALIDATE is the portable path: a bulk `stat` check driven by the remote, one round
   trip per batch (D11). Persistent mode avoids it by watching between builds.
 - A watcher overflow never leaves stale data. On macOS the watcher reads history from the last
-  event id it handled, the same code as the start (D11) from another id. inotify's `Rescan` and a
-  full ReadDirectoryChangesW buffer name no subtree, so the whole tree is checked with VALIDATE.
+  event id it handled, the same code as the start (D11) from another id. inotify's `IN_Q_OVERFLOW`
+  and a full ReadDirectoryChangesW buffer name no subtree, so the whole tree is checked with VALIDATE.
 - A volume with no FSEvents UUID (mounted `nobrowse`) gets no events, live or history [v]; rbuild
   runs a tree there without the remote cache, with kernel timeouts of 1 s instead of D10's hour,
   and says so.
