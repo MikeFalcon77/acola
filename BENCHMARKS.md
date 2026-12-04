@@ -54,7 +54,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | pydantic-core | maturin wheel | — | 104.8 s | 115.7 s (+10%) | … | … | … |
 | Jellyfin | .NET SDK 11 | — | 9.1–9.8 s | 39.8 s (+321%) | … | … | … |
 | Linux 7.3.7 | `defconfig` | — | 105.2 s | … | … | … | … |
-| Linux 7.3.7 | `allmodconfig` | — | 1299.5 s | — | — | — | — |
+| Linux 7.3.7 | `allmodconfig` | — | 1299.5 s | … | … | … | … |
 | FreeBSD CURRENT | `buildworld` through `make.py`, objdir `obj-world` | — | … | … | … | … | … |
 | FreeBSD CURRENT | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … | … |
 | FreeBSD CURRENT | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … | … |
@@ -62,8 +62,6 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 `make.py` builds its own bmake in each objdir, so `buildworld` (in `obj-world`) and
 `kernel-toolchain` (in `obj-GENERIC`) each include that bootstrap; `buildkernel` reuses
 `obj-GENERIC`'s.
-
-`allmodconfig` runs only locally.
 
 1. rustc could not write a `.d` file into `target/` over sshfs ("Operation not permitted") and
    then read corrupt metadata; `target/` was on the mount, not in `.acola-scratch`.
