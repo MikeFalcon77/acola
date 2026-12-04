@@ -1,0 +1,1162 @@
+//! Tests on a real file system: the system's temporary directory, or `ACOLA_TEST_DIR` (for
+//! example a case-sensitive APFS volume).
+
+use std::ffi::CString;
+use std::fs;
+use std::os::fd::AsFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use acola_proto::{Frame, Kind, LocalMsg, Message, NodeRef};
+
+use crate::apply::{Applier, Op};
+use crate::identity::{Registry, tree_root};
+use crate::node::Tree;
+use crate::platform;
+use crate::serve::{CHUNK, PAGE, Pool, Request, Transport, serve};
+
+// ---- helpers ----
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> TempDir {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let base =
+            std::env::var_os("ACOLA_TEST_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+        let mut r = [0u8; 4];
+        platform::random_bytes(&mut r).unwrap();
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let dir = base.join(format!(
+            "acola-test-{}-{n}-{}",
+            std::process::id(),
+            crate::apply::hex(&r)
+        ));
+        fs::create_dir(&dir).unwrap();
+        TempDir(dir.canonicalize().unwrap())
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The fake transport: records every frame.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<Vec<u8>>>);
+
+impl Transport for Recorder {
+    fn send(&self, msg: &LocalMsg<'_>) -> std::io::Result<()> {
+        let mut buf = Vec::new();
+        msg.encode_frame(&mut buf).unwrap();
+        self.0.lock().unwrap().push(buf);
+        Ok(())
+    }
+}
+
+impl Recorder {
+    fn take(&self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
+}
+
+fn decode(frame: &[u8]) -> LocalMsg<'_> {
+    let (f, n) = Frame::split(frame).unwrap().unwrap();
+    assert_eq!(n, frame.len());
+    LocalMsg::decode_frame(f).unwrap()
+}
+
+fn ask(tree: &Tree, r: Request) -> Vec<Vec<u8>> {
+    let rec = Recorder::default();
+    serve(tree, &rec, &r).unwrap();
+    rec.take()
+}
+
+fn errno_of(frames: &[Vec<u8>]) -> Option<u32> {
+    match decode(&frames[0]) {
+        LocalMsg::Err(e) => Some(e.errno),
+        _ => None,
+    }
+}
+
+/// Lists `dir` through GETDIR: (name, node, kind) per entry.
+fn getdir(tree: &Tree, dir: NodeRef) -> Vec<(Vec<u8>, NodeRef, Kind)> {
+    let frames = ask(
+        tree,
+        Request::GetDir {
+            req: 1,
+            dir,
+            wanted: None,
+        },
+    );
+    let mut out = Vec::new();
+    for f in &frames {
+        match decode(f) {
+            LocalMsg::Dir(d) => out.extend(
+                d.entries
+                    .iter()
+                    .map(|e| (e.name.to_vec(), e.node, e.attr.kind)),
+            ),
+            m => panic!("GETDIR answered {m:?}"),
+        }
+    }
+    out
+}
+
+fn node(tree: &Tree, dir: NodeRef, name: &str) -> NodeRef {
+    getdir(tree, dir)
+        .into_iter()
+        .find(|e| e.0 == name.as_bytes())
+        .unwrap_or_else(|| panic!("{name} not listed"))
+        .1
+}
+
+fn read_all(tree: &Tree, n: NodeRef) -> Result<Vec<u8>, u32> {
+    let frames = ask(
+        tree,
+        Request::Read {
+            req: 7,
+            node: n,
+            version: 0,
+            offset: 0,
+            length: 0,
+            whole: true,
+        },
+    );
+    let mut out = Vec::new();
+    for f in &frames {
+        match decode(f) {
+            LocalMsg::Data(d) => out.extend_from_slice(d.bytes),
+            LocalMsg::Err(e) => return Err(e.errno),
+            m => panic!("READ answered {m:?}"),
+        }
+    }
+    Ok(out)
+}
+
+const ENOENT: u32 = 2;
+const EINVAL: u32 = 22;
+const EISDIR: u32 = 21;
+const ESTALE: u32 = 116;
+
+fn write(p: &Path, s: &str) {
+    fs::write(p, s).unwrap();
+}
+
+/// Whether `dir` ignores case.
+fn case_insensitive(dir: &Path) -> bool {
+    write(&dir.join("case-probe"), "");
+    let r = dir.join("CASE-PROBE").exists();
+    fs::remove_file(dir.join("case-probe")).unwrap();
+    r
+}
+
+// ---- 4.1 node table ----
+
+#[test]
+fn resolves_nested_objects() {
+    let t = TempDir::new();
+    fs::create_dir_all(t.path().join("a/b")).unwrap();
+    write(&t.path().join("a/b/c.txt"), "deep");
+    let tree = Tree::open(t.path()).unwrap();
+    let a = node(&tree, tree.root(), "a");
+    let b = node(&tree, a, "b");
+    let c = node(&tree, b, "c.txt");
+    assert_eq!(read_all(&tree, c).unwrap(), b"deep");
+    assert_eq!(tree.display(c), "a/b/c.txt");
+    // The object is found again after a rename that a listing reveals.
+    fs::rename(t.path().join("a/b/c.txt"), t.path().join("a/b/d.txt")).unwrap();
+    assert_eq!(read_all(&tree, c), Err(ENOENT));
+    assert_eq!(node(&tree, b, "d.txt"), c);
+    assert_eq!(read_all(&tree, c).unwrap(), b"deep");
+}
+
+#[test]
+fn names_never_leave_the_tree() {
+    let t = TempDir::new();
+    let outside = TempDir::new();
+    write(&outside.path().join("secret"), "secret");
+    fs::create_dir(t.path().join("d")).unwrap();
+    symlink("..", t.path().join("up")).unwrap();
+    symlink(outside.path(), t.path().join("out")).unwrap();
+    let tree = Tree::open(t.path()).unwrap();
+    let root = tree.root();
+    for name in ["..", ".", "d/../..", "out/secret", ""] {
+        let frames = ask(
+            &tree,
+            Request::Lookup {
+                req: 1,
+                dir: root,
+                name: name.as_bytes().to_vec(),
+            },
+        );
+        assert_eq!(errno_of(&frames), Some(EINVAL), "lookup of {name:?}");
+    }
+    let up = node(&tree, root, "up");
+    let out = node(&tree, root, "out");
+    for link in [up, out] {
+        // A symlink is never opened as a directory nor read.
+        let frames = ask(
+            &tree,
+            Request::GetDir {
+                req: 1,
+                dir: link,
+                wanted: None,
+            },
+        );
+        assert!(errno_of(&frames).is_some());
+        let frames = ask(
+            &tree,
+            Request::Lookup {
+                req: 1,
+                dir: link,
+                name: b"secret".to_vec(),
+            },
+        );
+        assert!(errno_of(&frames).is_some());
+        assert_eq!(read_all(&tree, link), Err(EINVAL));
+    }
+    // GETATTR gives the link itself, with its target.
+    let frames = ask(&tree, Request::GetAttr { req: 1, node: out });
+    match decode(&frames[0]) {
+        LocalMsg::Attr(a) => {
+            assert_eq!(a.attr.kind, Kind::Symlink);
+            assert_eq!(a.attr.target, outside.path().as_os_str().as_bytes());
+        }
+        m => panic!("{m:?}"),
+    }
+    // A NodeRef never handed out is refused.
+    let frames = ask(
+        &tree,
+        Request::GetAttr {
+            req: 1,
+            node: NodeRef(u64::MAX >> 2),
+        },
+    );
+    assert_eq!(errno_of(&frames), Some(ESTALE));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn open_beneath_without_openat2() {
+    let t = TempDir::new();
+    fs::create_dir_all(t.path().join("a/b")).unwrap();
+    symlink("a", t.path().join("l")).unwrap();
+    let root = platform::open_root(t.path()).unwrap();
+    let walk = |p: &[&[u8]]| platform::linux::open_beneath_walk(root.as_fd(), p);
+    assert!(walk(&[b"a", b"b"]).is_ok());
+    assert!(walk(&[b"l", b"b"]).is_err());
+    assert!(platform::open_beneath(root.as_fd(), &[b"l", b"b"]).is_err());
+    assert!(platform::open_beneath(root.as_fd(), &[b"a", b".."]).is_err());
+}
+
+#[test]
+fn directory_swapped_for_a_symlink_is_not_followed() {
+    let t = TempDir::new();
+    let outside = TempDir::new();
+    fs::create_dir(t.path().join("a")).unwrap();
+    write(&t.path().join("a/f"), "inside");
+    write(&outside.path().join("f"), "outside");
+    let tree = Tree::open(t.path()).unwrap();
+    let a = node(&tree, tree.root(), "a");
+    let f = node(&tree, a, "f");
+    // `a` becomes a symlink to a directory outside the tree holding a file of the same name.
+    fs::rename(t.path().join("a"), t.path().join("a.old")).unwrap();
+    symlink(outside.path(), t.path().join("a")).unwrap();
+    let got = read_all(&tree, f);
+    assert!(got.is_err(), "read through a swapped symlink: {got:?}");
+    let frames = ask(
+        &tree,
+        Request::GetDir {
+            req: 1,
+            dir: a,
+            wanted: None,
+        },
+    );
+    assert!(errno_of(&frames).is_some());
+}
+
+#[test]
+fn reused_name_is_another_object() {
+    let t = TempDir::new();
+    write(&t.path().join("f"), "one");
+    let tree = Tree::open(t.path()).unwrap();
+    let f = node(&tree, tree.root(), "f");
+    // Keep the old inode alive so the new file gets another number.
+    let _old = fs::File::open(t.path().join("f")).unwrap();
+    fs::remove_file(t.path().join("f")).unwrap();
+    write(&t.path().join("f"), "two");
+    let frames = ask(&tree, Request::GetAttr { req: 1, node: f });
+    assert_eq!(errno_of(&frames), Some(ESTALE));
+    assert_eq!(read_all(&tree, f), Err(ESTALE));
+}
+
+#[test]
+fn hard_links_are_one_node() {
+    let t = TempDir::new();
+    write(&t.path().join("a"), "same");
+    fs::hard_link(t.path().join("a"), t.path().join("b")).unwrap();
+    let tree = Tree::open(t.path()).unwrap();
+    let a = node(&tree, tree.root(), "a");
+    let b = node(&tree, tree.root(), "b");
+    assert_eq!(a, b);
+    // Either name finds it.
+    fs::remove_file(t.path().join("b")).unwrap();
+    assert_eq!(read_all(&tree, a).unwrap(), b"same");
+}
+
+/// Mount points show as empty read-only directories with ids of their own. `/dev` is one on
+/// macOS and Linux.
+#[test]
+fn mount_points_are_empty_directories() {
+    let tree = Tree::open(Path::new("/")).unwrap();
+    let dev = getdir(&tree, tree.root())
+        .into_iter()
+        .find(|e| e.0 == b"dev")
+        .unwrap();
+    assert_eq!(dev.2, Kind::Dir);
+    assert_ne!(dev.1.0 & (1 << 62), 0, "mount point id");
+    let frames = ask(
+        &tree,
+        Request::GetDir {
+            req: 1,
+            dir: dev.1,
+            wanted: None,
+        },
+    );
+    match decode(&frames[0]) {
+        LocalMsg::Dir(d) => assert!(d.entries.is_empty() && d.last),
+        m => panic!("{m:?}"),
+    }
+    let frames = ask(
+        &tree,
+        Request::Lookup {
+            req: 1,
+            dir: dev.1,
+            name: b"null".to_vec(),
+        },
+    );
+    match decode(&frames[0]) {
+        LocalMsg::Entry(e) => assert!(e.found.is_none()),
+        m => panic!("{m:?}"),
+    }
+    let frames = ask(
+        &tree,
+        Request::GetAttr {
+            req: 1,
+            node: dev.1,
+        },
+    );
+    match decode(&frames[0]) {
+        LocalMsg::Attr(a) => assert_eq!((a.attr.kind, a.attr.mode), (Kind::Dir, 0o555)),
+        m => panic!("{m:?}"),
+    }
+    assert_eq!(read_all(&tree, dev.1), Err(EISDIR));
+    // A lookup finds the same id.
+    let frames = ask(
+        &tree,
+        Request::Lookup {
+            req: 1,
+            dir: tree.root(),
+            name: b"dev".to_vec(),
+        },
+    );
+    match decode(&frames[0]) {
+        LocalMsg::Entry(e) => assert_eq!(e.found.unwrap().node, dev.1),
+        m => panic!("{m:?}"),
+    }
+}
+
+// ---- 4.2 listings ----
+
+const MTIME: i64 = 1_700_000_000_123_456_789;
+
+/// A tree with every kind of entry, fixed modes and times.
+fn sample_tree(root: &Path) {
+    fs::create_dir(root.join("d")).unwrap();
+    write(&root.join("d/e.txt"), "hello\n");
+    write(&root.join("exec.sh"), "#!/bin/sh\n");
+    write(&root.join("hard1"), "x");
+    fs::hard_link(root.join("hard1"), root.join("hard2")).unwrap();
+    write(&root.join("ünï cödé.txt"), "u");
+    symlink("d/e.txt", root.join("link")).unwrap();
+    symlink("/etc/hosts", root.join("abs")).unwrap();
+    let fifo = CString::new(root.join("fifo").as_os_str().as_bytes()).unwrap();
+    // SAFETY: NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o644) }, 0);
+    for (name, mode) in [
+        ("d", 0o755),
+        ("exec.sh", 0o755),
+        ("hard1", 0o600),
+        ("ünï cödé.txt", 0o644),
+        ("fifo", 0o644),
+    ] {
+        fs::set_permissions(root.join(name), fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let dir = platform::open_root(root).unwrap();
+    for name in [
+        "d",
+        "exec.sh",
+        "hard1",
+        "ünï cödé.txt",
+        "link",
+        "abs",
+        "fifo",
+    ] {
+        platform::set_times_at(dir.as_fd(), name.as_bytes(), Some(MTIME), Some(MTIME)).unwrap();
+    }
+}
+
+/// The parts of a listing that are the same on every platform.
+fn canonical(entries: &[platform::RawEntry], dir: &Path) -> String {
+    let mut out = String::new();
+    for e in entries {
+        let s = &e.stat;
+        let size = if matches!(s.kind, Kind::File | Kind::Symlink) {
+            s.size.to_string()
+        } else {
+            "-".into()
+        };
+        let nlink = if s.kind == Kind::File {
+            s.nlink.to_string()
+        } else {
+            "-".into()
+        };
+        let target = if s.kind == Kind::Symlink {
+            fs::read_link(dir.join(std::ffi::OsStr::from_bytes(&e.name)))
+                .unwrap()
+                .display()
+                .to_string()
+        } else {
+            String::new()
+        };
+        out.push_str(&format!(
+            "{} {:?} {:o} {size} {} {nlink} {target}\n",
+            String::from_utf8_lossy(&e.name),
+            s.kind,
+            s.mode,
+            s.mtime
+        ));
+    }
+    out
+}
+
+#[test]
+fn bulk_listing_matches_readdir_and_stat() {
+    let t = TempDir::new();
+    sample_tree(t.path());
+    for _ in 0..300 {
+        // Enough entries for several bulk calls.
+        let n = fs::read_dir(t.path()).unwrap().count();
+        write(&t.path().join(format!("f{n:04}")), &"y".repeat(n));
+    }
+    let dir = platform::open_root(t.path()).unwrap();
+    let bulk = platform::list(dir.as_fd()).unwrap();
+    let portable = platform::list_portable(dir.as_fd()).unwrap();
+    assert_eq!(bulk.len(), 308);
+    for (b, p) in bulk.iter().zip(&portable) {
+        let mut p = p.clone();
+        if p.stat.kind == Kind::Dir {
+            // Sizes and link counts of directories differ between the two calls on APFS.
+            p.stat.size = b.stat.size;
+            p.stat.nlink = b.stat.nlink;
+        }
+        assert_eq!(b, &p);
+    }
+    assert_eq!(bulk.len(), portable.len());
+}
+
+/// The same tree gives the same listing on macOS and Linux: this text is checked on both.
+#[test]
+fn listing_is_the_same_on_every_platform() {
+    let t = TempDir::new();
+    sample_tree(t.path());
+    let dir = platform::open_root(t.path()).unwrap();
+    let got = canonical(&platform::list(dir.as_fd()).unwrap(), t.path());
+    let want = "\
+abs Symlink 755 10 1700000000123456789 - /etc/hosts
+d Dir 755 - 1700000000123456789 - \n\
+exec.sh File 755 10 1700000000123456789 1 \n\
+fifo Fifo 644 - 1700000000123456789 - \n\
+hard1 File 600 1 1700000000123456789 2 \n\
+hard2 File 600 1 1700000000123456789 2 \n\
+link Symlink 755 7 1700000000123456789 - d/e.txt
+ünï cödé.txt File 644 1 1700000000123456789 1 \n";
+    let got = got.replace("Symlink 777", "Symlink 755");
+    assert_eq!(got, want);
+}
+
+#[test]
+fn large_directories_are_paged_with_the_wanted_name_first() {
+    let t = TempDir::new();
+    let n = 2 * PAGE + 100;
+    for i in 0..n {
+        fs::File::create(t.path().join(format!("n{i:05}"))).unwrap();
+    }
+    let tree = Tree::open(t.path()).unwrap();
+    let wanted = format!("n{:05}", PAGE * 2 + 50).into_bytes();
+    let frames = ask(
+        &tree,
+        Request::GetDir {
+            req: 3,
+            dir: tree.root(),
+            wanted: Some(wanted.clone()),
+        },
+    );
+    assert_eq!(frames.len(), 3);
+    let mut pages = Vec::new();
+    let mut names = Vec::new();
+    for f in &frames {
+        let LocalMsg::Dir(d) = decode(f) else {
+            panic!()
+        };
+        assert_eq!(d.req, Some(3));
+        pages.push((d.page, d.last, d.entries.len()));
+        names.extend(d.entries.iter().map(|e| e.name.to_vec()));
+    }
+    assert_eq!(pages[0], (2, true, 100));
+    assert!(names[..100].contains(&wanted));
+    assert_eq!(pages[1..], [(0, false, PAGE), (1, false, PAGE)]);
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), n);
+}
+
+// ---- 4.3 executor ----
+
+#[test]
+fn lookups_attributes_and_reads() {
+    let t = TempDir::new();
+    let big: Vec<u8> = (0..(CHUNK * 2 + 1000)).map(|i| (i % 251) as u8).collect();
+    fs::write(t.path().join("big"), &big).unwrap();
+    write(&t.path().join("small"), "small file");
+    let tree = Tree::open(t.path()).unwrap();
+    let root = tree.root();
+
+    let frames = ask(
+        &tree,
+        Request::Lookup {
+            req: 4,
+            dir: root,
+            name: b"missing".to_vec(),
+        },
+    );
+    let LocalMsg::Entry(e) = decode(&frames[0]) else {
+        panic!()
+    };
+    assert_eq!((e.req, e.found), (4, None));
+
+    let frames = ask(
+        &tree,
+        Request::Lookup {
+            req: 5,
+            dir: root,
+            name: b"big".to_vec(),
+        },
+    );
+    let LocalMsg::Entry(e) = decode(&frames[0]) else {
+        panic!()
+    };
+    let found = e.found.unwrap();
+    assert_eq!(
+        (found.attr.kind, found.attr.size),
+        (Kind::File, big.len() as u64)
+    );
+    let big_node = found.node;
+    let version = found.attr.ctime as u64;
+
+    // Whole file: chunks of CHUNK bytes, eof on the last.
+    let frames = ask(
+        &tree,
+        Request::Read {
+            req: 6,
+            node: big_node,
+            version,
+            offset: 0,
+            length: 0,
+            whole: true,
+        },
+    );
+    assert_eq!(frames.len(), 3);
+    let mut got = Vec::new();
+    for (i, f) in frames.iter().enumerate() {
+        let LocalMsg::Data(d) = decode(f) else {
+            panic!()
+        };
+        assert_eq!(
+            (d.req, d.version, d.offset, d.eof),
+            (Some(6), version, got.len() as u64, i == 2)
+        );
+        got.extend_from_slice(d.bytes);
+    }
+    assert_eq!(got, big);
+
+    // A range in the middle, and one past the end.
+    let frames = ask(
+        &tree,
+        Request::Read {
+            req: 8,
+            node: big_node,
+            version,
+            offset: 1000,
+            length: 5000,
+            whole: false,
+        },
+    );
+    let LocalMsg::Data(d) = decode(&frames[0]) else {
+        panic!()
+    };
+    assert_eq!((d.offset, d.eof, d.bytes), (1000, false, &big[1000..6000]));
+    let frames = ask(
+        &tree,
+        Request::Read {
+            req: 9,
+            node: big_node,
+            version,
+            offset: 1 << 40,
+            length: 10,
+            whole: false,
+        },
+    );
+    let LocalMsg::Data(d) = decode(&frames[0]) else {
+        panic!()
+    };
+    assert_eq!(
+        (d.offset, d.eof, d.bytes.len()),
+        (big.len() as u64, true, 0)
+    );
+
+    // A changed file is sent at its new version; the remote compares.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::OpenOptions::new()
+        .append(true)
+        .open(t.path().join("big"))
+        .unwrap();
+    fs::write(t.path().join("big"), "new").unwrap();
+    let frames = ask(
+        &tree,
+        Request::Read {
+            req: 10,
+            node: big_node,
+            version,
+            offset: 0,
+            length: 0,
+            whole: true,
+        },
+    );
+    let LocalMsg::Data(d) = decode(&frames[0]) else {
+        panic!()
+    };
+    assert_ne!(d.version, version);
+    assert_eq!((d.bytes, d.eof), (&b"new"[..], true));
+
+    let frames = ask(
+        &tree,
+        Request::GetAttr {
+            req: 11,
+            node: root,
+        },
+    );
+    let LocalMsg::Attr(a) = decode(&frames[0]) else {
+        panic!()
+    };
+    assert_eq!((a.req, a.node, a.attr.kind), (11, root, Kind::Dir));
+
+    let frames = ask(
+        &tree,
+        Request::Read {
+            req: 12,
+            node: root,
+            version: 0,
+            offset: 0,
+            length: 1,
+            whole: false,
+        },
+    );
+    assert_eq!(errno_of(&frames), Some(EISDIR));
+}
+
+#[test]
+fn messages_become_requests() {
+    use acola_proto::{GetDir, Read, RemoteMsg};
+    let m = RemoteMsg::GetDir(GetDir {
+        req: 1,
+        dir: NodeRef(2),
+        cached: None,
+        wanted: Some(b"x"),
+    });
+    assert_eq!(
+        Request::from_msg(&m),
+        Some(Request::GetDir {
+            req: 1,
+            dir: NodeRef(2),
+            wanted: Some(b"x".to_vec())
+        })
+    );
+    let m = RemoteMsg::Read(Read {
+        req: 3,
+        node: NodeRef(4),
+        version: 5,
+        offset: 6,
+        length: 7,
+        whole: true,
+    });
+    assert_eq!(
+        Request::from_msg(&m),
+        Some(Request::Read {
+            req: 3,
+            node: NodeRef(4),
+            version: 5,
+            offset: 6,
+            length: 7,
+            whole: true
+        })
+    );
+    assert_eq!(
+        Request::from_msg(&RemoteMsg::Bye(acola_proto::Bye {})),
+        None
+    );
+}
+
+#[test]
+fn pool_answers_every_request() {
+    let t = TempDir::new();
+    for i in 0..50 {
+        fs::create_dir(t.path().join(format!("d{i}"))).unwrap();
+        write(&t.path().join(format!("d{i}/f")), &format!("file {i}"));
+    }
+    let tree = Arc::new(Tree::open(t.path()).unwrap());
+    let dirs = getdir(&tree, tree.root());
+    let rec = Arc::new(Recorder::default());
+    let pool = Pool::new(tree.clone(), rec.clone(), 8);
+    for (i, (_, d, _)) in dirs.iter().enumerate() {
+        pool.submit(Request::GetDir {
+            req: i as u64,
+            dir: *d,
+            wanted: None,
+        });
+        pool.submit(Request::Lookup {
+            req: 1000 + i as u64,
+            dir: *d,
+            name: b"f".to_vec(),
+        });
+        pool.submit(Request::Lookup {
+            req: 2000 + i as u64,
+            dir: *d,
+            name: b"nope".to_vec(),
+        });
+    }
+    pool.finish();
+    let frames = rec.take();
+    let mut reqs: Vec<u64> = frames
+        .iter()
+        .map(|f| match decode(f) {
+            LocalMsg::Dir(d) => {
+                assert_eq!(d.entries.len(), 1);
+                d.req.unwrap()
+            }
+            LocalMsg::Entry(e) => {
+                assert_eq!(e.found.is_some(), e.req < 2000);
+                e.req
+            }
+            m => panic!("{m:?}"),
+        })
+        .collect();
+    reqs.sort();
+    let want: Vec<u64> = (0..50).chain(1000..1050).chain(2000..2050).collect();
+    assert_eq!(reqs, want);
+}
+
+// ---- 4.4 applier ----
+
+const R: u64 = NodeRef::REMOTE;
+
+fn applier(t: &TempDir) -> (Arc<Tree>, Applier) {
+    let tree = Arc::new(Tree::open(t.path()).unwrap());
+    let a = Applier::new(tree.clone());
+    (tree, a)
+}
+
+fn create(seq: u64, parent: NodeRef, name: &str, obj: u64) -> Op {
+    Op::Create {
+        seq,
+        parent,
+        name: name.into(),
+        object: NodeRef(R | obj),
+        mode: 0o755,
+    }
+}
+
+fn close(seq: u64, obj: NodeRef, content: u64, size: u64) -> Op {
+    Op::CloseWrite {
+        seq,
+        object: obj,
+        content,
+        size,
+    }
+}
+
+/// Entries of `dir` other than temporary files, which must not be there.
+fn names(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    assert!(
+        !v.iter().any(|n| n.starts_with(".acola-")),
+        "temporary files left: {v:?}"
+    );
+    v
+}
+
+#[test]
+fn output_appears_whole_with_mode_and_time() {
+    let t = TempDir::new();
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    a.journal(create(1, root, "out", 1));
+    a.journal(close(2, NodeRef(R | 1), 9, 10));
+    a.journal(Op::SetAttr {
+        seq: 3,
+        object: NodeRef(R | 1),
+        mode: None,
+        size: None,
+        atime: None,
+        mtime: Some(MTIME),
+    });
+    a.data(9, 0, b"hello");
+    assert!(!t.path().join("out").exists(), "partial content visible");
+    assert_eq!(a.report().seq, 1);
+    a.data(9, 5, b"world");
+    let out = t.path().join("out");
+    assert_eq!(fs::read(&out).unwrap(), b"helloworld");
+    let md = fs::metadata(&out).unwrap();
+    assert_eq!(md.permissions().mode() & 0o7777, 0o755);
+    let st = platform::stat_at(platform::open_root(t.path()).unwrap().as_fd(), b"out").unwrap();
+    assert_eq!(st.mtime, MTIME);
+    let r = a.report();
+    assert_eq!(r.seq, 3);
+    assert!(r.errors.is_empty());
+    assert_eq!(r.outputs.len(), 1);
+    assert_eq!(
+        (
+            r.outputs[0].content,
+            r.outputs[0].node.0,
+            r.outputs[0].version
+        ),
+        (9, st.ino, st.version())
+    );
+    assert!(a.finish().is_empty());
+    assert_eq!(names(t.path()), ["out"]);
+}
+
+#[test]
+fn write_then_rename_sends_one_file() {
+    let t = TempDir::new();
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    // Data before CLOSE_WRITE, and the journal out of order.
+    a.data(5, 0, b"abc");
+    a.journal(Op::Rename {
+        seq: 3,
+        parent: root,
+        name: b"out.tmp".to_vec(),
+        new_parent: root,
+        new_name: b"out".to_vec(),
+        flags: 0,
+    });
+    a.journal(close(2, NodeRef(R | 1), 5, 3));
+    assert!(!t.path().join("out.tmp").exists());
+    a.journal(create(1, root, "out.tmp", 1));
+    assert_eq!(fs::read(t.path().join("out")).unwrap(), b"abc");
+    assert!(a.finish().is_empty());
+    assert_eq!(names(t.path()), ["out"]);
+}
+
+#[test]
+fn removed_before_upload_is_never_written() {
+    let t = TempDir::new();
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    a.journal(create(1, root, "tmp", 1));
+    a.journal(close(2, NodeRef(R | 1), 5, 3));
+    a.journal(Op::Unlink {
+        seq: 3,
+        parent: root,
+        name: b"tmp".to_vec(),
+    });
+    a.data(5, 0, b"abc");
+    assert_eq!(a.report().seq, 3);
+    assert!(a.finish().is_empty());
+    assert!(names(t.path()).is_empty());
+}
+
+#[test]
+fn rewrite_of_an_existing_file_replaces_it() {
+    let t = TempDir::new();
+    write(&t.path().join("f"), "old content");
+    fs::set_permissions(t.path().join("f"), fs::Permissions::from_mode(0o640)).unwrap();
+    let (tree, mut a) = applier(&t);
+    let f = node(&tree, tree.root(), "f");
+    a.journal(close(1, f, 3, 3));
+    a.data(3, 0, b"new");
+    assert_eq!(fs::read(t.path().join("f")).unwrap(), b"new");
+    assert_eq!(
+        fs::metadata(t.path().join("f"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o640
+    );
+    assert!(a.finish().is_empty());
+}
+
+#[test]
+fn namespace_operations_apply_in_order() {
+    let t = TempDir::new();
+    write(&t.path().join("gone"), "");
+    fs::create_dir(t.path().join("olddir")).unwrap();
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let ops = vec![
+        Op::Mkdir {
+            seq: 1,
+            parent: root,
+            name: b"sub".to_vec(),
+            object: NodeRef(R | 1),
+            mode: 0o750,
+        },
+        create(2, NodeRef(R | 1), "f", 2),
+        close(3, NodeRef(R | 2), 1, 0),
+        Op::Link {
+            seq: 4,
+            parent: root,
+            name: b"f-link".to_vec(),
+            object: NodeRef(R | 2),
+        },
+        Op::Symlink {
+            seq: 5,
+            parent: NodeRef(R | 1),
+            name: b"l".to_vec(),
+            object: NodeRef(R | 3),
+            target: b"f".to_vec(),
+        },
+        Op::Unlink {
+            seq: 6,
+            parent: root,
+            name: b"gone".to_vec(),
+        },
+        Op::Rmdir {
+            seq: 7,
+            parent: root,
+            name: b"olddir".to_vec(),
+        },
+        Op::Rename {
+            seq: 8,
+            parent: root,
+            name: b"sub".to_vec(),
+            new_parent: root,
+            new_name: b"dir".to_vec(),
+            flags: 0,
+        },
+        Op::SetAttr {
+            seq: 9,
+            object: NodeRef(R | 1),
+            mode: Some(0o700),
+            size: None,
+            atime: None,
+            mtime: None,
+        },
+    ];
+    for op in ops.into_iter().rev() {
+        a.journal(op);
+    }
+    assert!(a.finish().is_empty(), "{:?}", a.failures());
+    assert_eq!(names(t.path()), ["dir", "f-link"]);
+    assert_eq!(names(&t.path().join("dir")), ["f", "l"]);
+    assert_eq!(
+        fs::read_link(t.path().join("dir/l")).unwrap(),
+        Path::new("f")
+    );
+    assert_eq!(
+        fs::metadata(t.path().join("dir"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    use std::os::unix::fs::MetadataExt;
+    assert_eq!(
+        fs::metadata(t.path().join("dir/f")).unwrap().ino(),
+        fs::metadata(t.path().join("f-link")).unwrap().ino()
+    );
+}
+
+#[test]
+fn case_collisions_are_reported_with_both_paths() {
+    let t = TempDir::new();
+    let insensitive = case_insensitive(t.path());
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    a.journal(create(1, root, "Out.txt", 1));
+    a.journal(close(2, NodeRef(R | 1), 1, 1));
+    a.journal(create(3, root, "out.txt", 2));
+    a.journal(close(4, NodeRef(R | 2), 2, 1));
+    a.data(1, 0, b"A");
+    a.data(2, 0, b"b");
+    write(&t.path().join("b"), "keep");
+    a.journal(create(5, root, "a", 3));
+    a.journal(close(6, NodeRef(R | 3), 3, 0));
+    a.journal(Op::Rename {
+        seq: 7,
+        parent: root,
+        name: b"a".to_vec(),
+        new_parent: root,
+        new_name: b"B".to_vec(),
+        flags: 0,
+    });
+    let failures = a.finish().to_vec();
+    if insensitive {
+        assert_eq!(failures.len(), 2, "{failures:?}");
+        assert!(
+            failures[0].detail.contains("out.txt") && failures[0].detail.contains("Out.txt"),
+            "{failures:?}"
+        );
+        assert!(failures[1].detail.contains("B and b"), "{failures:?}");
+        assert_eq!(fs::read(t.path().join("Out.txt")).unwrap(), b"A");
+        assert_eq!(fs::read(t.path().join("b")).unwrap(), b"keep");
+        assert_eq!(names(t.path()), ["Out.txt", "a", "b"]);
+    } else {
+        assert!(failures.is_empty(), "{failures:?}");
+        assert_eq!(names(t.path()), ["B", "Out.txt", "b", "out.txt"]);
+    }
+}
+
+#[test]
+fn missing_content_is_a_failure_and_leaves_nothing() {
+    let t = TempDir::new();
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    a.journal(create(1, root, "big", 1));
+    a.journal(close(2, NodeRef(R | 1), 1, 100));
+    a.data(1, 0, &[7; 50]);
+    let failures = a.finish().to_vec();
+    assert_eq!(failures.len(), 1);
+    assert!(failures[0].detail.contains("big"));
+    assert!(names(t.path()).is_empty());
+    // A lost connection: the applier goes away mid-upload.
+    let (tree, mut a) = applier(&t);
+    a.journal(create(1, tree.root(), "half", 1));
+    a.journal(close(2, NodeRef(R | 1), 1, 100));
+    a.data(1, 0, &[7; 50]);
+    drop(a);
+    assert!(names(t.path()).is_empty());
+}
+
+#[test]
+fn failed_objects_do_not_cascade() {
+    let t = TempDir::new();
+    write(&t.path().join("x"), "");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    a.journal(Op::Mkdir {
+        seq: 1,
+        parent: root,
+        name: b"x".to_vec(),
+        object: NodeRef(R | 1),
+        mode: 0o755,
+    });
+    a.journal(create(2, NodeRef(R | 1), "f", 2));
+    a.journal(close(3, NodeRef(R | 2), 1, 0));
+    let failures = a.finish().to_vec();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!((failures[0].seq, failures[0].errno), (1, 17));
+}
+
+// ---- 4.5 tree identity ----
+
+#[test]
+fn tree_root_rule() {
+    let t = TempDir::new();
+    let p = t.path();
+    fs::create_dir_all(p.join("repo/src/lib/deep")).unwrap();
+    fs::create_dir(p.join("repo/.git")).unwrap();
+    assert_eq!(tree_root(&p.join("repo/src/lib")), p.join("repo"));
+    write(&p.join("repo/src/.acola.toml"), "");
+    assert_eq!(tree_root(&p.join("repo/src/lib/deep")), p.join("repo/src"));
+    fs::create_dir(p.join("plain")).unwrap();
+    assert_eq!(tree_root(&p.join("plain")), p.join("plain"));
+    write(&p.join("plain/.acola-scratch"), "target\n");
+    assert_eq!(tree_root(&p.join("plain")), p.join("plain"));
+}
+
+#[test]
+fn tree_ids_follow_the_tree_not_the_path() {
+    let t = TempDir::new();
+    let p = t.path();
+    let reg = Registry::at(p.join("data"));
+    let other_machine = Registry::at(p.join("data2"));
+    fs::create_dir(p.join("tree")).unwrap();
+    let first = reg.identify(&p.join("tree"), 100).unwrap();
+    assert_eq!(reg.identify(&p.join("tree"), 101).unwrap().id, first.id);
+
+    // Moved within its volume: same id and key, new path.
+    fs::rename(p.join("tree"), p.join("moved")).unwrap();
+    let moved = reg.identify(&p.join("moved"), 102).unwrap();
+    assert_eq!((moved.id, moved.key), (first.id, first.key));
+    assert_eq!(
+        (moved.path.as_path(), moved.used),
+        (p.join("moved").as_path(), 102)
+    );
+
+    // Another tree at the old path, while the first still exists: a new id.
+    fs::create_dir(p.join("tree")).unwrap();
+    let second = reg.identify(&p.join("tree"), 103).unwrap();
+    assert_ne!(second.id, first.id);
+    assert_eq!(reg.entries().unwrap().len(), 2);
+
+    // Another machine, same path: another id.
+    assert_ne!(
+        other_machine.identify(&p.join("tree"), 104).unwrap().id,
+        second.id
+    );
+
+    // A tree restored at its path after its root is gone (here: replaced) takes the entry over.
+    fs::remove_dir(p.join("tree")).unwrap();
+    fs::create_dir(p.join("tree")).unwrap();
+    assert_eq!(reg.identify(&p.join("tree"), 105).unwrap().id, second.id);
+
+    let forgotten = reg.forget(&p.join("moved")).unwrap().unwrap();
+    assert_eq!(forgotten.id, first.id);
+    assert_eq!(reg.entries().unwrap().len(), 1);
+    let mode = fs::metadata(p.join("data/trees"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600);
+}
+
+#[test]
+fn registry_paths_round_trip() {
+    for p in [
+        &b"plain"[..],
+        b"tab\there\nnew\\line",
+        b"\xff\xfe not utf-8",
+        "ünï".as_bytes(),
+    ] {
+        assert_eq!(crate::identity::escape_round_trip(p).unwrap(), p);
+    }
+}

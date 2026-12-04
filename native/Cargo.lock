@@ -17,6 +17,10 @@ version = "0.1.0"
 [[package]]
 name = "acola-local"
 version = "0.1.0"
+dependencies = [
+ "acola-proto",
+ "libc",
+]
 
 [[package]]
 name = "acola-proto"
@@ -28,6 +32,9 @@ dependencies = [
 [[package]]
 name = "acola-remote"
 version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
 
 [[package]]
 name = "acola-tools"

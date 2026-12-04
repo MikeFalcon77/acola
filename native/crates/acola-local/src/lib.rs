@@ -1,1 +1,15 @@
 //! Local side: tree server, platform layer, predictor and result applier.
+
+pub mod apply;
+pub mod identity;
+pub mod node;
+pub mod platform;
+pub mod serve;
+
+#[cfg(test)]
+mod tests;
+
+pub use apply::{Applier, Failure, Op, Report};
+pub use identity::{Registry, TreeEntry, tree_root};
+pub use node::Tree;
+pub use serve::{Pool, Request, Transport, serve};

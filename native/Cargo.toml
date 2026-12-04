@@ -13,6 +13,7 @@ repository = "https://github.com/soylent-io/acola"
 acola-proto = { path = "crates/acola-proto" }
 aws-lc-rs = "1.19"
 arbitrary = "1.4"
+libc = "0.2"
 
 [profile.release]
 lto = "thin"
