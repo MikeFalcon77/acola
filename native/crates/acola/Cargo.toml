@@ -7,4 +7,5 @@ repository.workspace = true
 
 [dependencies]
 acola-proto.workspace = true
+acola-link.workspace = true
 aws-lc-rs.workspace = true

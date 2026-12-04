@@ -1,0 +1,299 @@
+//! A lane on threads (D14): a reader thread feeds [`Inbound`] and hands frames to the session, a
+//! writer thread writes what [`Outbound`] lets go, and both share the outbound state.
+
+use std::io::{Read, Write};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use acola_proto::Class;
+
+use crate::lane::{Config, Event, Inbound, Outbound};
+use crate::sched::Job;
+use crate::{Error, Result};
+
+struct State {
+    out: Outbound,
+    /// The session will send nothing more: write what is queued, then close.
+    closing: bool,
+    /// The reader or the writer stopped. The peer's end of stream ends the session too: no ACK
+    /// can come after it, so paced frames could not drain.
+    stopped: bool,
+    error: Option<String>,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    cv: Condvar,
+    start: Instant,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn stop(&self, r: &Result<()>) {
+        let mut s = self.lock();
+        s.stopped = true;
+        if let Err(e) = r {
+            s.error.get_or_insert_with(|| e.to_string());
+        }
+        self.cv.notify_all();
+    }
+}
+
+/// The session's side of a running lane; cheap to clone.
+#[derive(Clone)]
+pub struct Handle(Arc<Shared>);
+
+impl Handle {
+    /// Time since the lane started: the clock of its pacing.
+    pub fn now(&self) -> Duration {
+        self.0.start.elapsed()
+    }
+
+    pub fn send(&self, job: Job) {
+        self.0.lock().out.send(job);
+        self.0.cv.notify_all();
+    }
+
+    /// Drops the jobs queued in `class` that no frame has been cut from yet.
+    pub fn discard(&self, class: Class) {
+        self.0.lock().out.discard(class);
+    }
+
+    pub fn queued(&self, class: Class) -> usize {
+        self.0.lock().out.queued(class)
+    }
+
+    /// Reads the outbound state, e.g. its statistics or estimates.
+    pub fn with<T>(&self, f: impl FnOnce(&Outbound) -> T) -> T {
+        f(&self.0.lock().out)
+    }
+
+    /// Writes what is queued, then closes the lane's write side.
+    pub fn close(&self) {
+        self.0.lock().closing = true;
+        self.0.cv.notify_all();
+    }
+}
+
+/// A running lane.
+pub struct Link {
+    handle: Handle,
+    reader: JoinHandle<Result<()>>,
+    writer: JoinHandle<Result<()>>,
+}
+
+impl Link {
+    /// Starts the lane over `reader` and `writer`; `frames` gets every frame but the lane's own
+    /// (ACK, PING, PONG), on the reader thread. An error from `frames` ends the lane.
+    pub fn start<R, W, F>(cfg: Config, mut reader: R, mut writer: W, mut frames: F) -> Result<Link>
+    where
+        R: Read + Send + 'static,
+        W: Write + Send + 'static,
+        F: FnMut(&Handle, u8, &[u8]) -> Result<()> + Send + 'static,
+    {
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State {
+                out: Outbound::new(cfg)?,
+                closing: false,
+                stopped: false,
+                error: None,
+            }),
+            cv: Condvar::new(),
+            start: Instant::now(),
+        });
+        let handle = Handle(shared.clone());
+        let mut inbound = Inbound::new(cfg.codec.measure)?;
+        let h = handle.clone();
+        let reader = std::thread::Builder::new()
+            .name("acola-lane-read".into())
+            .spawn(move || {
+                let r = read_loop(&h, &mut inbound, &mut reader, &mut frames);
+                h.0.stop(&r);
+                r
+            })?;
+        let h = handle.clone();
+        let writer = std::thread::Builder::new()
+            .name("acola-lane-write".into())
+            .spawn(move || {
+                let r = write_loop(&h.0, &mut writer);
+                drop(writer);
+                h.0.stop(&r);
+                r
+            })?;
+        Ok(Link {
+            handle,
+            reader,
+            writer,
+        })
+    }
+
+    pub fn handle(&self) -> Handle {
+        self.handle.clone()
+    }
+
+    /// Waits for both threads: after [`Handle::close`] and the peer's end of the stream.
+    pub fn join(self) -> Result<()> {
+        let w = self
+            .writer
+            .join()
+            .map_err(|_| Error::Peer("lane writer panicked".into()))?;
+        let r = self
+            .reader
+            .join()
+            .map_err(|_| Error::Peer("lane reader panicked".into()))?;
+        w.and(r)
+    }
+
+    /// The first error either thread stopped with.
+    pub fn error(&self) -> Option<String> {
+        self.handle.0.lock().error.clone()
+    }
+}
+
+fn read_loop<R: Read, F>(
+    h: &Handle,
+    inbound: &mut Inbound,
+    reader: &mut R,
+    frames: &mut F,
+) -> Result<()>
+where
+    F: FnMut(&Handle, u8, &[u8]) -> Result<()>,
+{
+    let mut buf = vec![0u8; 256 << 10];
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        };
+        let fed = inbound.feed(&buf[..n], |e| match e {
+            Event::Frame { ty, body } => frames(h, ty, body),
+            Event::Control(c) => {
+                h.0.lock().out.on_control(h.now(), c);
+                Ok(())
+            }
+        })?;
+        h.0.lock().out.received(h.now(), fed);
+        h.0.cv.notify_all();
+    }
+}
+
+fn write_loop<W: Write>(shared: &Shared, writer: &mut W) -> Result<()> {
+    let mut buf = Vec::new();
+    loop {
+        let mut s = shared.lock();
+        loop {
+            if s.stopped || (s.closing && s.out.is_idle()) {
+                return Ok(());
+            }
+            let now = shared.start.elapsed();
+            buf.clear();
+            let wake = s.out.poll(now, &mut buf)?;
+            if !buf.is_empty() {
+                break;
+            }
+            s = match wake {
+                Some(t) => {
+                    shared
+                        .cv
+                        .wait_timeout(s, t.saturating_sub(now).max(Duration::from_micros(50)))
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0
+                }
+                None => shared.cv.wait(s).unwrap_or_else(|e| e.into_inner()),
+            };
+        }
+        drop(s);
+        writer.write_all(&buf)?;
+        writer.flush()?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codec;
+    use crate::sched::DataOut;
+    use acola_proto::{GetAttr, LocalMsg, Message, NodeRef, RemoteMsg};
+    use std::sync::mpsc;
+
+    /// Fixed codec estimates that make LZ4 pay at any link rate, so a pipe compresses too.
+    fn cfg(local: bool) -> Config {
+        let mut c = codec::Config {
+            measure: false,
+            ..Default::default()
+        };
+        c.start.lz4.compress = 1e15;
+        c.start.lz4.decompress = 1e15;
+        Config::new(local, c)
+    }
+
+    /// Two lanes joined by pipes: data and a demand request cross, and closing ends both.
+    #[test]
+    fn lanes_over_pipes() {
+        let (r1, w1) = std::io::pipe().unwrap();
+        let (r2, w2) = std::io::pipe().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let remote = Link::start(cfg(false), r1, w2, move |h, ty, body| {
+            match LocalMsg::decode(ty, body)? {
+                LocalMsg::Data(d) => tx.send(d.bytes.len()).unwrap(),
+                LocalMsg::Bye(_) => h.close(),
+                m => return Err(Error::Peer(format!("unexpected {}", m.name()))),
+            }
+            Ok(())
+        })
+        .unwrap();
+        let local = Link::start(cfg(true), r2, w1, |h, ty, body| {
+            match RemoteMsg::decode(ty, body)? {
+                RemoteMsg::GetAttr(g) => h.send(Job::data(DataOut {
+                    req: Some(g.req),
+                    node: g.node,
+                    version: 1,
+                    offset: 0,
+                    eof: true,
+                    raw: false,
+                    bytes: b"fn main() {}\n".repeat(30_000),
+                })),
+                m => return Err(Error::Peer(format!("unexpected {}", m.name()))),
+            }
+            Ok(())
+        })
+        .unwrap();
+        remote
+            .handle()
+            .send(Job::message(&RemoteMsg::GetAttr(GetAttr {
+                req: 1,
+                node: NodeRef(3),
+            })));
+        let mut got = 0;
+        while got < 13 * 30_000 {
+            got += rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        assert_eq!(got, 13 * 30_000);
+        let l = local.handle();
+        l.send(Job::message(&LocalMsg::Bye(acola_proto::Bye {})));
+        l.close();
+        remote.join().unwrap();
+        local.join().unwrap();
+        let wire: u64 = l.with(|o| o.stats().wire.iter().sum());
+        assert!(
+            wire < 13 * 30_000 / 10,
+            "compressed: {wire} bytes on the wire"
+        );
+    }
+
+    #[test]
+    fn a_malformed_stream_ends_the_lane_with_an_error() {
+        let (r, mut w) = std::io::pipe().unwrap();
+        let (_r2, w2) = std::io::pipe().unwrap();
+        let link = Link::start(cfg(true), r, w2, |_, _, _| Ok(())).unwrap();
+        w.write_all(&[0xff; 12]).unwrap();
+        drop(w);
+        assert!(link.join().is_err());
+    }
+}

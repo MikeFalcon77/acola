@@ -1,0 +1,12 @@
+[package]
+name = "codecs-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+lz4_flex = { version = "0.14", default-features = false, features = ["std"] }
+snap = "1.1"
+zstd = "0.14"

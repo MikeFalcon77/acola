@@ -149,6 +149,14 @@ background and in predicted order (D12).
 - Lane 0 is the ssh session's stdin/stdout, as in the prototype. acola runs ssh with its own
   master socket (`ControlMaster=auto`, `ControlPersist`) and `Compression=no`, since it
   compresses itself (D6). The second run then starts in ≈ 275 ms instead of 1.8 s [v].
+  The master's socket is `~/.config/acola/ssh/<hash>`, named by a hash of the ssh command and
+  the host (macOS caps socket paths at 104 bytes), with `-T`, `ControlPersist=10m`, and
+  `-v -E <socket>.log` so the cipher can be read from the master's log; `ssh -O check` before
+  each start tells whether a master runs, and a new master logs into an emptied file. acola's
+  options follow the user's own words, so an option the user gives wins (ssh keeps an option's
+  first value). Measured with `acola bench-link` [v] (task 3.4, 2026-12-04, client VM to builder
+  VM over netem at 100 ms): the agent's HELLO came 1.86–2.07 s after start with a new master and
+  308 ms with a running one; `--connect "ssh -T HOST"` reached the agent too.
 - Cipher: acola puts the cheapest cipher for the local ssh build and the build host first, within
   what the user's ssh configuration allows (D20).
 - Optional bulk lanes (`--lanes N`) use the session's transport. Over ssh they are extra sessions
@@ -212,17 +220,43 @@ background and in predicted order (D12).
 ### D6. Compression
 
 - Two codecs, negotiated in HELLO: zstd for slow links, and a Snappy-class fast codec for fast
-  ones (LZ4 or Snappy, whichever wins task 3.2's benchmark). No codec of our own: the gain is in
-  deciding per frame, not in the codec.
+  ones: LZ4 (`lz4_flex`, safe decoder), the winner of task 3.2's benchmark. No codec of our own:
+  the gain is in deciding per frame, not in the codec.
 - A frame is compressed only if that shortens its delivery. With ratio r, link rate B and codec
   speeds Cs (compress) and Ds (decompress): compress when 1/Cs + 1/Ds < (1 − 1/r) / B. With
   LZ4-like speeds (est. 0.7 GB/s and 3 GB/s, r ≈ 3 on source text) that means compressing on
   1 GbE and sending raw on 10 GbE.
 - zstd keeps one stream per lane and direction, flushed at each frame. Its history (8 MiB window)
-  picks up what source files share: licence headers, imports, boilerplate. Level by link rate:
-  about 6 below 20 MB/s, 3 up to 200 MB/s (est.).
-- The fast codec compresses each frame on its own, with a linked 64 KiB history if the codec has
-  one.
+  picks up what source files share: licence headers, imports, boilerplate. The level (1, 3 or 6)
+  comes from the same rule as the codec: the one with the shortest delivery,
+  1/Cs + 1/Ds + 1/(r × B). With the starting values below that is level 6 below about 3.5 MB/s,
+  3 up to about 35 MB/s, 1 up to about 90 MB/s, LZ4 up to about 250 MB/s and raw above.
+- The fast codec compresses each frame on its own. LZ4's linked 64 KiB history is not used: it
+  gains 15–30% of ratio at half the compression speed, and on links slow enough for that to pay
+  zstd wins anyway.
+- Task 3.2's benchmark [v] (`native/checks/codecs`, 2026-12-04; C, Rust and JS/TS sources from
+  public packages, 28, 115 and 37 MB, cut into 23 KiB frames, one thread, best of 3) on the
+  many-core host:
+
+| Codec | Ratio (C / Rust / JS) | Compress MB/s | Decompress MB/s |
+|---|---|---|---|
+| zstd −1, one stream flushed per frame | 4.5 / 6.3 / 4.5 | 270–345 | 885–1150 |
+| zstd −3 | 6.0 / 6.9 / 5.1 | 210–270 | 820–1035 |
+| zstd −6 | 6.7 / 8.1 / 5.8 | 86–109 | 925–1220 |
+| LZ4 per frame (`lz4_flex` 0.14) | 2.4 / 3.2 / 2.4 | 430–550 | 2180–2300 |
+| LZ4 with a linked 64 KiB history | 2.8 / 3.9 / 3.0 | 190–285 | 950–1085 |
+| Snappy per frame (`snap` 1.1) | 2.5 / 3.35 / 2.6 | 470–590 | 1310–1515 |
+
+  LZ4 and Snappy compress within 10% of each other at a ratio within 5%; LZ4 decompresses 1.5
+  times faster, so its cost per byte (1/Cs + 1/Ds) is lower. Whole 256 KiB frames give the same
+  order (zstd −3 6.35, LZ4 3.07, Snappy 3.15). On the Intel Mac client [v] (2026-12-04, load
+  average 4 on 8 threads; the three sets together, 180 MB): zstd −1/−3/−6 r 5.5/6.3/7.3 at
+  171/121/64 MB/s compressing and 494/572/779 MB/s decompressing; LZ4 r 2.9 at 356 and
+  1525 MB/s; LZ4 linked r 3.5 at 142 and 1066 MB/s; Snappy r 3.0 at 390 and 956 MB/s. Snappy
+  compresses 10% faster there but decompresses 1.6 times slower, so LZ4's cost per byte stays
+  lower. The starting values in `acola-link` (`codec::Start`) are the
+  many-core host's: LZ4 r 2.9, 470 and 2200 MB/s; zstd −1/−3/−6 r 5.4/6.3/7.2, 300/250/100 and
+  about 1000 MB/s.
 - A frame whose body does not compress is sent raw and bypasses the stream: known compressed
   formats, or a failed 4 KiB probe. The receiver feeds only compressed frames to its decoder, so
   both stream states stay in step.
@@ -230,11 +264,28 @@ background and in predicted order (D12).
   the ratio, and the receiver reports its decompression rate in ACK (D8). The rule follows the
   machines in use, with no fixed thresholds; task 3.2 picks the fast codec and the starting values
   from the corpus on modern clients, an older Intel Mac client and a many-core build host.
+  Measured speeds count from frames of 4 KiB and more; zstd's measurement scales the starting
+  values of all three levels. The ACK's one rate is the receiver's rate for the codec of the last
+  compressed frame it read, and the sender books it to the codec of the last compressed frame the
+  ACK covers.
+- B is the pacing estimate (D8) once the path has been filled; before that, at least 1 GB/s on
+  a round trip under 2 ms and 6 MB/s otherwise (D18's split). While making frames is what limits
+  the sender (it stops with frames it could send), its probe phases (D8) send raw, so a rate
+  measured only on compressed frames cannot keep it compressing on a link faster than the codec.
+  While the rule says raw, every 64th frame goes through LZ4 so the estimates stay current.
+- The simulator [v] (task 3.3's, 2026-12-04): source text pushed over 6 MB/s and 121 ms goes
+  more than 10 to 1 compressed, and over 4 GB/s and 0.2 ms more than 30 to 1 raw.
 
 ### D7. Priority classes
 
 Classes are strictly ordered. Within a class: shortest remaining first, then oldest (aging), and
-round-robin across files, so one large file cannot starve the others.
+round-robin across files, so one large file cannot starve the others. A job's score is its bytes
+left minus twice the bytes its class sent for other files since its file last got a frame; the
+lowest score goes, the oldest first on a tie. So a small file overtakes a large one being sent,
+and a waiting large file gets its turn once its doubled wait outweighs the difference in size.
+DATA and WDATA are cut at D5's bulk size in every class; other messages are never cut. A demand
+frame queued at any moment is the next frame cut, so it waits behind at most the one bulk frame
+being written [v] (`acola-link` `sched` tests, task 3.1, 2026-12-04).
 
 Local → remote:
 
@@ -265,10 +316,40 @@ Remote → local:
 - Bulk classes (C3–C5, U3–U4) may have at most 2 × BDP unacknowledged, at least 64 KiB. Control
   and demand may exceed that by 64 KiB. With no standing queue in ssh or TCP buffers, a demand
   frame takes about RTT/2 plus one bulk frame.
-- Every 8 round trips the bulk window probes 1.25× for one round trip and keeps it if the rate
-  rises without the RTT rising (BBR-like).
+- Every 8 round trips the bulk window probes 1.25× and keeps it if the rate rises without the
+  RTT rising (BBR-like). A probe lasts four bulk frames' time (D5: 16 ms on a WAN link) or one
+  round trip if shorter, and is followed by as long at 0.75×, so its queue stays within one bulk
+  frame; a full round trip at 1.25× would queue a quarter of a round trip, 30 ms on a WAN link.
+- As implemented (`acola-link` `pace`, task 3.3): a start-up at 2× the measured rate until three
+  round trips grow it by less than 25%, a drain at 0.5× down to one BDP, then cruising at 1×.
+  Rate samples are BBR's: the bytes acknowledged since the frame was sent over the time since the
+  ACK before it. Samples taken while the sender was idle or limited by making frames lower
+  nothing. Cruising drops to 0.9× while the last RTT sample exceeds the minimum by more than a
+  bulk frame's time and one ACK's spacing, so an estimate slightly above the path's rate leaves no
+  standing queue. Bulk frames may go 200 µs before their paced time (a thread's wake-up). ACK
+  frames do not count as in flight: the peer acknowledges them only along with other bytes, so on
+  a side that mostly receives they would otherwise fill the window and hold back its requests.
 - A WAN link at 6 MB/s and 121 ms: BDP ≈ 0.7 MB, so the bulk window is about 1.4 MB. Without pacing, the ssh channel
   window and TCP buffers can hold over 2 MB, about 0.35 s of queue ahead of each reply.
+- The in-process link simulator [v] (`acola-link` `sim` tests, task 3.3, 2026-12-04: a 2 MiB
+  send buffer, the path's rate and delay, 100 µs steps): with saturating pushes over 6 MB/s and
+  121 ms, demand round trips stay within 125.8 ms, under RTT + 2 bulk frames (129 ms), and the
+  pushes get 99.7% of the rate; the same with saturating result data the other way; on 1 GbE at
+  1 ms, within 1.47 ms (bound 1.53 ms) at over 98%; with 1% of segments lost (each one round trip
+  late, holding everything behind it) every byte still arrives in order.
+- `acola bench-link HOST` [v] (task 3.5, 2026-12-04, client VM to builder VM, netem 50 ms each
+  way at 48 Mbit/s with its default 1000-packet buffer; 30 s phases, a GETATTR every 100 ms, the
+  first 3 s not counted): idle round trips 100.2 ms p50, 100.3 ms p95; with saturating pushes
+  p50 103.0 ms, p95 105.4 ms, max 107.3 ms at 5.71 MB/s; with saturating uploads p50 103.0 ms,
+  p95 111.0 ms, max 211 ms at 5.70 MB/s; ssh alone moved 5.73 MB/s each way. Every
+  tree-transport verdict passes. The lane's own CPU per GB over both directions, AES-128-GCM:
+  ssh 1.99 s and sshd 2.58 s, small frames and ACKs included.
+- Over the real WAN path from the Intel Mac client to the many-core host (111 ms idle, ssh alone
+  8.3 MB/s down and 4.0 MB/s up) the same run fails [v] (2026-12-04): p50 205 ms and p95 280 ms
+  under pushes at 8.8 MB/s, p95 497 ms under uploads at 3.5 MB/s. A queue of about one BDP stands
+  below the lane, the most the 2 × BDP window allows, so the rate estimate there runs above what
+  the path delivers and 0.9× while queued does not drain it. Why the estimate overshoots on that
+  path (ACK compression, a shared or varying bottleneck) is not known [?].
 - The rate target stays just under the measured bottleneck rate. The 2-CPU host's path dropped packets
   when pushed (2.9% resent [v]), and in one TCP stream each loss stalls everything behind it for
   a round trip.
@@ -670,8 +751,8 @@ older Intel Mac client.
 
 | Local ssh | Measured | Order |
 |---|---|---|
-| OpenSSL 3, AES instructions | The 2-CPU host's OpenSSL: AES-128-GCM 4.7 GB/s, ChaCha20-Poly1305 2.0 GB/s [v]; ssh end to end [?] task 1.6 (11.1 for modern machines) | AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 |
-| Apple's (LibreSSL 3.3.6), Intel | 4.5 times less ssh CPU with AES-128-GCM on the Intel Mac client [v] | AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 |
+| OpenSSL 3, AES instructions | The 2-CPU host's OpenSSL: AES-128-GCM 4.7 GB/s, ChaCha20-Poly1305 2.0 GB/s [v]. ssh end to end [v] (task 1.6, 2026-12-04; no OpenSSL-based ssh on the Intel Mac client, so from the performance host's client VM, OpenSSH 10.2p1 with OpenSSL 3.5.5 on a modern Xeon with VAES, to its builder VM over a LAN link; 64 MiB of random data, handshake subtracted): ssh 0.018 s of user time with AES-128-GCM, 0.012 s with AES-256-GCM, 0.069 s with ChaCha20-Poly1305; the builder's sshd 0.11–0.12 s with AES-GCM, 0.17–0.18 s with ChaCha20-Poly1305. Older machines with OpenSSL: task 11.1 | AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 |
+| Apple's (LibreSSL 3.3.6), Intel | 4.5 times less ssh CPU with AES-128-GCM on the Intel Mac client [v]; to the many-core host too [v] (task 1.6, 2026-12-04, as in Context): ssh 0.16 s of user time with either AES-GCM, 0.60 s with ChaCha20-Poly1305, and that host's sshd 0.28 s against 0.32 s | AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 |
 | Apple's (LibreSSL 3.3.6), Apple Silicon | [?] task 11.1: LibreSSL may have no ARMv8 AES code, which would make ChaCha20-Poly1305 cheaper | from task 11.1; until then OpenSSH's order |
 | Windows' OpenSSH | [?] windows-client task 1.3 | from that task; until then OpenSSH's order |
 | any other | none | OpenSSH's order |
@@ -682,8 +763,11 @@ older Intel Mac client.
 - Key exchange and host keys keep ssh's defaults (post-quantum hybrid): they run once per master
   connection.
 - `--stats` names the cipher, read from the master's `-v` output, and reports the CPU per GB of
-  ssh locally and of sshd on the build host (`/proc/<pid>/schedstat`), so a wrong table entry
-  shows.
+  ssh locally (the master's CPU time from `ps`) and of sshd on the build host (the agent's
+  nearest ancestor named `sshd*`, `/proc/<pid>/stat`), so a wrong table entry shows.
+- The build host's AES flag from HELLO is kept in `~/.config/acola/host-cpus` (`HOST aes=0|1`).
+- The table matches Apple's ssh by LibreSSL 3.3.x on an Intel Mac, and OpenSSL by major version
+  3 with AES instructions on the local CPU (`acola-link` `cipher`).
 - TLS (D17) and the metadata cache (D11) use aws-lc-rs, the same library everywhere: AES-128-GCM
   where the CPU has AES instructions (AES-NI, ARMv8 AES), ChaCha20-Poly1305 otherwise; cost per GB
   on modern clients and an older Intel Mac client [?] task 8.2.
@@ -884,6 +968,13 @@ has is a fast path behind this layer, never something the protocol depends on.
   without running a shell. It names any ssh-compatible client and its own options
   (`--ssh "ssh -F ~/.ssh/build_config -i ~/.ssh/build_key"`, Teleport's `tsh ssh`). acola still adds
   its options (master socket, cipher order, `Compression=no`), so every ssh feature stays.
+- Word splitting follows the POSIX shell's quoting: blanks separate words, single quotes keep
+  everything, double quotes keep everything but `\"`, `\\`, `\$` and `` \` ``, a backslash
+  outside quotes keeps the next character, and an unquoted `~` or `~/` at a word's start is the
+  home directory; nothing else is expanded. In `~/.config/acola/config.toml`, `ssh_command` and
+  `connect` take a list of words or a string split the same way. The first source that sets
+  either command decides between ssh and connect; one source setting both is an error, and an
+  empty variable counts as unset.
 - `--connect CMD`, `ACOLA_CONNECT` or `connect` per host names a command that gives a byte stream to a shell on the host on its
   stdin and stdout, such as `virtctl ssh --command`, `kubectl exec -i` or `docker exec -i`. acola
   appends the agent's command line as the last argument. Nothing ssh-specific applies: no master,
