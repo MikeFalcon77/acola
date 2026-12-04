@@ -1,0 +1,81 @@
+# Benchmark corpus (design.md D27, task 1.5): one project per tool, pinned by commit.
+# `clean` brings a warmed tree back to a fresh checkout (untimed); `build` is timed.
+# `warm` fills the dependency caches once. Every build uses all CPUs: `$jobs` is their count,
+# and Maven (-T 1C) and Gradle (--parallel) are told to.
+
+[curl]
+repo = "https://github.com/curl/curl"
+tag = "curl-8_23_0"
+commit = "3163ec065643ba20709f190111f42c3e1fe95273"
+clean = "git clean -fdxq && autoreconf -fi"
+build = "./configure --with-openssl && make -j$jobs"
+
+[git]
+repo = "https://github.com/git/git"
+tag = "v2.56.1"
+commit = "03b41523c576f26ad34085378717a0c1b287470f"
+clean = "git clean -fdxq"
+build = "make -j$jobs"
+
+[protobuf]
+repo = "https://github.com/protocolbuffers/protobuf"
+tag = "v36.2"
+commit = "2c74169b34066ceb8ddb6b882fcb3fb32d737a55"
+clean = "git clean -fdxq && git submodule foreach --recursive git clean -fdxq"
+build = "cmake -B build && cmake --build build -j $jobs"
+
+[nushell]
+repo = "https://github.com/nushell/nushell"
+tag = "0.117.0"
+commit = "a4819256a2d875ca42c8600242388da291f3beaa"
+warm = "cargo fetch"
+clean = "git clean -fdxq"
+build = "cargo build --release"
+
+[prometheus]
+repo = "https://github.com/prometheus/prometheus"
+tag = "v3.16.0"
+commit = "e2e28adeee2c5883d000fc82aca6008cfbf7e96d"
+warm = "go mod download"
+clean = "git clean -fdxq && go clean -cache"
+build = "go build ./..."
+
+[maven]
+repo = "https://github.com/apache/maven"
+tag = "maven-3.10.2"
+commit = "61b8bc355f4c4325463c22aa9afe4e7811a290f8"
+warm = "mvn -q -T 1C -DskipTests package"
+clean = "git clean -fdxq"
+build = "mvn -T 1C -DskipTests package"
+
+[junit5]
+repo = "https://github.com/junit-team/junit-framework"
+tag = "r5.14.5"
+commit = "ae19d8da8b5380ebe49c7630a21472c1e257ecab"
+warm = "./gradlew -q --parallel assemble"
+clean = "git clean -fdxq && ./gradlew -q --stop"
+build = "./gradlew --parallel --no-build-cache --no-configuration-cache assemble"
+
+[typescript]
+repo = "https://github.com/microsoft/TypeScript"
+tag = "v6.0.3"
+commit = "050880ce59e30b356b686bd3144efe24f875ebc8"
+warm = "npm ci"
+clean = "git clean -fdxq"
+build = "npm ci --prefer-offline && npx hereby local"
+
+[jellyfin]
+repo = "https://github.com/jellyfin/jellyfin"
+tag = "v12.4"
+commit = "83d0d0e7f76e23e2e085c8ff67d28b772d35967d"
+warm = "dotnet restore"
+clean = "git clean -fdxq"
+build = "dotnet build -c Release"
+
+[pydantic-core]
+repo = "https://github.com/pydantic/pydantic-core"
+tag = "v2.41.5"
+commit = "52b821dfc304b061b3c2d528f91011229d25f0a1"
+warm = "cargo fetch"
+clean = "git clean -fdxq"
+build = "python3 -m build --wheel --no-isolation"

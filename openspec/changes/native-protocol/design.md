@@ -1151,6 +1151,17 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
 | Python with native extensions | pydantic-core (maturin), or NumPy (Meson) | `uv build --wheel` | Ruff, mypy, pip-audit |
 | all | the whole corpus | — | Trivy, Semgrep |
 
+- Lower bound on the builder VM (32 CPUs, 62 GiB, Ubuntu 26.04, toolchains from apt), 2026-12-04
+  [v]: `native/bench/baseline.sh native/bench/corpus.toml DIR` clones each project at its pinned
+  commit, warms its dependency caches, then times a cold build of a clean tree with every CPU
+  in use. Wall seconds: curl 23.4, git 12.4, Protocol Buffers 56.0, Nushell 183.4, Prometheus
+  52.0, Apache Maven 23.4, JUnit 5 59.2, TypeScript 21.7, pydantic-core 104.8 (`python3 -m build
+  --wheel --no-isolation` with apt's maturin: apt has no uv). Missing: .NET (Jellyfin 12.x and
+  PowerShell 7.6 need a newer SDK than apt's 10.0.115, and Jellyfin 10.11 needs SDK 9), Bun (not
+  in apt), and acola itself (the repository is not copied to hosts). For comparison, acola's
+  `native/` workspace builds in 96.8 s on the Intel Mac client and 35.9 s through acola on the
+  many-core host. [?] Which projects take 5–10 minutes on the Intel Mac client (task 1.5's
+  selection), and the sshfs and prototype columns.
 - A second set, timed when their presets come (tool-integration task 2.4): Meson (GLib), Zig
   (Ghostty), SwiftPM (swift-nio, or SwiftPM itself), sbt (Cats, or the Scala 3 compiler), Mix
   (Plausible Analytics, with Credo and Dialyzer).
