@@ -1116,7 +1116,7 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   Mac client to the many-core host over the internet (about 115 ms RTT), 2026-12-04: 19–22 s in
   the last five runs; every check passes but the three that need `make` or `go`, which the host lacks (C
   build, scratch build, Go build), and Java is skipped (no `mvn`). With Go 1.27.4 in `~/.acola/env`
-  the Go build passes too; `make` was not installed, so the C and scratch builds stay unchecked [v]. [?] The whole suite on a host
+  (installed with the `g` version manager) the Go build passes too; `make` was not installed, so the C and scratch builds stay unchecked [v]. [?] The whole suite on a host
   with the prototype's tools: the builder VM, once it allows user namespaces (D23) and has them.
 - [?] In the first two runs a session hung after the build's output until the suite's 120 s
   timeout, and one more did in a manual run; none in about 30 runs since. A likely cause, fixed:
