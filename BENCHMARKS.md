@@ -36,9 +36,9 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | curl | configure, make | — | 23.4 s | 31.5 s | … | … |
 | git | make | — | 12.4 s | 21.9 s | … | … |
 | Protocol Buffers | CMake | — | 56.0 s | 78.6 s | … | … |
-| Nushell | Cargo | — | 183.4 s | failed¹ | … | … |
+| Nushell | Cargo | — | 183.4 s | $\color{red}{\text{failed}^1}$ | … | … |
 | Prometheus | `go build` | — | 52.0 s | 55.3 s | … | … |
-| Apache Maven | Maven, `-T 1C` | — | 23.4 s | failed² | … | … |
+| Apache Maven | Maven, `-T 1C` | — | 23.4 s | $\color{red}{\text{failed}^2}$ | … | … |
 | JUnit 5 | Gradle, `--parallel` | — | 59.2 s | 74.4 s³ | … | … |
 | TypeScript | npm, hereby | — | 21.7 s | 25.4 s | … | … |
 | TypeScript | Bun, hereby | — | … | … | … | … |
