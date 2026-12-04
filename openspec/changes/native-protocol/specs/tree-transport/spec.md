@@ -191,18 +191,26 @@ side, and SHALL NOT read or write anything outside the tree.
   with a non-zero code
 
 ### Requirement: Custom connection commands
-A host's settings SHALL be able to replace `ssh` with another ssh-compatible command, to which
-rbuild still passes its ssh options, or with any command that connects its standard input and
-output to a shell on the host, to which rbuild appends the agent's command line.
+The `--ssh` option, the `RBUILD_SSH` variable or a host's settings SHALL replace `ssh` with
+another ssh-compatible command and its arguments, to which rbuild still passes its ssh options.
+`--connect`, `RBUILD_CONNECT` or a host's settings SHALL replace it with any command that connects
+its standard input and output to a shell on the host, to which rbuild appends the agent's command
+line.
 
 #### Scenario: Custom ssh command
-- **WHEN** a host sets `ssh_command` to a wrapper script that logs its arguments and runs `ssh`
-- **THEN** the build runs through the wrapper, and the logged arguments include rbuild's master
-  socket and cipher options
+- **WHEN** rbuild runs with `--ssh "ssh -F build_config"`, where `build_config` is the only file
+  that names builder's address and key
+- **THEN** the build runs on builder, and the ssh process's arguments include `-F build_config`
+  and rbuild's master socket and cipher options
+
+#### Scenario: Precedence
+- **WHEN** a host sets `ssh_command`, `RBUILD_SSH` is set, and rbuild runs with `--ssh`
+- **THEN** the `--ssh` command is used; without `--ssh`, `RBUILD_SSH`; without both, the host's
+  setting
 
 #### Scenario: Connect command
-- **WHEN** a host sets `connect` to a command that runs `ssh -T builder` with the agent's command
-  line, standing in for `virtctl ssh --command` or `kubectl exec -i`
+- **WHEN** rbuild runs with `--connect "virtctl ssh -n builds vmi/vm1 --command"` against a
+  KubeVirt VM
 - **THEN** the build runs, its results match an ssh run, and no ssh option of rbuild's is passed
 
 ### Requirement: Forwarded ports

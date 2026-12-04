@@ -32,7 +32,7 @@ When this change is archived, its open group-11 tasks move to
 - [ ] 3.4 ssh launcher: own master socket, `ControlPersist=10m`, `Compression=no`, D20's cipher order (the host's effective `Ciphers` from `ssh -G`, the table from 1.6, the build host's AES flag remembered from HELLO), and the socket tuning chosen in 1.3; verify on builder that a second run reaches the agent's HELLO within 400 ms, that `--stats` names the cipher D20's table gives for the local machine, and that on a machine whose table puts AES-GCM first, a host whose ssh configuration allows only `chacha20-poly1305@openssh.com` and `aes256-gcm@openssh.com` gets `aes256-gcm@openssh.com`
 - [ ] 3.5 `rbuild bench-link HOST`: demand round trip under saturating bulk in both directions; verify on builder against the tree-transport scenarios (idle RTT + 20 ms, RTT ≤ 1.2 × idle, ≥ 90% of the ssh rate) and record the results in design.md
 
-- [ ] 3.6 Custom connection commands (design.md D26): `ssh_command` and `connect`, lanes through `connect`; verify the tree-transport "Custom ssh command" and "Connect command" scenarios with wrapper scripts around ssh to builder (a KubeVirt VM through `virtctl`: task 11.8)
+- [ ] 3.6 The ssh command as a setting (design.md D26): `--ssh`, `RBUILD_SSH` and `ssh_command`, `--connect`, `RBUILD_CONNECT` and `connect`, word splitting without a shell, lanes through `connect`; verify the tree-transport "Custom ssh command" and "Precedence" scenarios against builder, and "Connect command" with `--connect "ssh -T builder"` (with `virtctl` on a KubeVirt VM: task 11.8)
 
 ## 4. Local tree server (`rbuild-local`)
 
@@ -97,6 +97,8 @@ When this change is archived, its open group-11 tasks move to
 
 - [ ] 9.6 Requests that reach rbuild: on builder, for each corpus project, a cold and a warm build with FUSE request counts and time in rbuild's handlers per opcode (counter: requests, handler time against wall time); check READDIRPLUS filling the kernel's entries; record in design.md D28, and whether the alternatives without a user-space hop are worth a prototype
 
+- [ ] 9.7 Interception without a file system (design.md D28): on builder, a seccomp user-notification prototype for `openat` and `statx` with fd injection from a tmpfs, io_uring blocked for the build; run the C/C++ corpus project warm and compare with FUSE (counter: wall time, intercepted calls); record in D28
+
 ## 10. Integration
 
 - [ ] 10.1 `rbuild --install HOST` installs the Linux binary and the agent; verify on a fresh account on builder
@@ -113,3 +115,4 @@ When this change is archived, its open group-11 tasks move to
 - [ ] 11.7 Other clients and hosts: the Linux client (x86-64, arm64) and a Linux arm64 build host; verify the smoke suite and task 5.9's comparison on each (project-requirements task 1.5)
 - [ ] 11.8 A KubeVirt VM as a build host: through `connect` with `virtctl ssh`, and through `virtctl port-forward` as a ProxyCommand and as `forward`; verify the smoke suite on each path
 - [ ] 11.9 Kernel-only alternatives (design.md D28), on a host with root and Linux 6.14 or later: fanotify pre-content events on tmpfs with placeholders filled by the agent, against FUSE with passthrough and io_uring, on the corpus (counter: wall time, warm and cold); record in D28 and decide whether servers with root use it
+- [ ] 11.10 rbuild's own kernel file system (D28), on a host with root, only if task 9.6 shows a large user-space share: a prototype Linux module whose lookups and reads miss through a shared-memory ring to the agent; compare with FUSE with passthrough and io_uring on the corpus (counter: wall time); record in D28 and decide

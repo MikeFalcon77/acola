@@ -667,10 +667,13 @@ has is a fast path behind this layer, never something the protocol depends on.
 
 ### D26. Custom connection commands and forwarded ports
 
-- `ssh_command` per host replaces `ssh` with any ssh-compatible client: a wrapper script, or a tool
-  that takes ssh's options and destination. rbuild still adds its options (master socket, cipher
-  order, `Compression=no`), so every ssh feature stays.
-- `connect` per host names a command that gives a byte stream to a shell on the host on its
+- The ssh command is a setting from the first milestone (M1), as rsync's `-e` is: the
+  `--ssh CMD` option, the `RBUILD_SSH` variable, or `ssh_command` per host in the configuration,
+  in that order of precedence; the default is `ssh`. CMD is split into words like a shell would,
+  without running a shell. It names any ssh-compatible client and its own options
+  (`--ssh "ssh -F ~/.ssh/build_config -i ~/.ssh/build_key"`, Teleport's `tsh ssh`). rbuild still adds
+  its options (master socket, cipher order, `Compression=no`), so every ssh feature stays.
+- `--connect CMD`, `RBUILD_CONNECT` or `connect` per host names a command that gives a byte stream to a shell on the host on its
   stdin and stdout, such as `virtctl ssh --command`, `kubectl exec -i` or `docker exec -i`. rbuild
   appends the agent's command line as the last argument. Nothing ssh-specific applies: no master,
   no cipher choice; each lane runs the command again.
@@ -756,8 +759,30 @@ user has root, never one-shot mode on an ordinary account):
 | ublk with a file-system image | a block device served by the agent over io_uring, with EROFS or ext4 on it; the kernel's file-system code does all metadata work, only missing blocks reach the agent | root to mount; the tree must be laid out as an image first |
 | virtiofs with DAX | builds in a microVM; the host's virtiofs daemon maps file pages into the guest's memory | a VM per build or session; the daemon is still user space, but the guest reads mapped pages without requests |
 | FUSE-BPF | BPF programs answer lookups and attributes in the kernel and pass I/O to backing files | not in mainline Linux (Android) [?] |
+| rbuild's own kernel file system (a Linux VFS module, `rbuildfs`) | the module keeps rbuild's model in the kernel: whole-directory replies go into the dentry and inode caches, pushed content into the page cache, invalidations apply in place; only misses go to the agent, through a shared-memory ring, and data could even arrive by kTLS sockets owned by the module | root to load it, a module per kernel version, signing under Secure Boot, a kernel crash takes the host down, Linux only (FreeBSD would need its own) |
 
-- Verdict for now: FUSE with the techniques of the first table, everywhere. fanotify pre-content
+A custom kernel file system removes FUSE's generic protocol and lets rbuild decide what the
+kernel caches ahead of requests, which FUSE's notify messages do only in part. It is the most
+work and the most risk, so it is worth it only for a fleet of hosts rbuild's operator controls,
+and only if task 9.6 shows the user-space share is large after the first table's techniques.
+Task 11.10 prototypes the miss path (lookups and reads through a ring) to measure the gain.
+
+Purely in user space, with no kernel file system at all (no root):
+
+| Approach | How it works | Against |
+|---|---|---|
+| seccomp user notification with fd injection (Linux 5.9+) | path-based calls of the build (`openat`, `statx`, `access`, `readlink`, `execve`) stop in the kernel and wake the agent, which opens the file in a tmpfs it fills on demand and injects the descriptor (`SECCOMP_IOCTL_NOTIF_ADDFD`); reads, `getdents` and `mmap` on that descriptor then run natively | a BPF filter cannot read path strings, so every path-based call of every path goes to the agent, including repeats that FUSE answers from the dentry cache; io_uring's file operations bypass seccomp, so it must be blocked for the build; many calls to cover (`openat2`, `*at` variants, `execveat`) |
+| `LD_PRELOAD` interposition | the C library's file calls are rewritten in the build's processes | static binaries (Go, musl, Rust with `-static`) and direct system calls bypass it |
+| ptrace (as PRoot does) | the agent edits each system call | two context switches per call; several times slower on builds |
+| A user-space kernel (gVisor's `runsc --rootless`) | the build runs on gVisor's own VFS in user space, with files served by rbuild | every system call of the build is handled in user space, a large overhead on compiler workloads [?]; its value is sandboxing, which multi-tenant servers could use separately |
+
+- None of these takes the kernel–user-space hop away: they move it from the file system to the
+  system-call boundary, where the kernel's caches no longer help. seccomp with fd injection is the
+  best of them, since reads stay native; task 9.7 measures it against FUSE on builder.
+
+
+- Verdict for now: FUSE with the techniques of the first table, everywhere; seccomp interception
+  and a custom kernel module only if tasks 9.7 and 11.10 show a clear gain. fanotify pre-content
   on tmpfs is the strongest candidate for servers with root: placeholders cost nothing on tmpfs,
   content stays in RAM, and the metadata cache makes the up-front listing cheap on warm starts.
   Task 11.9 prototypes it on a host with root and a 6.14+ kernel, and compares it with FUSE on the
