@@ -21,7 +21,7 @@ pub fn work_root(home: &Path) -> PathBuf {
 }
 
 pub fn tree_dir(work_root: &Path, id: &[u8; 16]) -> PathBuf {
-    work_root.join(hex(id))
+    work_root.join(acola_proto::hex(id))
 }
 
 /// Creates the tree's directory if needed and marks it used now.
@@ -68,9 +68,8 @@ pub fn expire(work_root: &Path, now: SystemTime, max_age: Duration) -> io::Resul
 
 /// Removes one tree's host state; false if there was none.
 pub fn forget(work_root: &Path, id: &[u8; 16]) -> io::Result<bool> {
-    let dir = tree_dir(work_root, id);
-    match fs::symlink_metadata(&dir) {
-        Ok(_) => remove_tree(&dir).map(|()| true),
+    match remove_tree(&tree_dir(work_root, id)) {
+        Ok(()) => Ok(true),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
     }
@@ -84,10 +83,7 @@ fn is_tree_id(name: &str) -> bool {
 /// never descends into a mount (a session's `src` still mounted), which it leaves in place and
 /// reports as busy.
 fn remove_tree(dir: &Path) -> io::Result<()> {
-    let dev = fs::symlink_metadata(dir)?.dev();
-    let mut busy = false;
-    remove_below(dir, dev, &mut busy)?;
-    if busy {
+    if remove_below(dir, fs::symlink_metadata(dir)?.dev())? {
         return Err(io::Error::new(
             io::ErrorKind::ResourceBusy,
             format!("{}: a mount is inside", dir.display()),
@@ -96,26 +92,21 @@ fn remove_tree(dir: &Path) -> io::Result<()> {
     fs::remove_dir(dir)
 }
 
-fn remove_below(dir: &Path, dev: u64, busy: &mut bool) -> io::Result<()> {
+/// Removes what is below `dir` on device `dev`; true if a mount was left in place.
+fn remove_below(dir: &Path, dev: u64) -> io::Result<bool> {
+    let mut busy = false;
     for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        let md = fs::symlink_metadata(&path)?;
-        if md.dev() != dev {
-            *busy = true;
-        } else if md.is_dir() {
-            remove_below(&path, dev, busy)?;
-            if !*busy {
-                fs::remove_dir(&path)?;
-            }
-        } else {
+        let entry = entry?;
+        let path = entry.path();
+        if !entry.file_type()?.is_dir() {
             fs::remove_file(&path)?;
+        } else if fs::symlink_metadata(&path)?.dev() != dev || remove_below(&path, dev)? {
+            busy = true;
+        } else {
+            fs::remove_dir(&path)?;
         }
     }
-    Ok(())
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    Ok(busy)
 }
 
 #[cfg(test)]

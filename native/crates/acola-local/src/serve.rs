@@ -13,8 +13,8 @@ use acola_proto::{
     RemoteMsg,
 };
 
-use crate::node::Tree;
-use crate::platform::{self, RawEntry, Stat};
+use crate::node::{Opened, Resolved, Tree, mount_shown};
+use crate::platform::{self, Stat, err};
 
 /// Entries per DIR page (D1).
 pub const PAGE: usize = 4096;
@@ -28,7 +28,8 @@ pub trait Transport: Send + Sync {
     fn send(&self, msg: &LocalMsg<'_>) -> io::Result<()>;
 }
 
-/// A request from the remote, owned so it can wait in the pool's queue.
+/// A request from the remote, owned so it can wait in the pool's queue. READ's version is not
+/// kept: the reply carries the version its bytes were read at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     GetDir {
@@ -48,7 +49,6 @@ pub enum Request {
     Read {
         req: u64,
         node: NodeRef,
-        version: u64,
         offset: u64,
         length: u64,
         whole: bool,
@@ -76,7 +76,6 @@ impl Request {
             RemoteMsg::Read(m) => Request::Read {
                 req: m.req,
                 node: m.node,
-                version: m.version,
                 offset: m.offset,
                 length: m.length,
                 whole: m.whole,
@@ -95,6 +94,22 @@ impl Request {
     }
 }
 
+/// Why a request failed: the tree's error goes back as ERR, the transport's ends the request.
+enum Fail {
+    Tree(io::Error),
+    Link(io::Error),
+}
+
+impl From<io::Error> for Fail {
+    fn from(e: io::Error) -> Fail {
+        Fail::Tree(e)
+    }
+}
+
+fn send(out: &dyn Transport, msg: LocalMsg<'_>) -> Result<(), Fail> {
+    out.send(&msg).map_err(Fail::Link)
+}
+
 /// Answers one request. Errors of the tree go back as ERR; the result is the transport's.
 pub fn serve(tree: &Tree, out: &dyn Transport, r: &Request) -> io::Result<()> {
     let result = match r {
@@ -104,24 +119,20 @@ pub fn serve(tree: &Tree, out: &dyn Transport, r: &Request) -> io::Result<()> {
         Request::Read {
             req,
             node,
-            version: _,
             offset,
             length,
             whole,
         } => read(tree, out, *req, *node, *offset, *length, *whole),
     };
     match result {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(e)) => out.send(&LocalMsg::Err(ErrReply {
+        Ok(()) => Ok(()),
+        Err(Fail::Tree(e)) => out.send(&LocalMsg::Err(ErrReply {
             req: r.req(),
             errno: platform::linux_errno(&e),
         })),
-        Err(e) => Err(e),
+        Err(Fail::Link(e)) => Err(e),
     }
 }
-
-/// Outer: the transport's error. Inner: the tree's, for an ERR reply.
-type Served = io::Result<io::Result<()>>;
 
 fn attr<'a>(st: &Stat, target: &'a [u8]) -> Attr<'a> {
     Attr {
@@ -136,37 +147,29 @@ fn attr<'a>(st: &Stat, target: &'a [u8]) -> Attr<'a> {
     }
 }
 
-/// A listed entry with what DIR needs: its NodeRef, attributes as shown and symlink target.
+/// Runs `f` until the object's version and size are the same before and after it; returns the
+/// attributes the result belongs to.
+fn consistent<T>(
+    fd: BorrowedFd,
+    mut f: impl FnMut(&Stat) -> io::Result<T>,
+) -> io::Result<(Stat, T)> {
+    for _ in 0..ATTEMPTS {
+        let before = platform::fstat(fd)?;
+        let value = f(&before)?;
+        let after = platform::fstat(fd)?;
+        if (after.version(), after.size) == (before.version(), before.size) {
+            return Ok((before, value));
+        }
+    }
+    Err(err(libc::EAGAIN))
+}
+
+/// A listed entry: its NodeRef, attributes as shown and symlink target.
 struct Listed {
     name: Vec<u8>,
     node: NodeRef,
     stat: Stat,
     target: Vec<u8>,
-}
-
-fn listed(tree: &Tree, dir: NodeRef, fd: BorrowedFd, e: RawEntry) -> io::Result<Listed> {
-    let node = tree.learn(dir, &e)?;
-    let stat = tree.mount_point(node).unwrap_or(e.stat);
-    let target = if stat.kind == Kind::Symlink {
-        platform::read_link_at(fd, &e.name).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    Ok(Listed {
-        name: e.name,
-        node,
-        stat,
-        target,
-    })
-}
-
-macro_rules! tri {
-    ($e:expr) => {
-        match $e {
-            Ok(v) => v,
-            Err(e) => return Ok(Err(e)),
-        }
-    };
 }
 
 fn get_dir(
@@ -175,41 +178,60 @@ fn get_dir(
     req: u64,
     dir: NodeRef,
     wanted: Option<&[u8]>,
-) -> Served {
-    if let Some(st) = tree.mount_point(dir) {
+) -> Result<(), Fail> {
+    let fd = match tree.open_dir(dir)? {
+        Opened::Dir(fd, _) => fd,
+        Opened::MountPoint(st) => {
+            let msg = Dir {
+                req: Some(req),
+                dir,
+                version: st.version(),
+                page: 0,
+                last: true,
+                entries: Vec::new(),
+            };
+            return send(out, LocalMsg::Dir(msg));
+        }
+    };
+    let (st, raw) = consistent(fd.as_fd(), |st| platform::list(fd.as_fd(), st.mount))?;
+    let nodes = tree.learn_all(dir, &raw)?;
+    let entries: Vec<Listed> = raw
+        .into_iter()
+        .zip(nodes)
+        .map(|(e, node)| {
+            // A symlink that changes under the listing shows without a target, as the next one will.
+            let target = platform::target_of(fd.as_fd(), &e.name, e.stat.kind).unwrap_or_default();
+            let stat = if e.mount_point {
+                mount_shown(e.stat)
+            } else {
+                e.stat
+            };
+            Listed {
+                name: e.name,
+                node,
+                stat,
+                target,
+            }
+        })
+        .collect();
+    let mut pages: Vec<&[Listed]> = entries.chunks(PAGE).collect();
+    if pages.is_empty() {
+        pages.push(&[]);
+    }
+    // The page holding the wanted name goes first (D1); entries are sorted by name.
+    let first = wanted.map_or(0, |w| {
+        match entries.binary_search_by(|e| e.name.as_slice().cmp(w)) {
+            Ok(i) | Err(i) => (i / PAGE).min(pages.len() - 1),
+        }
+    });
+    for page in std::iter::once(first).chain((0..pages.len()).filter(|&p| p != first)) {
         let msg = Dir {
             req: Some(req),
             dir,
             version: st.version(),
-            page: 0,
-            last: true,
-            entries: Vec::new(),
-        };
-        return out.send(&LocalMsg::Dir(msg)).map(Ok);
-    }
-    let fd = tri!(tree.open_dir(dir));
-    let (version, raw) = tri!(consistent(fd.as_fd(), || platform::list(fd.as_fd())));
-    let mut entries = Vec::with_capacity(raw.len());
-    for e in raw {
-        entries.push(tri!(listed(tree, dir, fd.as_fd(), e)));
-    }
-    let pages = entries.len().div_ceil(PAGE).max(1);
-    // The page holding the wanted name goes first (D1); entries are sorted by name.
-    let first = wanted.map_or(0, |w| {
-        match entries.binary_search_by(|e| e.name.as_slice().cmp(w)) {
-            Ok(i) | Err(i) => (i / PAGE).min(pages - 1),
-        }
-    });
-    for page in std::iter::once(first).chain((0..pages).filter(|&p| p != first)) {
-        let slice =
-            &entries[(page * PAGE).min(entries.len())..((page + 1) * PAGE).min(entries.len())];
-        let msg = Dir {
-            req: Some(req),
-            dir,
-            version,
             page: page as u32,
-            last: page == pages - 1,
-            entries: slice
+            last: page == pages.len() - 1,
+            entries: pages[page]
                 .iter()
                 .map(|e| Entry {
                     name: &e.name,
@@ -218,85 +240,72 @@ fn get_dir(
                 })
                 .collect(),
         };
-        out.send(&LocalMsg::Dir(msg))?;
+        send(out, LocalMsg::Dir(msg))?;
     }
-    Ok(Ok(()))
+    Ok(())
 }
 
-/// Runs `f` until the directory's version is the same before and after it.
-fn consistent<T>(fd: BorrowedFd, mut f: impl FnMut() -> io::Result<T>) -> io::Result<(u64, T)> {
-    for _ in 0..ATTEMPTS {
-        let before = platform::fstat(fd)?.version();
-        let value = f()?;
-        if platform::fstat(fd)?.version() == before {
-            return Ok((before, value));
-        }
-    }
-    Err(io::Error::from_raw_os_error(libc::EAGAIN))
-}
-
-fn lookup(tree: &Tree, out: &dyn Transport, req: u64, dir: NodeRef, name: &[u8]) -> Served {
+fn lookup(
+    tree: &Tree,
+    out: &dyn Transport,
+    req: u64,
+    dir: NodeRef,
+    name: &[u8],
+) -> Result<(), Fail> {
     if !platform::valid_name(name) {
-        return Ok(Err(io::Error::from_raw_os_error(libc::EINVAL)));
+        return Err(err(libc::EINVAL).into());
     }
-    let reply = |found: Option<NodeAttr>| {
-        out.send(&LocalMsg::Entry(EntryReply {
+    let found = match tree.open_dir(dir)? {
+        Opened::MountPoint(_) => None,
+        Opened::Dir(fd, st) => match platform::entry_at(fd.as_fd(), name, st.mount)? {
+            None => None,
+            Some(e) => {
+                let node = tree.learn(dir, &e)?;
+                let target = platform::target_of(fd.as_fd(), name, e.stat.kind)?;
+                let stat = if e.mount_point {
+                    mount_shown(e.stat)
+                } else {
+                    e.stat
+                };
+                Some((node, stat, target))
+            }
+        },
+    };
+    let found = found.as_ref().map(|(node, stat, target)| NodeAttr {
+        node: *node,
+        attr: attr(stat, target),
+    });
+    send(
+        out,
+        LocalMsg::Entry(EntryReply {
             req,
             dir,
             name,
             found,
-        }))
-    };
-    if tree.mount_point(dir).is_some() {
-        return reply(None).map(Ok);
-    }
-    let fd = tri!(tree.open_dir(dir));
-    let stat = match platform::stat_at(fd.as_fd(), name) {
-        Ok(st) => st,
-        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return reply(None).map(Ok),
-        Err(e) => return Ok(Err(e)),
-    };
-    let mount_point = stat.mount != tree.mount();
-    let e = tri!(listed(
-        tree,
-        dir,
-        fd.as_fd(),
-        RawEntry {
-            name: name.to_vec(),
-            stat,
-            mount_point
-        }
-    ));
-    reply(Some(NodeAttr {
-        node: e.node,
-        attr: attr(&e.stat, &e.target),
-    }))
-    .map(Ok)
+        }),
+    )
 }
 
-fn get_attr(tree: &Tree, out: &dyn Transport, req: u64, node: NodeRef) -> Served {
-    let (stat, target) = if node == tree.root() || tree.mount_point(node).is_some() {
-        (tri!(tree.stat(node)), Vec::new())
-    } else {
-        let l = tri!(tree.locate(node));
-        let target = if l.stat.kind == Kind::Symlink {
-            tri!(platform::read_link_at(l.dir.as_fd(), &l.name))
-        } else {
-            Vec::new()
-        };
-        (l.stat, target)
+fn get_attr(tree: &Tree, out: &dyn Transport, req: u64, node: NodeRef) -> Result<(), Fail> {
+    let (stat, target) = match tree.resolve(node)? {
+        Resolved::Root(st) | Resolved::MountPoint(st) => (st, Vec::new()),
+        Resolved::Object(l) => {
+            let target = platform::target_of(l.dir.as_fd(), &l.name, l.stat.kind)?;
+            (l.stat, target)
+        }
     };
-    out.send(&LocalMsg::Attr(AttrReply {
-        req,
-        node,
-        attr: attr(&stat, &target),
-    }))
-    .map(Ok)
+    send(
+        out,
+        LocalMsg::Attr(AttrReply {
+            req,
+            node,
+            attr: attr(&stat, &target),
+        }),
+    )
 }
 
 /// Sends the file's bytes in `[offset, offset + length)`, or all of them with `whole`, as DATA
-/// frames of at most [`CHUNK`] bytes. The version sent is the one the bytes were read at, which
-/// differs from READ's when the file changed: the remote compares the two.
+/// frames of at most [`CHUNK`] bytes, at the version they were read at.
 fn read(
     tree: &Tree,
     out: &dyn Transport,
@@ -305,57 +314,39 @@ fn read(
     offset: u64,
     length: u64,
     whole: bool,
-) -> Served {
-    if node == tree.root() || tree.mount_point(node).is_some() {
-        return Ok(Err(io::Error::from_raw_os_error(libc::EISDIR)));
-    }
-    let l = tri!(tree.locate(node));
-    let file = match l.stat.kind {
-        Kind::File => tri!(platform::open_read_at(l.dir.as_fd(), &l.name)),
-        Kind::Dir => return Ok(Err(io::Error::from_raw_os_error(libc::EISDIR))),
-        _ => return Ok(Err(io::Error::from_raw_os_error(libc::EINVAL))),
+) -> Result<(), Fail> {
+    let l = match tree.resolve(node)? {
+        Resolved::Object(l) => l,
+        Resolved::Root(_) | Resolved::MountPoint(_) => return Err(err(libc::EISDIR).into()),
     };
-    let mut result = None;
-    for _ in 0..ATTEMPTS {
-        let before = tri!(platform::fstat(file.as_fd()));
-        tri!(tree.check(node, &before));
-        if before.kind != Kind::File {
-            return Ok(Err(io::Error::from_raw_os_error(libc::EINVAL)));
+    match l.stat.kind {
+        Kind::File => {}
+        Kind::Dir => return Err(err(libc::EISDIR).into()),
+        _ => return Err(err(libc::EINVAL).into()),
+    }
+    let file = platform::open_read_at(l.dir.as_fd(), &l.name)?;
+    let mut buf = Vec::new();
+    let (st, start) = consistent(file.as_fd(), |st| {
+        // The same object as located: the name was not replaced in between.
+        if (st.ino, st.birth) != (l.stat.ino, l.stat.birth) {
+            return Err(err(libc::ESTALE));
         }
-        let (start, end) = if whole {
-            (0, before.size)
+        let start = if whole { 0 } else { offset.min(st.size) };
+        let end = if whole {
+            st.size
         } else {
-            (
-                offset.min(before.size),
-                offset.saturating_add(length).min(before.size),
-            )
+            offset.saturating_add(length).min(st.size)
         };
-        let mut buf = vec![0u8; (end - start) as usize];
-        tri!(file.read_exact_at(&mut buf, start));
-        let after = tri!(platform::fstat(file.as_fd()));
-        if after.version() == before.version() && after.size == before.size {
-            result = Some((before, start, buf));
-            break;
-        }
-    }
-    let Some((st, start, buf)) = result else {
-        return Ok(Err(io::Error::from_raw_os_error(libc::EAGAIN)));
-    };
-    let end = start + buf.len() as u64;
-    let mut pieces = buf.chunks(CHUNK).peekable();
-    if pieces.peek().is_none() {
-        let msg = Data {
-            req: Some(req),
-            node,
-            version: st.version(),
-            offset: start,
-            eof: true,
-            raw: false,
-            bytes: &[],
-        };
-        return out.send(&LocalMsg::Data(msg)).map(Ok);
-    }
+        buf.resize((end - start) as usize, 0);
+        file.read_exact_at(&mut buf, start)?;
+        Ok(start)
+    })?;
     let mut at = start;
+    let pieces: Box<dyn Iterator<Item = &[u8]>> = if buf.is_empty() {
+        Box::new(std::iter::once(&[][..]))
+    } else {
+        Box::new(buf.chunks(CHUNK))
+    };
     for piece in pieces {
         let next = at + piece.len() as u64;
         let msg = Data {
@@ -363,17 +354,18 @@ fn read(
             node,
             version: st.version(),
             offset: at,
-            eof: next == st.size && next == end,
+            eof: next == st.size,
             raw: false,
             bytes: piece,
         };
-        out.send(&LocalMsg::Data(msg))?;
+        send(out, LocalMsg::Data(msg))?;
         at = next;
     }
-    Ok(Ok(()))
+    Ok(())
 }
 
-/// A pool of threads serving requests in parallel (D9: 2 × cores by default).
+/// A pool of threads serving requests in parallel (D9: 2 × cores by default). Dropping it serves
+/// what is queued, then stops the threads.
 pub struct Pool {
     tx: Option<Sender<Request>>,
     threads: Vec<JoinHandle<()>>,
@@ -408,23 +400,14 @@ impl Pool {
             let _ = tx.send(r);
         }
     }
-
-    /// Serves what is queued, then stops the threads.
-    pub fn finish(mut self) {
-        self.stop();
-    }
-
-    fn stop(&mut self) {
-        self.tx = None;
-        for t in self.threads.drain(..) {
-            let _ = t.join();
-        }
-    }
 }
 
 impl Drop for Pool {
     fn drop(&mut self) {
-        self.stop();
+        self.tx = None;
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
     }
 }
 

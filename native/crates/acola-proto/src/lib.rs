@@ -28,3 +28,14 @@ pub use hello::{Agreed, PROTOCOL_VERSION, negotiate};
 pub use message::Message;
 pub use messages::*;
 pub use wire::NodeRef;
+
+/// Lower-case hex: how both sides name a tree id (D24), e.g. the host's `~/.acola/work/<tree id>`.
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes
+        .iter()
+        .fold(String::with_capacity(2 * bytes.len()), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+}

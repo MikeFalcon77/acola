@@ -7,12 +7,11 @@ use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use acola_proto::{Frame, Kind, LocalMsg, Message, NodeRef};
 
-use crate::apply::{Applier, Op};
+use crate::apply::{Applier, Op, OpKind};
 use crate::identity::{Registry, tree_root};
 use crate::node::Tree;
 use crate::platform;
@@ -20,33 +19,23 @@ use crate::serve::{CHUNK, PAGE, Pool, Request, Transport, serve};
 
 // ---- helpers ----
 
-struct TempDir(PathBuf);
+/// A temporary directory under `ACOLA_TEST_DIR`, or the system's.
+struct TempDir(tempfile::TempDir);
 
 impl TempDir {
     fn new() -> TempDir {
-        static N: AtomicU64 = AtomicU64::new(0);
         let base =
             std::env::var_os("ACOLA_TEST_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
-        let mut r = [0u8; 4];
-        platform::random_bytes(&mut r).unwrap();
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let dir = base.join(format!(
-            "acola-test-{}-{n}-{}",
-            std::process::id(),
-            crate::apply::hex(&r)
-        ));
-        fs::create_dir(&dir).unwrap();
-        TempDir(dir.canonicalize().unwrap())
+        TempDir(
+            tempfile::Builder::new()
+                .prefix("acola-test-")
+                .tempdir_in(base)
+                .unwrap(),
+        )
     }
 
     fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        self.0.path()
     }
 }
 
@@ -126,7 +115,6 @@ fn read_all(tree: &Tree, n: NodeRef) -> Result<Vec<u8>, u32> {
         Request::Read {
             req: 7,
             node: n,
-            version: 0,
             offset: 0,
             length: 0,
             whole: true,
@@ -252,11 +240,12 @@ fn open_beneath_without_openat2() {
     fs::create_dir_all(t.path().join("a/b")).unwrap();
     symlink("a", t.path().join("l")).unwrap();
     let root = platform::open_root(t.path()).unwrap();
+    let mount = platform::fstat(root.as_fd()).unwrap().mount;
     let walk = |p: &[&[u8]]| platform::linux::open_beneath_walk(root.as_fd(), p);
     assert!(walk(&[b"a", b"b"]).is_ok());
     assert!(walk(&[b"l", b"b"]).is_err());
-    assert!(platform::open_beneath(root.as_fd(), &[b"l", b"b"]).is_err());
-    assert!(platform::open_beneath(root.as_fd(), &[b"a", b".."]).is_err());
+    assert!(platform::open_beneath(root.as_fd(), mount, &[b"l", b"b"]).is_err());
+    assert!(platform::open_beneath(root.as_fd(), mount, &[b"a", b".."]).is_err());
 }
 
 #[test]
@@ -460,8 +449,9 @@ fn bulk_listing_matches_readdir_and_stat() {
         write(&t.path().join(format!("f{n:04}")), &"y".repeat(n));
     }
     let dir = platform::open_root(t.path()).unwrap();
-    let bulk = platform::list(dir.as_fd()).unwrap();
-    let portable = platform::list_portable(dir.as_fd()).unwrap();
+    let mount = platform::fstat(dir.as_fd()).unwrap().mount;
+    let bulk = platform::list(dir.as_fd(), mount).unwrap();
+    let portable = platform::list_portable(dir.as_fd(), mount).unwrap();
     assert_eq!(bulk.len(), 308);
     for (b, p) in bulk.iter().zip(&portable) {
         let mut p = p.clone();
@@ -481,7 +471,8 @@ fn listing_is_the_same_on_every_platform() {
     let t = TempDir::new();
     sample_tree(t.path());
     let dir = platform::open_root(t.path()).unwrap();
-    let got = canonical(&platform::list(dir.as_fd()).unwrap(), t.path());
+    let mount = platform::fstat(dir.as_fd()).unwrap().mount;
+    let got = canonical(&platform::list(dir.as_fd(), mount).unwrap(), t.path());
     let want = "\
 abs Symlink 755 10 1700000000123456789 - /etc/hosts
 d Dir 755 - 1700000000123456789 - \n\
@@ -580,7 +571,6 @@ fn lookups_attributes_and_reads() {
         Request::Read {
             req: 6,
             node: big_node,
-            version,
             offset: 0,
             length: 0,
             whole: true,
@@ -606,7 +596,6 @@ fn lookups_attributes_and_reads() {
         Request::Read {
             req: 8,
             node: big_node,
-            version,
             offset: 1000,
             length: 5000,
             whole: false,
@@ -621,7 +610,6 @@ fn lookups_attributes_and_reads() {
         Request::Read {
             req: 9,
             node: big_node,
-            version,
             offset: 1 << 40,
             length: 10,
             whole: false,
@@ -647,7 +635,6 @@ fn lookups_attributes_and_reads() {
         Request::Read {
             req: 10,
             node: big_node,
-            version,
             offset: 0,
             length: 0,
             whole: true,
@@ -676,7 +663,6 @@ fn lookups_attributes_and_reads() {
         Request::Read {
             req: 12,
             node: root,
-            version: 0,
             offset: 0,
             length: 1,
             whole: false,
@@ -715,7 +701,6 @@ fn messages_become_requests() {
         Some(Request::Read {
             req: 3,
             node: NodeRef(4),
-            version: 5,
             offset: 6,
             length: 7,
             whole: true
@@ -755,7 +740,7 @@ fn pool_answers_every_request() {
             name: b"nope".to_vec(),
         });
     }
-    pool.finish();
+    drop(pool);
     let frames = rec.take();
     let mut reqs: Vec<u64> = frames
         .iter()
@@ -787,21 +772,25 @@ fn applier(t: &TempDir) -> (Arc<Tree>, Applier) {
 }
 
 fn create(seq: u64, parent: NodeRef, name: &str, obj: u64) -> Op {
-    Op::Create {
+    Op {
         seq,
-        parent,
-        name: name.into(),
-        object: NodeRef(R | obj),
-        mode: 0o755,
+        kind: OpKind::Create {
+            parent,
+            name: name.into(),
+            object: NodeRef(R | obj),
+            mode: 0o755,
+        },
     }
 }
 
 fn close(seq: u64, obj: NodeRef, content: u64, size: u64) -> Op {
-    Op::CloseWrite {
+    Op {
         seq,
-        object: obj,
-        content,
-        size,
+        kind: OpKind::CloseWrite {
+            object: obj,
+            content,
+            size,
+        },
     }
 }
 
@@ -826,13 +815,15 @@ fn output_appears_whole_with_mode_and_time() {
     let root = tree.root();
     a.journal(create(1, root, "out", 1));
     a.journal(close(2, NodeRef(R | 1), 9, 10));
-    a.journal(Op::SetAttr {
+    a.journal(Op {
         seq: 3,
-        object: NodeRef(R | 1),
-        mode: None,
-        size: None,
-        atime: None,
-        mtime: Some(MTIME),
+        kind: OpKind::SetAttr {
+            object: NodeRef(R | 1),
+            mode: None,
+            size: None,
+            atime: None,
+            mtime: Some(MTIME),
+        },
     });
     a.data(9, 0, b"hello");
     assert!(!t.path().join("out").exists(), "partial content visible");
@@ -867,13 +858,15 @@ fn write_then_rename_sends_one_file() {
     let root = tree.root();
     // Data before CLOSE_WRITE, and the journal out of order.
     a.data(5, 0, b"abc");
-    a.journal(Op::Rename {
+    a.journal(Op {
         seq: 3,
-        parent: root,
-        name: b"out.tmp".to_vec(),
-        new_parent: root,
-        new_name: b"out".to_vec(),
-        flags: 0,
+        kind: OpKind::Rename {
+            parent: root,
+            name: b"out.tmp".to_vec(),
+            new_parent: root,
+            new_name: b"out".to_vec(),
+            flags: 0,
+        },
     });
     a.journal(close(2, NodeRef(R | 1), 5, 3));
     assert!(!t.path().join("out.tmp").exists());
@@ -890,10 +883,12 @@ fn removed_before_upload_is_never_written() {
     let root = tree.root();
     a.journal(create(1, root, "tmp", 1));
     a.journal(close(2, NodeRef(R | 1), 5, 3));
-    a.journal(Op::Unlink {
+    a.journal(Op {
         seq: 3,
-        parent: root,
-        name: b"tmp".to_vec(),
+        kind: OpKind::Unlink {
+            parent: root,
+            name: b"tmp".to_vec(),
+        },
     });
     a.data(5, 0, b"abc");
     assert_eq!(a.report().seq, 3);
@@ -930,53 +925,67 @@ fn namespace_operations_apply_in_order() {
     let (tree, mut a) = applier(&t);
     let root = tree.root();
     let ops = vec![
-        Op::Mkdir {
+        Op {
             seq: 1,
-            parent: root,
-            name: b"sub".to_vec(),
-            object: NodeRef(R | 1),
-            mode: 0o750,
+            kind: OpKind::Mkdir {
+                parent: root,
+                name: b"sub".to_vec(),
+                object: NodeRef(R | 1),
+                mode: 0o750,
+            },
         },
         create(2, NodeRef(R | 1), "f", 2),
         close(3, NodeRef(R | 2), 1, 0),
-        Op::Link {
+        Op {
             seq: 4,
-            parent: root,
-            name: b"f-link".to_vec(),
-            object: NodeRef(R | 2),
+            kind: OpKind::Link {
+                parent: root,
+                name: b"f-link".to_vec(),
+                object: NodeRef(R | 2),
+            },
         },
-        Op::Symlink {
+        Op {
             seq: 5,
-            parent: NodeRef(R | 1),
-            name: b"l".to_vec(),
-            object: NodeRef(R | 3),
-            target: b"f".to_vec(),
+            kind: OpKind::Symlink {
+                parent: NodeRef(R | 1),
+                name: b"l".to_vec(),
+                object: NodeRef(R | 3),
+                target: b"f".to_vec(),
+            },
         },
-        Op::Unlink {
+        Op {
             seq: 6,
-            parent: root,
-            name: b"gone".to_vec(),
+            kind: OpKind::Unlink {
+                parent: root,
+                name: b"gone".to_vec(),
+            },
         },
-        Op::Rmdir {
+        Op {
             seq: 7,
-            parent: root,
-            name: b"olddir".to_vec(),
+            kind: OpKind::Rmdir {
+                parent: root,
+                name: b"olddir".to_vec(),
+            },
         },
-        Op::Rename {
+        Op {
             seq: 8,
-            parent: root,
-            name: b"sub".to_vec(),
-            new_parent: root,
-            new_name: b"dir".to_vec(),
-            flags: 0,
+            kind: OpKind::Rename {
+                parent: root,
+                name: b"sub".to_vec(),
+                new_parent: root,
+                new_name: b"dir".to_vec(),
+                flags: 0,
+            },
         },
-        Op::SetAttr {
+        Op {
             seq: 9,
-            object: NodeRef(R | 1),
-            mode: Some(0o700),
-            size: None,
-            atime: None,
-            mtime: None,
+            kind: OpKind::SetAttr {
+                object: NodeRef(R | 1),
+                mode: Some(0o700),
+                size: None,
+                atime: None,
+                mtime: None,
+            },
         },
     ];
     for op in ops.into_iter().rev() {
@@ -1019,13 +1028,15 @@ fn case_collisions_are_reported_with_both_paths() {
     write(&t.path().join("b"), "keep");
     a.journal(create(5, root, "a", 3));
     a.journal(close(6, NodeRef(R | 3), 3, 0));
-    a.journal(Op::Rename {
+    a.journal(Op {
         seq: 7,
-        parent: root,
-        name: b"a".to_vec(),
-        new_parent: root,
-        new_name: b"B".to_vec(),
-        flags: 0,
+        kind: OpKind::Rename {
+            parent: root,
+            name: b"a".to_vec(),
+            new_parent: root,
+            new_name: b"B".to_vec(),
+            flags: 0,
+        },
     });
     let failures = a.finish().to_vec();
     if insensitive {
@@ -1071,12 +1082,14 @@ fn failed_objects_do_not_cascade() {
     write(&t.path().join("x"), "");
     let (tree, mut a) = applier(&t);
     let root = tree.root();
-    a.journal(Op::Mkdir {
+    a.journal(Op {
         seq: 1,
-        parent: root,
-        name: b"x".to_vec(),
-        object: NodeRef(R | 1),
-        mode: 0o755,
+        kind: OpKind::Mkdir {
+            parent: root,
+            name: b"x".to_vec(),
+            object: NodeRef(R | 1),
+            mode: 0o755,
+        },
     });
     a.journal(create(2, NodeRef(R | 1), "f", 2));
     a.journal(close(3, NodeRef(R | 2), 1, 0));

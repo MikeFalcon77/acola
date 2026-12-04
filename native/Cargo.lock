@@ -20,6 +20,7 @@ version = "0.1.0"
 dependencies = [
  "acola-proto",
  "libc",
+ "tempfile",
 ]
 
 [[package]]
@@ -33,6 +34,7 @@ dependencies = [
 name = "acola-remote"
 version = "0.1.0"
 dependencies = [
+ "acola-proto",
  "tempfile",
 ]
 

@@ -1,24 +1,28 @@
 //! macOS: `getattrlistbulk` listings, `O_NOFOLLOW_ANY` opens, `renameatx_np`.
 
-use std::ffi::CString;
+use std::ffi::CStr;
 use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
+use std::path::PathBuf;
 
 use acola_proto::Kind;
 
-use super::{RawEntry, Stat, c_name, cvt, kind_of, ns, openat, rename_flags, valid_name};
+use super::{
+    RawEntry, Stat, c_name, cvt, entry_at, err, kind_of, ns, openat, rename_flags, reopen_dir,
+    retry,
+};
 
 fn from_stat(st: &libc::stat) -> Stat {
     Stat {
         ino: st.st_ino,
         mount: st.st_dev as u32 as u64,
-        kind: kind_of(st.st_mode as u32),
-        mode: st.st_mode as u32 & 0o7777,
+        kind: kind_of(u32::from(st.st_mode)),
+        mode: u32::from(st.st_mode) & 0o7777,
         size: st.st_size as u64,
         mtime: ns(st.st_mtime, st.st_mtime_nsec),
         ctime: ns(st.st_ctime, st.st_ctime_nsec),
-        nlink: st.st_nlink as u32,
+        nlink: u32::from(st.st_nlink),
         birth: Some(ns(st.st_birthtime, st.st_birthtime_nsec)),
     }
 }
@@ -50,26 +54,12 @@ pub fn stat_at(dir: BorrowedFd, name: &[u8]) -> io::Result<Stat> {
     Ok(from_stat(&st))
 }
 
-/// Opens the directory at `path` below `root`, one valid name per component, following no
-/// symlink on the way.
-pub fn open_beneath(root: BorrowedFd, path: &[&[u8]]) -> io::Result<OwnedFd> {
-    let mut joined = Vec::new();
-    for (i, name) in path.iter().enumerate() {
-        if !valid_name(name) {
-            return Err(io::Error::from_raw_os_error(libc::EINVAL));
-        }
-        if i > 0 {
-            joined.push(b'/');
-        }
-        joined.extend_from_slice(name);
-    }
-    if joined.is_empty() {
-        joined.push(b'.');
-    }
-    let p = CString::new(joined).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+/// `path` (its names joined) below `root`, following no symlink anywhere on the way. The
+/// caller checks that the result is on the root's device.
+pub(super) fn open_path(root: BorrowedFd, joined: &CStr, _names: &[&[u8]]) -> io::Result<OwnedFd> {
     openat(
         root,
-        &p,
+        joined,
         libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW_ANY,
         0,
     )
@@ -82,6 +72,9 @@ pub fn rename_at(
     new: &[u8],
     flags: u32,
 ) -> io::Result<()> {
+    if flags & !(rename_flags::NOREPLACE | rename_flags::EXCHANGE) != 0 {
+        return Err(err(libc::EINVAL));
+    }
     let (old, new) = (c_name(old)?, c_name(new)?);
     let mut mac = 0;
     if flags & rename_flags::NOREPLACE != 0 {
@@ -89,9 +82,6 @@ pub fn rename_at(
     }
     if flags & rename_flags::EXCHANGE != 0 {
         mac |= libc::RENAME_SWAP;
-    }
-    if flags & !(rename_flags::NOREPLACE | rename_flags::EXCHANGE) != 0 {
-        return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }
     // SAFETY: valid fds and names.
     cvt(unsafe {
@@ -102,23 +92,24 @@ pub fn rename_at(
             new.as_ptr(),
             mac,
         )
-    })?;
-    Ok(())
+    })
+    .map(drop)
 }
 
 /// Sets the permission bits of `name` in `dir` without following a symlink.
 pub fn set_mode_at(dir: BorrowedFd, name: &[u8], mode: u32) -> io::Result<()> {
     let name = c_name(name)?;
+    let mode = (mode & 0o7777) as libc::mode_t;
     // SAFETY: valid fd and name.
     cvt(unsafe {
         libc::fchmodat(
             dir.as_raw_fd(),
             name.as_ptr(),
-            (mode & 0o7777) as libc::mode_t,
+            mode,
             libc::AT_SYMLINK_NOFOLLOW,
         )
-    })?;
-    Ok(())
+    })
+    .map(drop)
 }
 
 /// The UUID of the volume holding `fd`.
@@ -137,9 +128,18 @@ pub fn volume_id(fd: BorrowedFd) -> io::Result<[u8; 16]> {
         )
     })?;
     // u32 length, then the uuid_t.
-    let mut id = [0u8; 16];
-    id.copy_from_slice(&buf[4..20]);
-    Ok(id)
+    Ok(buf[4..20].try_into().unwrap())
+}
+
+/// Whether names in `dir` differ by case: false on case-insensitive APFS and HFS+.
+pub fn case_sensitive(dir: BorrowedFd) -> bool {
+    // SAFETY: valid fd.
+    unsafe { libc::fpathconf(dir.as_raw_fd(), libc::_PC_CASE_SENSITIVE) != 0 }
+}
+
+/// The client's data directory: `~/Library/Application Support/acola`.
+pub fn data_dir(home: PathBuf) -> PathBuf {
+    home.join("Library/Application Support/acola")
 }
 
 fn attrlist() -> libc::attrlist {
@@ -168,36 +168,29 @@ const COMMON: u32 = libc::ATTR_CMN_RETURNED_ATTRS
 const DIR: u32 = libc::ATTR_DIR_LINKCOUNT | ATTR_DIR_MOUNTSTATUS | libc::ATTR_DIR_DATALENGTH;
 const FILE: u32 = libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_DATALENGTH;
 
-/// Lists `dir` with `getattrlistbulk`, sorted by name.
-pub fn list(dir: BorrowedFd) -> io::Result<Vec<RawEntry>> {
-    let parent = fstat(dir)?;
-    // A fresh open of the directory, so the listing starts at its first entry.
-    let fd = openat(dir, c".", libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+/// Lists `dir`, on device `mount`, with `getattrlistbulk`, sorted by name.
+pub fn list(dir: BorrowedFd, mount: u64) -> io::Result<Vec<RawEntry>> {
+    let fd = reopen_dir(dir)?;
     let mut al = attrlist();
     al.commonattr = COMMON;
     al.dirattr = DIR;
     al.fileattr = FILE;
-    let mut buf = vec![0u64; 32 * 1024];
+    let mut buf = vec![0u64; 8 * 1024];
     let len = buf.len() * 8;
     let mut out = Vec::new();
     loop {
         // SAFETY: valid fd, attrlist and buffer of `len` bytes.
-        let n = unsafe {
-            libc::getattrlistbulk(
-                fd.as_raw_fd(),
-                (&raw mut al).cast(),
-                buf.as_mut_ptr().cast(),
-                len,
-                0,
-            )
-        };
-        if n < 0 {
-            let err = io::Error::last_os_error();
-            if err.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(err);
-        }
+        let n = retry(|| {
+            cvt(unsafe {
+                libc::getattrlistbulk(
+                    fd.as_raw_fd(),
+                    (&raw mut al).cast(),
+                    buf.as_mut_ptr().cast(),
+                    len,
+                    0,
+                )
+            })
+        })?;
         if n == 0 {
             break;
         }
@@ -207,11 +200,9 @@ pub fn list(dir: BorrowedFd) -> io::Result<Vec<RawEntry>> {
         for _ in 0..n {
             let rec_len = u32_at(bytes, off) as usize;
             if rec_len == 0 || off + rec_len > len {
-                return Err(io::Error::from_raw_os_error(libc::EIO));
+                return Err(err(libc::EIO));
             }
-            if let Some(e) = parse(dir, &bytes[off..off + rec_len], parent.mount)? {
-                out.push(e);
-            }
+            out.extend(parse(dir, &bytes[off..off + rec_len], mount)?);
             off += rec_len;
         }
     }
@@ -241,27 +232,18 @@ fn parse(dir: BorrowedFd, rec: &[u8], mount: u64) -> io::Result<Option<RawEntry>
         p += 4;
     }
     if common & libc::ATTR_CMN_NAME == 0 {
-        return Err(io::Error::from_raw_os_error(libc::EIO));
+        return Err(err(libc::EIO));
     }
     let name_off = p + u32_at(rec, p) as i32 as usize;
     let name_len = u32_at(rec, p + 4) as usize;
     let name = rec
         .get(name_off..name_off + name_len.saturating_sub(1))
-        .ok_or_else(|| io::Error::from_raw_os_error(libc::EIO))?
-        .to_vec();
+        .ok_or_else(|| err(libc::EIO))?;
     p += 8;
     let wanted = COMMON & !ATTR_CMN_ERROR;
     if error != 0 || common & wanted != wanted {
         // Attributes the bulk call could not give: one stat for this entry.
-        return match super::stat_at(dir, &name) {
-            Ok(stat) => Ok(Some(RawEntry {
-                mount_point: stat.mount != mount,
-                name,
-                stat,
-            })),
-            Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Ok(None),
-            Err(e) => Err(e),
-        };
+        return entry_at(dir, name, mount);
     }
     let obj = u32_at(rec, p);
     let birth = time_at(rec, p + 4);
@@ -313,13 +295,13 @@ fn parse(dir: BorrowedFd, rec: &[u8], mount: u64) -> io::Result<Option<RawEntry>
         birth: Some(birth),
     };
     Ok(Some(RawEntry {
-        name,
+        name: name.to_vec(),
         stat,
         mount_point,
     }))
 }
 
-/// macOS errno → Linux errno; the numbers up to ERANGE (34) agree.
+/// macOS errno → Linux errno; the numbers up to ERANGE (34) agree but for EAGAIN.
 pub fn to_linux_errno(e: i32) -> u32 {
     let linux = match e {
         1..=10 | 12..=34 => e,

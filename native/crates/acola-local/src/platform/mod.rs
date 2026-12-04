@@ -4,7 +4,9 @@
 use std::ffi::{CStr, CString};
 use std::fs::File;
 use std::io;
-use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 
 use acola_proto::Kind;
 
@@ -51,6 +53,10 @@ pub struct RawEntry {
     pub mount_point: bool,
 }
 
+pub fn err(code: i32) -> io::Error {
+    io::Error::from_raw_os_error(code)
+}
+
 /// Whether `name` is a single component: not empty, `.` or `..`, and without `/` or NUL.
 pub fn valid_name(name: &[u8]) -> bool {
     !name.is_empty()
@@ -60,19 +66,34 @@ pub fn valid_name(name: &[u8]) -> bool {
         && !name.iter().any(|&b| b == b'/' || b == 0)
 }
 
-/// `name` as a C string, refusing anything but a single component.
-pub fn c_name(name: &[u8]) -> io::Result<CString> {
-    if !valid_name(name) {
-        return Err(io::Error::from_raw_os_error(libc::EINVAL));
-    }
-    CString::new(name).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))
+fn cstring(b: &[u8]) -> io::Result<CString> {
+    CString::new(b).map_err(|_| err(libc::EINVAL))
 }
 
-pub(crate) fn cvt(ret: libc::c_int) -> io::Result<libc::c_int> {
-    if ret == -1 {
+/// `name` as a C string, refusing anything but a single component.
+fn c_name(name: &[u8]) -> io::Result<CString> {
+    if !valid_name(name) {
+        return Err(err(libc::EINVAL));
+    }
+    cstring(name)
+}
+
+/// A system call's result: -1 is the error in `errno`.
+pub(crate) fn cvt<T: Copy + PartialEq + From<i8>>(ret: T) -> io::Result<T> {
+    if ret == T::from(-1) {
         Err(io::Error::last_os_error())
     } else {
         Ok(ret)
+    }
+}
+
+/// Runs `f` again while it is interrupted.
+pub(crate) fn retry<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    loop {
+        match f() {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            r => return r,
+        }
     }
 }
 
@@ -99,84 +120,67 @@ fn openat(
     flags: libc::c_int,
     mode: libc::c_uint,
 ) -> io::Result<OwnedFd> {
-    loop {
-        // SAFETY: valid fd and NUL-terminated name; the result is a new descriptor we own.
-        let fd = unsafe {
-            libc::openat(
-                dir.as_raw_fd(),
-                name.as_ptr(),
-                flags | libc::O_CLOEXEC,
-                mode,
-            )
-        };
-        if fd >= 0 {
-            // SAFETY: `fd` was just returned by openat.
-            return Ok(unsafe { OwnedFd::from_raw_fd(fd) });
-        }
-        let err = io::Error::last_os_error();
-        if err.kind() != io::ErrorKind::Interrupted {
-            return Err(err);
-        }
-    }
+    let flags = flags | libc::O_CLOEXEC;
+    // SAFETY: valid fd and NUL-terminated name.
+    let fd = retry(|| cvt(unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, mode) }))?;
+    // SAFETY: `fd` was just returned by openat.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-/// Opens the directory `name` in `dir`, refusing a symlink.
-pub fn open_dir_at(dir: BorrowedFd, name: &[u8]) -> io::Result<OwnedFd> {
-    let name = c_name(name)?;
-    openat(
-        dir,
-        &name,
-        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
-        0,
-    )
+/// The directory open again, at its first entry.
+fn reopen_dir(dir: BorrowedFd) -> io::Result<OwnedFd> {
+    openat(dir, c".", libc::O_RDONLY | libc::O_DIRECTORY, 0)
 }
 
 /// Opens a directory by path, following links: only for the tree root.
-pub fn open_root(path: &std::path::Path) -> io::Result<OwnedFd> {
-    use std::os::unix::ffi::OsStrExt;
-    let p = CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+pub fn open_root(path: &Path) -> io::Result<OwnedFd> {
+    let p = cstring(path.as_os_str().as_bytes())?;
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
     // SAFETY: NUL-terminated path.
-    let fd = cvt(unsafe {
-        libc::open(
-            p.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
-        )
-    })?;
+    let fd = retry(|| cvt(unsafe { libc::open(p.as_ptr(), flags) }))?;
     // SAFETY: `fd` was just returned by open.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
+/// Opens the directory at `path` below `root`, one valid name per component, following no
+/// symlink and crossing no mount: the result is on `mount`, the root's. Returns its attributes.
+pub fn open_beneath(root: BorrowedFd, mount: u64, path: &[&[u8]]) -> io::Result<(OwnedFd, Stat)> {
+    if path.iter().any(|n| !valid_name(n)) {
+        return Err(err(libc::EINVAL));
+    }
+    let fd = if path.is_empty() {
+        reopen_dir(root)?
+    } else {
+        open_path(root, &cstring(&path.join(&b'/'))?, path)?
+    };
+    let stat = fstat(fd.as_fd())?;
+    if stat.mount != mount {
+        return Err(err(libc::EXDEV));
+    }
+    Ok((fd, stat))
+}
+
 /// Opens `name` in `dir` for reading, refusing a symlink; never blocks on a FIFO or device.
 pub fn open_read_at(dir: BorrowedFd, name: &[u8]) -> io::Result<File> {
-    let name = c_name(name)?;
-    let fd = openat(
-        dir,
-        &name,
-        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY,
-        0,
-    )?;
-    Ok(File::from(fd))
+    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY;
+    Ok(File::from(openat(dir, &c_name(name)?, flags, 0)?))
 }
 
 /// Opens `name` in `dir` for writing, refusing a symlink.
 pub fn open_write_at(dir: BorrowedFd, name: &[u8]) -> io::Result<File> {
-    let name = c_name(name)?;
-    let fd = openat(
-        dir,
-        &name,
-        libc::O_WRONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY,
-        0,
-    )?;
-    Ok(File::from(fd))
+    let flags = libc::O_WRONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY;
+    Ok(File::from(openat(dir, &c_name(name)?, flags, 0)?))
 }
 
 /// Creates `name` in `dir`, failing if it exists.
 pub fn create_excl_at(dir: BorrowedFd, name: &[u8], mode: u32) -> io::Result<File> {
-    let name = c_name(name)?;
     let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW;
-    let fd = openat(dir, &name, flags, mode as libc::c_uint)?;
-    Ok(File::from(fd))
+    Ok(File::from(openat(
+        dir,
+        &c_name(name)?,
+        flags,
+        mode as libc::c_uint,
+    )?))
 }
 
 /// The target of the symlink `name` in `dir`.
@@ -185,18 +189,14 @@ pub fn read_link_at(dir: BorrowedFd, name: &[u8]) -> io::Result<Vec<u8>> {
     let mut buf = vec![0u8; 256];
     loop {
         // SAFETY: valid fd, name and buffer of the given length.
-        let n = unsafe {
+        let n = cvt(unsafe {
             libc::readlinkat(
                 dir.as_raw_fd(),
                 name.as_ptr(),
                 buf.as_mut_ptr().cast(),
                 buf.len(),
             )
-        };
-        if n < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let n = n as usize;
+        })? as usize;
         if n < buf.len() {
             buf.truncate(n);
             return Ok(buf);
@@ -205,19 +205,25 @@ pub fn read_link_at(dir: BorrowedFd, name: &[u8]) -> io::Result<Vec<u8>> {
     }
 }
 
+/// The target of `name` if it is a symlink, else empty.
+pub fn target_of(dir: BorrowedFd, name: &[u8], kind: Kind) -> io::Result<Vec<u8>> {
+    if kind == Kind::Symlink {
+        read_link_at(dir, name)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
 pub fn mkdir_at(dir: BorrowedFd, name: &[u8], mode: u32) -> io::Result<()> {
     let name = c_name(name)?;
     // SAFETY: valid fd and name.
-    cvt(unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), mode as libc::mode_t) })?;
-    Ok(())
+    cvt(unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), mode as libc::mode_t) }).map(drop)
 }
 
 pub fn symlink_at(target: &[u8], dir: BorrowedFd, name: &[u8]) -> io::Result<()> {
-    let name = c_name(name)?;
-    let target = CString::new(target).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+    let (name, target) = (c_name(name)?, cstring(target)?);
     // SAFETY: valid fd and NUL-terminated strings.
-    cvt(unsafe { libc::symlinkat(target.as_ptr(), dir.as_raw_fd(), name.as_ptr()) })?;
-    Ok(())
+    cvt(unsafe { libc::symlinkat(target.as_ptr(), dir.as_raw_fd(), name.as_ptr()) }).map(drop)
 }
 
 /// A hard link `new` to `old`; a symlink is linked itself, not followed.
@@ -232,8 +238,8 @@ pub fn link_at(old_dir: BorrowedFd, old: &[u8], new_dir: BorrowedFd, new: &[u8])
             new.as_ptr(),
             0,
         )
-    })?;
-    Ok(())
+    })
+    .map(drop)
 }
 
 /// Removes `name` from `dir`: a directory with `dir_flag`, else any other object.
@@ -241,8 +247,7 @@ pub fn unlink_at(dir: BorrowedFd, name: &[u8], dir_flag: bool) -> io::Result<()>
     let name = c_name(name)?;
     let flags = if dir_flag { libc::AT_REMOVEDIR } else { 0 };
     // SAFETY: valid fd and name.
-    cvt(unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), flags) })?;
-    Ok(())
+    cvt(unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), flags) }).map(drop)
 }
 
 /// `renameat2` flags, by their Linux values (the wire's numbering).
@@ -268,16 +273,8 @@ pub fn set_times_at(
             ts.as_ptr(),
             libc::AT_SYMLINK_NOFOLLOW,
         )
-    })?;
-    Ok(())
-}
-
-/// Sets the times of an open file.
-pub fn set_times(file: &File, atime: Option<i64>, mtime: Option<i64>) -> io::Result<()> {
-    let ts = [timespec(atime), timespec(mtime)];
-    // SAFETY: valid fd and two timespecs.
-    cvt(unsafe { libc::futimens(file.as_raw_fd(), ts.as_ptr()) })?;
-    Ok(())
+    })
+    .map(drop)
 }
 
 fn timespec(t: Option<i64>) -> libc::timespec {
@@ -293,29 +290,31 @@ fn timespec(t: Option<i64>) -> libc::timespec {
     }
 }
 
-/// Sets the permission bits of an open file.
-pub fn set_mode(file: &File, mode: u32) -> io::Result<()> {
-    // SAFETY: valid fd.
-    cvt(unsafe { libc::fchmod(file.as_raw_fd(), (mode & 0o7777) as libc::mode_t) })?;
-    Ok(())
+/// `name` in `dir` as a listing shows it, or None if it is gone. `mount` is the directory's.
+pub fn entry_at(dir: BorrowedFd, name: &[u8], mount: u64) -> io::Result<Option<RawEntry>> {
+    match stat_at(dir, name) {
+        Ok(stat) => Ok(Some(RawEntry {
+            name: name.to_vec(),
+            mount_point: stat.mount != mount,
+            stat,
+        })),
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
-/// Lists `dir` through readdir and one stat per entry: the portable path, and the reference the
-/// bulk listings are tested against.
-pub fn list_portable(dir: BorrowedFd) -> io::Result<Vec<RawEntry>> {
-    let parent = fstat(dir)?;
-    // SAFETY: dup gives a descriptor fdopendir takes over; closedir closes it.
-    let dup = cvt(unsafe { libc::dup(dir.as_raw_fd()) })?;
-    // SAFETY: `dup` is a valid directory descriptor.
-    let d = unsafe { libc::fdopendir(dup) };
+/// Lists `dir` through readdir and one stat per entry, sorted by name: the portable path, and the
+/// reference the bulk listings are tested against. `mount` is the directory's.
+pub fn list_portable(dir: BorrowedFd, mount: u64) -> io::Result<Vec<RawEntry>> {
+    let fd = reopen_dir(dir)?.into_raw_fd();
+    // SAFETY: `fd` is a directory descriptor that fdopendir takes over.
+    let d = unsafe { libc::fdopendir(fd) };
     if d.is_null() {
-        let err = io::Error::last_os_error();
-        // SAFETY: fdopendir failed, so `dup` is still ours.
-        unsafe { libc::close(dup) };
-        return Err(err);
+        let e = io::Error::last_os_error();
+        // SAFETY: fdopendir failed, so `fd` is still ours.
+        drop(unsafe { OwnedFd::from_raw_fd(fd) });
+        return Err(e);
     }
-    // SAFETY: rewind the shared offset so the listing starts at the first entry.
-    unsafe { libc::rewinddir(d) };
     let mut out = Vec::new();
     let result = loop {
         // SAFETY: `d` is an open DIR; readdir's entry lives until the next call.
@@ -324,31 +323,20 @@ pub fn list_portable(dir: BorrowedFd) -> io::Result<Vec<RawEntry>> {
             break Ok(());
         }
         // SAFETY: d_name is NUL-terminated.
-        let name = unsafe { CStr::from_ptr((*ent).d_name.as_ptr()) }
-            .to_bytes()
-            .to_vec();
+        let name = unsafe { CStr::from_ptr((*ent).d_name.as_ptr()) }.to_bytes();
         if name == b"." || name == b".." {
             continue;
         }
-        match stat_at(dir, &name) {
-            Ok(stat) => {
-                let mount_point = stat.mount != parent.mount;
-                out.push(RawEntry {
-                    name,
-                    stat,
-                    mount_point,
-                });
-            }
-            Err(e) if e.raw_os_error() == Some(libc::ENOENT) => {}
+        match entry_at(dir, name, mount) {
+            Ok(e) => out.extend(e),
             Err(e) => break Err(e),
         }
     };
     // SAFETY: `d` is open and closed once.
     unsafe { libc::closedir(d) };
-    result.map(|()| {
-        out.sort_by(|a, b| a.name.cmp(&b.name));
-        out
-    })
+    result?;
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
 }
 
 /// Reads random bytes from the system.
@@ -358,6 +346,6 @@ pub fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
 }
 
 /// The Linux errno for an error of this platform, for the wire (acola-proto: errno is Linux's).
-pub fn linux_errno(err: &io::Error) -> u32 {
-    err.raw_os_error().map_or(5, to_linux_errno)
+pub fn linux_errno(e: &io::Error) -> u32 {
+    to_linux_errno(e.raw_os_error().unwrap_or(libc::EIO))
 }

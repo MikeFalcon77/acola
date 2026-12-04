@@ -8,3 +8,6 @@ repository.workspace = true
 [dependencies]
 acola-proto.workspace = true
 libc.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

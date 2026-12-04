@@ -5,13 +5,13 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::fd::{AsFd, AsRawFd};
+use std::os::fd::AsFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use crate::apply::hex;
 use crate::platform;
+use acola_proto::hex;
 
 /// Files that mark a tree root.
 pub const MARKERS: [&str; 2] = [".acola.toml", ".acola-scratch"];
@@ -68,21 +68,13 @@ impl Registry {
                 .map(PathBuf::from)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))
         };
-        if cfg!(target_os = "macos") {
-            return Ok(home()?.join("Library/Application Support/acola"));
-        }
-        match std::env::var_os("XDG_DATA_HOME").filter(|d| Path::new(d).is_absolute()) {
-            Some(d) => Ok(PathBuf::from(d).join("acola")),
-            None => Ok(home()?.join(".local/share/acola")),
-        }
+        Ok(platform::data_dir(home()?))
     }
 
     /// The tree rooted at `root`: its entry, found by (volume id, file id), taken over by path
     /// from an entry whose own root is gone, or new. Records the path and `now`.
     pub fn identify(&self, root: &Path, now: u64) -> io::Result<TreeEntry> {
-        let fd = platform::open_root(root)?;
-        let volume = platform::volume_id(fd.as_fd())?;
-        let file_id = platform::fstat(fd.as_fd())?.ino;
+        let (volume, file_id) = root_key(root)?;
         self.update(|entries| {
             let found = entries
                 .iter()
@@ -114,9 +106,7 @@ impl Registry {
 
     /// Removes the entry of the tree rooted at `root`, if there is one.
     pub fn forget(&self, root: &Path) -> io::Result<Option<TreeEntry>> {
-        let fd = platform::open_root(root)?;
-        let volume = platform::volume_id(fd.as_fd())?;
-        let file_id = platform::fstat(fd.as_fd())?.ino;
+        let (volume, file_id) = root_key(root)?;
         self.update(|entries| {
             let i = entries
                 .iter()
@@ -141,7 +131,7 @@ impl Registry {
             .write(true)
             .mode(0o600)
             .open(self.dir.join("trees.lock"))?;
-        flock(&f)?;
+        f.lock()?;
         Ok(f)
     }
 
@@ -206,29 +196,20 @@ impl Registry {
     }
 }
 
-fn flock(f: &File) -> io::Result<()> {
-    loop {
-        // SAFETY: valid fd.
-        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } == 0 {
-            return Ok(());
-        }
-        let e = io::Error::last_os_error();
-        if e.kind() != io::ErrorKind::Interrupted {
-            return Err(e);
-        }
-    }
+/// A root's (volume id, file id).
+fn root_key(root: &Path) -> io::Result<([u8; 16], u64)> {
+    let fd = platform::open_root(root)?;
+    Ok((
+        platform::volume_id(fd.as_fd())?,
+        platform::fstat(fd.as_fd())?.ino,
+    ))
 }
 
 /// Whether the entry's root is no longer at its path: the path holds another directory or
 /// nothing. A root moved elsewhere on its volume cannot be found by file id without privileges,
 /// so it counts as gone too.
 fn root_gone(e: &TreeEntry) -> bool {
-    let Ok(fd) = platform::open_root(&e.path) else {
-        return true;
-    };
-    let same = platform::volume_id(fd.as_fd()).is_ok_and(|v| v == e.volume)
-        && platform::fstat(fd.as_fd()).is_ok_and(|s| s.ino == e.file_id);
-    !same
+    root_key(&e.path).map_or(true, |k| k != (e.volume, e.file_id))
 }
 
 fn parse(line: &str) -> Option<TreeEntry> {

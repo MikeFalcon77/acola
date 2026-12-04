@@ -472,7 +472,9 @@ Scheduling:
   then drops it, and later WDATA for it is ignored. APPLIED's sequence is the last operation
   applied with no earlier file still waiting for content.
 - A case collision is found when a create or rename meets EEXIST, or a rename's target exists:
-  another entry of the directory with the same file id under another name. Both paths are
+  another entry of the directory with the same file id under another name. Only a volume that
+  ignores case is checked (`_PC_CASE_SENSITIVE` on macOS); Linux file systems are taken to be
+  case-sensitive; a case-folding directory there [?] task 10.2. Both paths are
   reported, and objects whose creation failed are skipped without further errors.
 - [v] (`acola-local` tests, 2026-12-04, case-insensitive APFS and a case-sensitive APFS volume
   from a disk image on the Intel Mac client, XFS and tmpfs on the many-core host): an output
@@ -757,8 +759,9 @@ predictor and applier are the same code everywhere:
 - No Watchman: acola does not depend on an external watcher daemon, even where one runs.
 - Rejected: one portable stat-scan of the whole tree at every start. It costs a full local walk
   before the first compile (1M entries: seconds), which D2 rules out.
-- Mount points: `ATTR_DIR_MOUNTSTATUS` on macOS; on Linux `STATX_ATTR_MOUNT_ROOT` or a mount id
-  (`STATX_MNT_ID`) other than the directory's, which also catches bind mounts of the same device.
+- Mount points: `ATTR_DIR_MOUNTSTATUS` or another device on macOS; on Linux a mount id
+  (`STATX_MNT_ID`, 5.8+; the device before) other than the directory's, which also catches bind
+  mounts of the same device.
 - Errors go on the wire with Linux's errno numbers; the macOS layer maps its own.
 - [v] Listings (`acola-local` tests, 2026-12-04): `getattrlistbulk` on APFS (case-insensitive and
   case-sensitive) and `getdents64` + `statx` on XFS and tmpfs on the many-core host give the same
