@@ -100,7 +100,7 @@ a task here starts when its environment exists, which the user provides.
 | Apple Silicon Mac, modern Intel machine | native-protocol 11.1, 11.2; persistent-mode 6.1; tool-integration 5.3 |
 | A build host with an open port | native-protocol 11.3; persistent-mode 6.2 |
 | A LAN host | native-protocol 11.4 |
-| A many-core host | native-protocol 11.5; server-mode 6.1; tool-integration 5.1 |
+| A many-core host | native-protocol 11.5; server-mode 6.1; tool-integration 5.1, 5.4 |
 | FreeBSD and macOS build hosts | native-protocol 11.6; persistent-mode 6.3; server-mode 6.2, 6.3; tool-integration 5.2; build-environments 5.2 |
 | A KubeVirt VM | native-protocol 11.8 |
 | A host with root and Linux 6.14+ | native-protocol 11.9, 11.10 |

@@ -39,3 +39,4 @@ to builder; group 5 repeats them elsewhere and blocks no step.
 - [ ] 5.1 FreeBSD `buildworld` from a Linux host through `make.py`, on a many-core host; verify it succeeds and record its time against a direct build
 - [ ] 5.2 On a FreeBSD build host: `make buildworld buildkernel` natively, and `installworld` with `-DNO_ROOT` into a staging root; verify the "FreeBSD builds" requirement there
 - [ ] 5.3 From an Apple Silicon Mac and a modern Intel machine: task 3.4's gate and task 4.2's kernel build
+- [ ] 5.4 On the many-core test host, without root: the type of the file system holding the user's home and whether it offers fscrypt; on a host whose file system has `encrypt` on (builder once root runs `tune2fs -O encrypt`), the cost of encrypted against plain scratch on a Cargo build of `native/examples/cargo` (counter: wall time); record both in design.md T10 with [v]
