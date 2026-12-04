@@ -52,7 +52,8 @@ Link: an SR-IOV VF on each VM, through one port of a Mellanox (mlx5) NIC; ping 0
 | Jellyfin | .NET SDK 11 | 9.1–9.8 s | — | — |
 | Linux 7.3.7 | `defconfig` | about 105 s | — | — |
 | Linux 7.3.7 | `allmodconfig` | — | — | — |
-| FreeBSD CURRENT | `buildworld`, `buildkernel` through `make.py` | — | — | — |
+| FreeBSD CURRENT | `buildworld` (userland) through `make.py` | — | — | — |
+| FreeBSD CURRENT | `buildkernel` (GENERIC) through `make.py` | — | — | — |
 | Bun | Zig, CMake | — (not in apt) | — | — |
 
 ## Mac → builder VM
