@@ -17,11 +17,12 @@ context: |
   execution-plan.md): the project requirements with the comparison of existing tools, and the
   order of work across changes. They are not specs.
   Test host: ssh alias "builder" (Ubuntu 22.04, kernel 6.8, 2 CPUs, 121 ms round trip, ~6 MB/s).
-  Second test host (since 2026-12-04): a many-core host (RHEL CoreOS 9, kernel 5.14, 2 × 24
-  cores, 96 threads, 2 NUMA nodes, 251 GB RAM, 112 ms round trip; no sshfs), reached with a key
-  from the local ssh configuration;
-  user-space tooling may be installed there, never with root. Native development and the smoke
-  suite run there; comparisons with sshfs/ stay on builder.
+  Two many-core hosts (since 2026-12-04; RHEL CoreOS 9, kernel 5.14, 2 × 24 cores, 96 threads,
+  2 NUMA nodes, ~110 ms round trip, no sshfs), reached with a key from the local ssh
+  configuration; user-space tooling may be installed there, never with root. The development
+  host (187 GB RAM) runs native development and the smoke suite; the performance host (251 GB
+  RAM) runs performance tests, also from client and builder VMs on it. Comparisons with sshfs/
+  stay on builder.
   Never install packages on build hosts; ask the user.
   Hardware profiles: modern machines (Apple Silicon Macs, modern Intel machines) and older ones,
   like the development Mac (2020 Intel MacBook, Core i5-1038NG7): every feature works on both,
