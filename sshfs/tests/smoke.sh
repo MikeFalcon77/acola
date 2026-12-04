@@ -1,9 +1,9 @@
 #!/bin/sh
-# smoke.sh HOST: run rbuild's checks against HOST (needs gcc, make, go there).
+# smoke.sh HOST: run acola's checks against HOST (needs gcc, make, go there).
 set -u
 host=${1:?usage: smoke.sh HOST}
 top=$(cd "$(dirname "$0")/.." && pwd)
-rb=$top/rbuild
+rb=$top/acola
 ex=$top/examples
 fails=0
 
@@ -32,7 +32,7 @@ check "build stdout does not corrupt SFTP" test "$out" = END
 run hello-c "$host" sleep 6 2>/dev/null &
 sleep 4
 id=$(cd "$ex/hello-c" && "$rb" --id)
-seen=$(ssh "$host" "grep -c ' fuse.sshfs ' /proc/self/mountinfo; ls -A ~/.rbuild/work/$id/src | wc -l")
+seen=$(ssh "$host" "grep -c ' fuse.sshfs ' /proc/self/mountinfo; ls -A ~/.acola/work/$id/src | wc -l")
 wait
 check "mount invisible outside the namespace" test "$(echo $seen)" = "0 0"
 
@@ -47,7 +47,7 @@ rm -f "$ex/scratch-c/.log"
 run hello-go "$host" go build -o bin/hello . 2>/dev/null
 check "Go build" sh -c "file '$ex/hello-go/bin/hello' | grep -q 'ELF 64-bit'"
 
-has() { ssh "$host" "[ ! -r ~/.rbuild/env ] || . ~/.rbuild/env; command -v $1" >/dev/null 2>&1; }
+has() { ssh "$host" "[ ! -r ~/.acola/env ] || . ~/.acola/env; command -v $1" >/dev/null 2>&1; }
 
 for lang in rust:cargo java:mvn; do
 	dir=hello-${lang%%:*}

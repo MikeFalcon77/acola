@@ -6,7 +6,7 @@ Numbers marked "est." are estimates to be replaced by measurements.
 ## Context
 
 Builds run with the host's tools (native-protocol). Hosts are Unix with FUSE, Linux first
-(native-protocol D23), and rbuild needs no root there (project-requirements P4). Tool presets
+(native-protocol D23), and acola needs no root there (project-requirements P4). Tool presets
 (tool-integration T3) know what each tool needs. This change gives builds the tools they need,
 including for other targets, without root.
 
@@ -34,11 +34,11 @@ targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-freebsd"]
 RUSTFLAGS = "-C target-cpu=x86-64-v2"
 ```
 
-- rbuild resolves the declaration on the host (image digest, package versions, toolchain
+- acola resolves the declaration on the host (image digest, package versions, toolchain
   versions) into an environment id, the hash of the resolved list, and installs it once into the
   store (E6). Later builds with the same declaration reuse it.
-- The resolution is written to `.rbuild.lock` in the tree (it comes back as a result), so the next
-  build and other hosts install the same versions. `rbuild env update` resolves again.
+- The resolution is written to `.acola.lock` in the tree (it comes back as a result), so the next
+  build and other hosts install the same versions. `acola env update` resolves again.
 - The build runs with the environment's PATH and variables, and with an image base, inside the
   image's root file system with the tree mounted.
 - Environments are per host and tree setting: `[hosts.<name>.env]` overrides `[env]` for one host.
@@ -54,7 +54,7 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 | `targets` | E5 | E5 | E5 |
 
 - The same `[env]` works on every host whose providers can satisfy it. Before the build starts,
-  rbuild names each item a host cannot provide and the host setting that would ("packages need
+  acola names each item a host cannot provide and the host setting that would ("packages need
   `base = image:...`, which this FreeBSD host cannot run; use pkgsrc or ask the administrator to
   install: ...").
 - pkgsrc is the portable choice for OS packages without root: it bootstraps unprivileged into a
@@ -77,7 +77,7 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 
 ### E4. Toolchains as the agent's user
 
-- Installers built into rbuild fetch official releases and check them against upstream checksums
+- Installers built into acola fetch official releases and check them against upstream checksums
   or signatures: rustup (with components and targets), Go, Zig, Node, Bun, a JDK (Eclipse Temurin),
   Maven, Gradle, CMake, Ninja, cross GCC toolchains (Bootlin's for Linux targets), the .NET SDK
   (Microsoft's `dotnet-install` channels, checked against the release's SHA-512 list), Python
@@ -86,7 +86,7 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
   where one exists [?], else built from source), the Android SDK command-line tools, and the
   checkers and scanners of tool-integration T9 (golangci-lint, govulncheck, staticcheck, Trivy,
   Grype, Semgrep, gitleaks, ShellCheck, pip-audit, Bandit, SwiftLint) [?] task 3.1.
-- `rust@1.83` pins a version; `rust@stable` resolves at `rbuild env update`.
+- `rust@1.83` pins a version; `rust@stable` resolves at `acola env update`.
 - Toolchains are installed into the store, never into `~/.cargo` or `~/go`, so they do not clash
   with what the user installed on the host by hand.
 
@@ -94,12 +94,12 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 
 `targets` adds, per tool in the tree (tool-integration T3), what building for that target needs:
 
-| Tool | What rbuild sets up |
+| Tool | What acola sets up |
 |---|---|
 | Rust | `rustup target add`; a linker per target: Zig (`zig cc -target`) for Linux, musl and FreeBSD targets, or a cross GCC; `CARGO_TARGET_<TRIPLE>_LINKER` |
 | Go | nothing for pure Go (`GOOS`, `GOARCH`); for cgo, `CC` as `zig cc -target` |
-| C/C++ with CMake | a toolchain file per target, `$RBUILD_ENV/cmake/<target>.cmake`, passed as `CMAKE_TOOLCHAIN_FILE` when the user asks for that target |
-| C/C++ with Make | `CC`, `CXX`, `AR`, `RANLIB` and `CROSS_COMPILE` for the target in `$RBUILD_ENV/targets/<target>.env` |
+| C/C++ with CMake | a toolchain file per target, `$ACOLA_ENV/cmake/<target>.cmake`, passed as `CMAKE_TOOLCHAIN_FILE` when the user asks for that target |
+| C/C++ with Make | `CC`, `CXX`, `AR`, `RANLIB` and `CROSS_COMPILE` for the target in `$ACOLA_ENV/targets/<target>.env` |
 | Linux kernel | `ARCH` and `CROSS_COMPILE` from a cross GCC, or `LLVM=1` with clang from the environment |
 | FreeBSD src | LLVM tools for `tools/build/make.py` (`--cross-bindir`) |
 | Maven, Gradle | nothing: the JVM is the target |
@@ -113,17 +113,17 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 
 - Sysroots: Zig carries its own libc headers for glibc and musl targets; a Debian image provides
   others as multiarch packages (`libssl-dev:arm64`).
-- `rbuild --target aarch64-unknown-linux-gnu -- cargo build` sets the target's variables for one
+- `acola --target aarch64-unknown-linux-gnu -- cargo build` sets the target's variables for one
   build; the tools' own flags (`--target`, `-DCMAKE_TOOLCHAIN_FILE`) work as usual.
 
 ### E6. The store
 
-- `~/.rbuild/env/` of the agent's user: images, package layers and toolchains by content id, and
+- `~/.acola/env/` of the agent's user: images, package layers and toolchains by content id, and
   environments as manifests that point at them. Files are read-only once installed. Two
   environments that share a toolchain share its files.
 - An install runs once per environment id; concurrent builds wait for it. A failed install leaves
   nothing that a later build would use.
-- Unused environments are removed after 30 days (est.); `rbuild env gc HOST` removes them now.
+- Unused environments are removed after 30 days (est.); `acola env gc HOST` removes them now.
   Size counts against the host's limits on servers (server-mode D3).
 - Persistent mode keeps a session's environment mounted between builds.
 
@@ -131,7 +131,7 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 
 - In one-shot and persistent modes, the agent's user is the user's own account on the host:
   environments are installed as that user.
-- On a server, the server installs environments into its store (`~/.rbuild/server/env/`),
+- On a server, the server installs environments into its store (`~/.acola/server/env/`),
   mounted read-only into every client's sessions. A client's declaration resolves to the same
   environment id as another client's identical one, so they share it: environments hold public
   software only, never tree content. The installer runs in a session holder of its own, never
@@ -139,11 +139,11 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 
 ### E8. Easy to use
 
-- `rbuild env add <item>` (`rust`, `go`, `zig`, `node@22`, `target aarch64-linux`, `package
-  libssl-dev`) edits `.rbuild.toml`; `rbuild env show HOST` prints the resolved environment and
-  whether it is installed; `rbuild env install HOST` installs ahead of a build.
+- `acola env add <item>` (`rust`, `go`, `zig`, `node@22`, `target aarch64-linux`, `package
+  libssl-dev`) edits `.acola.toml`; `acola env show HOST` prints the resolved environment and
+  whether it is installed; `acola env install HOST` installs ahead of a build.
 - `native/examples/cross/` has one project per tool and target pair (Rust, Go with cgo, C with
-  CMake, C with Make, the Linux kernel for arm64, a FreeBSD kernel), each with its `.rbuild.toml`
+  CMake, C with Make, the Linux kernel for arm64, a FreeBSD kernel), each with its `.acola.toml`
   and the one command that builds it.
 
 ## Risks / Trade-offs
@@ -153,7 +153,7 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 - [Unprivileged user namespaces restricted (Ubuntu 24.04's AppArmor default)] → the same check and
   message as for the tree mount (project-requirements, platform-support).
 - [Supply chain: images, packages and toolchains from the internet] → digests and checksums
-  verified, versions pinned in `.rbuild.lock`, installs never as root.
+  verified, versions pinned in `.acola.lock`, installs never as root.
 - [Disk use] → shared content, garbage collection, server limits.
 - [pkgsrc builds from source] → slow first installs; shared by every tree of the user.
 

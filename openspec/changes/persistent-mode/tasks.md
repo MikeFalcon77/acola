@@ -7,19 +7,19 @@ development Mac to builder; group 6 repeats them in other environments and block
 
 - [ ] 1.1 On builder, from the development Mac (modern machines: task 6.1), measure one-shot costs per build (session open, agent start and mount, first flight) and FUSE requests per build for each corpus project, and the gain of a warm build daemon for a JVM build (tool and project chosen with the user); verify each number is recorded with [v] in design.md, "What persistent mode saves"
 - [ ] 1.2 In a persistent session on builder, edit a source file locally between two builds with a kept tool daemon: Gradle with file-system watching, Bazel with `--watchfs`, `tsc --watch`, and a plain inotify watcher; verify for each whether the second build saw the edit, record the results in design.md D3 [v], and set D4's default for `keep_processes`
-- [ ] 1.3 On builder, without changing anything: logind's `KillUserProcesses` and linger for the user, whether `/run/user/$UID` survives the end of the last ssh session, whether `ssh -L` forwards to a Unix socket under `~/.rbuild/run/`, and whether `/proc/pressure/memory` exists; verify each is recorded with [v] in design.md D1, D4 and D6
+- [ ] 1.3 On builder, without changing anything: logind's `KillUserProcesses` and linger for the user, whether `/run/user/$UID` survives the end of the last ssh session, whether `ssh -L` forwards to a Unix socket under `~/.acola/run/`, and whether `/proc/pressure/memory` exists; verify each is recorded with [v] in design.md D1, D4 and D6
 
 ## 2. Local daemon and client
 
-- [ ] 2.1 `rbuild --daemon`: per-user socket in a 0700 directory, peer uid check, start on demand under a lock, version exchange and replacement of an older daemon; verify with tests that another uid is refused, that two clients starting at once leave one daemon, and that a newer client replaces an older daemon after its running build ends
+- [ ] 2.1 `acola --daemon`: per-user socket in a 0700 directory, peer uid check, start on demand under a lock, version exchange and replacement of an older daemon; verify with tests that another uid is refused, that two clients starting at once leave one daemon, and that a newer client replaces an older daemon after its running build ends
 - [ ] 2.2 Thin client: command, arguments, environment, working directory, output streams, signals, exit codes (128 plus the signal); verify the local-daemon "Thin client" scenarios, and native-protocol's remote-build scenarios run through the daemon
 - [ ] 2.3 Command forms (design.md D10) and the one-line fallback to one-shot when the daemon cannot start; verify each local-daemon "Command forms" scenario, and that `--mode persistent` exits with an error when the daemon cannot start
-- [ ] 2.4 Watchers: FSEvents with `FSEventStreamFlushSync` at RUN on macOS; inotify on Linux, with a scan when watches run out or the queue overflows; verify that a file saved 1 ms before `rbuild CMD` is read by the build in 1000 of 1000 runs, on macOS and on Linux
-- [ ] 2.5 `rbuild --status` and `rbuild --end [--all]`; verify the "Status and end" scenario
+- [ ] 2.4 Watchers: FSEvents with `FSEventStreamFlushSync` at RUN on macOS; inotify on Linux, with a scan when watches run out or the queue overflows; verify that a file saved 1 ms before `acola CMD` is read by the build in 1000 of 1000 runs, on macOS and on Linux
+- [ ] 2.5 `acola --status` and `acola --end [--all]`; verify the "Status and end" scenario
 
 ## 3. Persistent remote sessions
 
-- [ ] 3.1 The agent's persistent mode: one agent per user, control socket under `~/.rbuild/run/`, session holders with their namespaces, mount and state; verify the "Second build" scenario with `--stats` (no ssh session, no mount, no content requests for unchanged files)
+- [ ] 3.1 The agent's persistent mode: one agent per user, control socket under `~/.acola/run/`, session holders with their namespaces, mount and state; verify the "Second build" scenario with `--stats` (no ssh session, no mount, no content requests for unchanged files)
 - [ ] 3.2 RUN, SIGNAL, IO and EXIT with build ids, IO in the demand classes; verify the "Two terminals" scenario, and that a build's output is not delayed by a push running at the same time (demand round trip within the idle RTT plus 20 ms)
 - [ ] 3.3 The barrier at RUN (design.md D3), kernel caches included, and validation after a watcher gap; verify task 2.4's test against the build's own `stat` and `cat`, and the "Edits while the daemon was down" scenario
 - [ ] 3.4 `keep_processes`: kept processes in the session's PID namespace, killed at session end; with it off, one PID namespace per build; verify both scenarios of "Processes left by a build"
@@ -29,7 +29,7 @@ development Mac to builder; group 6 repeats them in other environments and block
 
 ## 4. Connections
 
-- [ ] 4.1 Persistent ssh connection: `rbuild-agent --attach` with descriptor hand-off, ATTACH with replay, reconnect on network change and with backoff, session tokens in the daemon's state file; verify the "ssh killed during a build" and "Laptop asleep" scenarios, and that a restarted daemon reattaches to a running build
+- [ ] 4.1 Persistent ssh connection: `acola-agent --attach` with descriptor hand-off, ATTACH with replay, reconnect on network change and with backoff, session tokens in the daemon's state file; verify the "ssh killed during a build" and "Laptop asleep" scenarios, and that a restarted daemon reattaches to a running build
 - [ ] 4.2 ssh forwarding of the agent socket to a detached agent; verify the "ssh forwarding" scenario and the native smoke suite through it
 - [ ] 4.3 The persistent agent as native-protocol's listener (D17), and direct reconnects; verify the "Direct reconnect" scenario through an ssh-forwarded port to builder (an open port: task 6.2)
 - [ ] 4.4 One connection per host for all sessions, sessions taking turns within a class; verify the "Two trees" scenario on builder
@@ -38,7 +38,7 @@ development Mac to builder; group 6 repeats them in other environments and block
 ## 5. Statistics, metrics and gate
 
 - [ ] 5.1 `--stats` additions and daemon metrics (design.md D12); verify the project-requirements "Build through the daemon" scenario, and project-requirements task 1.3 for the daemon
-- [ ] 5.2 Gate, from the development Mac on builder, for each corpus project: edit one source file and rebuild, 5 times in persistent mode and 5 times one-shot (counters: wall time and bytes sent); persistent mode must be faster on every project, and `rbuild true` in a warm session must finish within one round trip plus 100 ms. Verify that project-requirements tasks 1.1 and 1.2 pass with persistent mode, and record the tables and the chosen defaults in design.md
+- [ ] 5.2 Gate, from the development Mac on builder, for each corpus project: edit one source file and rebuild, 5 times in persistent mode and 5 times one-shot (counters: wall time and bytes sent); persistent mode must be faster on every project, and `acola true` in a warm session must finish within one round trip plus 100 ms. Verify that project-requirements tasks 1.1 and 1.2 pass with persistent mode, and record the tables and the chosen defaults in design.md
 
 ## 6. Later environments (no step waits for these)
 

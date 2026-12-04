@@ -5,8 +5,8 @@ Numbers marked "est." are estimates to be replaced by measurements.
 
 ## Context
 
-This change follows server-mode: every server in a fleet runs `rbuild-server`. Clients
-(rbuild or the persistent-mode daemon) reach servers as in that change. What is missing is a place
+This change follows server-mode: every server in a fleet runs `acola-server`. Clients
+(acola or the persistent-mode daemon) reach servers as in that change. What is missing is a place
 that knows the fleet: which servers exist, which keys they have, how loaded they are, and which
 one holds a tree's warm session.
 
@@ -15,36 +15,36 @@ one holds a tree's warm session.
 Goals: pick a server per session by constraints, affinity and load; register servers securely, by
 key; keep building when the coordinator is down; keep the coordinator off the data path.
 
-Non-goals: splitting one build across servers; scheduling jobs other than rbuild sessions; a
+Non-goals: splitting one build across servers; scheduling jobs other than acola sessions; a
 standby coordinator (a later change).
 
 ## Decisions
 
 ### D1. Roles
 
-- Coordinator: `rbuild-coordinator`, one per fleet. It holds the registry (servers, keys, labels),
+- Coordinator: `acola-coordinator`, one per fleet. It holds the registry (servers, keys, labels),
   the client list, live load, and an audit log.
-- Servers: `rbuild-server` instances joined to the coordinator.
-- Clients: rbuild or the daemon, with `host = "@fleet"` (or `@fleet/<pool>`), and the coordinator's
+- Servers: `acola-server` instances joined to the coordinator.
+- Clients: acola or the daemon, with `host = "@fleet"` (or `@fleet/<pool>`), and the coordinator's
   address and public key in their configuration.
 
 ### D2. Keys and registration
 
 - Every component makes its own Ed25519 key, and only public keys are exchanged:
-  `rbuild-coordinator init` and `rbuild-server init` make and print theirs; clients use
-  `rbuild --key-gen` (server-mode D4).
-- An operator adds a server by key: `rbuild-coordinator server add NAME --key PUBKEY
+  `acola-coordinator init` and `acola-server init` make and print theirs; clients use
+  `acola --key-gen` (server-mode D4).
+- An operator adds a server by key: `acola-coordinator server add NAME --key PUBKEY
   [--label k=v]…`.
-- The server joins with the coordinator's key: `rbuild-server join ADDRESS --coordinator-key
+- The server joins with the coordinator's key: `acola-server join ADDRESS --coordinator-key
   PUBKEY`. Both sides present self-signed certificates in TLS 1.3, and each checks the other's key
   against the one it was given. There is no CA and no shared secret.
 - A key the coordinator does not know is refused during the handshake and counted. Nothing is
   stored for it: no pending list that strangers could fill.
 - Rotation: the server makes a second key, the operator adds it, the server switches to it, and
   the operator removes the old one.
-- Removal: `rbuild-coordinator server remove NAME` closes the server's connection at once. The
+- Removal: `acola-coordinator server remove NAME` closes the server's connection at once. The
   server is no longer picked, and no ticket names it any more.
-- Clients are managed on the coordinator (`rbuild-coordinator client add NAME --key …`), which
+- Clients are managed on the coordinator (`acola-coordinator client add NAME --key …`), which
   pushes the list to every server. Servers use it for TLS checks and to name ssh clients
   (server-mode D4), so a client added once can use every server.
 - The audit log records each addition, removal and rotation, with the time and the operator's
@@ -79,7 +79,7 @@ standby coordinator (a later change).
      trip the client reported for that server before.
   4. Reservation: the chosen server's slot counts as taken until the server reports the session or
      the ticket expires, so concurrent requests spread over the fleet.
-- `rbuild --fleet-explain` prints the candidates and why one won.
+- `acola --fleet-explain` prints the candidates and why one won.
 - A persistent session stays on its server. The daemon asks the coordinator again only when that
   server is gone, draining, or removed.
 
@@ -126,23 +126,23 @@ standby coordinator (a later change).
 
 | Metric | Type | Labels |
 |---|---|---|
-| `rbuild_coordinator_servers` | gauge | state (healthy, unhealthy, draining) |
-| `rbuild_coordinator_server_free_slots` | gauge | server |
-| `rbuild_coordinator_server_queued_builds` | gauge | server |
-| `rbuild_coordinator_server_clock_offset_seconds` | gauge | server |
-| `rbuild_coordinator_heartbeat_age_seconds` | gauge | server |
-| `rbuild_coordinator_selections_total` | counter | result (ok, no_match, no_capacity) |
-| `rbuild_coordinator_selection_duration_seconds` | histogram | |
-| `rbuild_coordinator_affinity_total` | counter | outcome (warm, cache, none) |
-| `rbuild_coordinator_tickets_issued_total` | counter | |
-| `rbuild_coordinator_tickets_refused_total` | counter | reason, as reported by servers |
-| `rbuild_coordinator_registry_changes_total` | counter | action (add, remove, rotate) |
-| `rbuild_coordinator_auth_failures_total` | counter | peer (server, client) |
-| `rbuild_build_info` | gauge | version, protocol |
+| `acola_coordinator_servers` | gauge | state (healthy, unhealthy, draining) |
+| `acola_coordinator_server_free_slots` | gauge | server |
+| `acola_coordinator_server_queued_builds` | gauge | server |
+| `acola_coordinator_server_clock_offset_seconds` | gauge | server |
+| `acola_coordinator_heartbeat_age_seconds` | gauge | server |
+| `acola_coordinator_selections_total` | counter | result (ok, no_match, no_capacity) |
+| `acola_coordinator_selection_duration_seconds` | histogram | |
+| `acola_coordinator_affinity_total` | counter | outcome (warm, cache, none) |
+| `acola_coordinator_tickets_issued_total` | counter | |
+| `acola_coordinator_tickets_refused_total` | counter | reason, as reported by servers |
+| `acola_coordinator_registry_changes_total` | counter | action (add, remove, rotate) |
+| `acola_coordinator_auth_failures_total` | counter | peer (server, client) |
+| `acola_build_info` | gauge | version, protocol |
 
 - `server` labels grow with the fleet, which the operator sets (project-requirements, "Bounded
   series").
-- Servers add `rbuild_server_coordinator_connected` and `rbuild_server_tickets_refused_total{reason}`.
+- Servers add `acola_server_coordinator_connected` and `acola_server_tickets_refused_total{reason}`.
 
 ### D9. Security
 

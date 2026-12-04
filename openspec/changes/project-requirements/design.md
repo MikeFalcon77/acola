@@ -4,7 +4,7 @@ Marks: **[v]** checked, with how and when; **[?]** still to check, with the task
 
 ## Context
 
-rbuild runs a build on a remote Unix host with FUSE (Linux first) against a source tree on the local machine. The tree is
+acola runs a build on a remote Unix host with FUSE (Linux first) against a source tree on the local machine. The tree is
 not copied to the host's disk: the build sees it through a filesystem served over the connection,
 and its outputs come back into the local tree. The prototype (`sshfs/`) does this with
 `sftp-server` and `sshfs`; `native-protocol` replaces both with a Rust implementation and its own
@@ -17,7 +17,7 @@ Users: developers whose machine is slower than a build host, and teams that shar
 These span every change, so they live in `openspec/reference/project/`, outside this change:
 
 - `requirements.md`: the project requirements R1–R21 with the specs that state them, and the
-  comparison of rbuild with existing projects and products, with what rbuild takes from them.
+  comparison of acola with existing projects and products, with what acola takes from them.
 - `execution-plan.md`: the order of work across all changes, with gates.
 
 ## Decisions
@@ -28,7 +28,7 @@ These span every change, so they live in `openspec/reference/project/`, outside 
   when such machines are available.
 - Older: machines like the development Mac, a 2020 Intel MacBook (Core i5-1038NG7: AES-NI, VAES,
   AVX-512 [v] `sysctl machdep.cpu`, 2026-12-04) whose ssh uses LibreSSL 3.3.6. They are supported:
-  every feature works, and on the corpus rbuild is never slower there than `sshfs/rbuild`.
+  every feature works, and on the corpus acola is never slower there than `sshfs/acola`.
 - An older machine is where remote builds help most, so it cannot be an afterthought.
 - Gates run in the environment at hand: now the development Mac against builder over ssh. Each
   other environment (modern machines, other clients and hosts, a LAN host, a many-core host)
@@ -44,10 +44,10 @@ These span every change, so they live in `openspec/reference/project/`, outside 
 
 | Mode | Local side | Remote side | Connection | Change |
 |---|---|---|---|---|
-| One-shot (default) | `rbuild` per build | an agent per session | ssh, or a direct socket to rbuild's listener, per build | native-protocol |
-| Persistent | a daemon; `rbuild CMD` talks to it | a long-lived session per tree and host | persistent ssh connection, ssh port forwarding, or a direct socket | persistent-mode |
-| Server | client or daemon | `rbuild-server`, serving several clients of one user | ssh bridge, ssh port forwarding, or direct TLS | server-mode |
-| Cluster | client or daemon; `rbuild-coordinator` picks the server | servers of a fleet, registered by key | as for a server | cluster-mode |
+| One-shot (default) | `acola` per build | an agent per session | ssh, or a direct socket to acola's listener, per build | native-protocol |
+| Persistent | a daemon; `acola CMD` talks to it | a long-lived session per tree and host | persistent ssh connection, ssh port forwarding, or a direct socket | persistent-mode |
+| Server | client or daemon | `acola-server`, serving several clients of one user | ssh bridge, ssh port forwarding, or direct TLS | server-mode |
+| Cluster | client or daemon; `acola-coordinator` picks the server | servers of a fleet, registered by key | as for a server | cluster-mode |
 
 Order: native-protocol (M1–M6), persistent-mode, server-mode, cluster-mode, step by step
 in `openspec/reference/project/execution-plan.md`. Each mode reuses the protocol and the session
@@ -59,7 +59,7 @@ without root) and windows-client.
 ### P7. Builds as they are
 
 - Most projects of the common tools (Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun) build with no
-  change: `rbuild HOST -- CMD`, or their usual command with `RBUILD_HOST` set and rbuild's shims on
+  change: `acola HOST -- CMD`, or their usual command with `ACOLA_HOST` set and acola's shims on
   PATH (tool-integration T1, T2).
 - The tools come from the host or from a declared build environment, installed without root as
   the agent's user (build-environments E1–E4); cross builds for every supported tool are part of
@@ -73,7 +73,7 @@ without root) and windows-client.
 - Ways in, by mode: ssh stdio; a persistent ssh connection with reattach; ssh forwarding of a
   server's Unix socket; direct TCP with TLS; plain TCP in trusted mode; QUIC if measurements call
   for it (native-protocol task 9.4).
-- Direct sockets use no ssh at all: the build host runs rbuild's listener (the agent, or a
+- Direct sockets use no ssh at all: the build host runs acola's listener (the agent, or a
   server), and both ends check keys added once, "gen key, add by key" (native-protocol D17).
 - ssh stays the default everywhere; the others are per-host options.
 - The command, the build's stdout and stderr, and Ctrl-C travel in the protocol on every transport
@@ -85,7 +85,7 @@ without root) and windows-client.
   outputs. The metadata cache and the kept outputs (native-protocol D25) are encrypted with a key
   only the client holds; content the host did not write is never kept. RAM can reach disk
   through swap, so hosts should have encrypted swap, swap in RAM (zram) or none. The agent reads
-  `/proc/swaps` and `/sys/block/*/dm/uuid` (a `CRYPT-` prefix means dm-crypt), and rbuild warns
+  `/proc/swaps` and `/sys/block/*/dm/uuid` (a `CRYPT-` prefix means dm-crypt), and acola warns
   once per host about other swap ([?] builder's swap, task 1.2). Scratch can be encrypted at rest
   with a key from the client, or kept in tmpfs (tool-integration T10).
 - The host's root: trusted. Root can read a running build's memory, files and keys, whatever the
@@ -123,13 +123,13 @@ without root) and windows-client.
 - [Four modes are a lot of code] → each mode is its own change after native-protocol and reuses
   its session code; one-shot stays the default.
 - [Older machines held back by their crypto library] → per-class defaults (native-protocol D20);
-  on a LAN, direct sockets use rbuild's own crypto (aws-lc-rs).
+  on a LAN, direct sockets use acola's own crypto (aws-lc-rs).
 - [A server holds several clients' trees] → namespaces per session, caches encrypted with client
   keys, no sharing across clients, short-lived tickets. Several users use separate servers under
   their own accounts.
 - [Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor by default
   (`kernel.apparmor_restrict_unprivileged_userns`) [?] task 1.5] → an administrator adds an
-  AppArmor profile that allows `userns` for the agent; rbuild's error names the sysctl and the
+  AppArmor profile that allows `userns` for the agent; acola's error names the sysctl and the
   profile. builder (Ubuntu 22.04) does not have the restriction [?] task 1.5.
 
 ## Open Questions

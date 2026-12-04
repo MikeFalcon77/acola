@@ -1,4 +1,4 @@
-# rbuild — project reference
+# acola — project reference
 
 Documents that span every change, kept outside `openspec/changes/`. They are not
 specs: requirements are stated in the changes' specs (in `openspec/specs/` once archived), and each

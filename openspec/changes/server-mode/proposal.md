@@ -10,7 +10,7 @@ own under their own account.
 
 ## What Changes
 
-- `rbuild-server`: a long-running server on a build host, under the user's own account, with no
+- `acola-server`: a long-running server on a build host, under the user's own account, with no
   root; on Linux a systemd user service. It does not assume Linux: FreeBSD and macOS get their
   own isolation backends later. It serves one-shot and persistent sessions of several clients at
   once.
@@ -20,9 +20,9 @@ own under their own account.
 - Limits per client (running builds, memory, CPU weight, processes, RAM store, scratch space), a
   queue when the server is full, clients served in turn, and drain for maintenance.
 - Access: an ssh bridge, ssh forwarding of the server's Unix socket, or direct TLS. Each client
-  has its own key; `rbuild --key-gen` on the client, `rbuild-server client add` on the server.
+  has its own key; `acola --key-gen` on the client, `acola-server client add` on the server.
 - Observability: Prometheus `/metrics`, `/healthz` and `/readyz`, on localhost by default.
-- `rbuild-server check` lists missing prerequisites and the commands that add them. rbuild
+- `acola-server check` lists missing prerequisites and the commands that add them. acola
   installs nothing.
 
 ## Capabilities
@@ -39,10 +39,10 @@ None.
 
 ## Impact
 
-- Code: the `rbuild-server` binary, sharing the session code of persistent mode; `rbuild --key-gen`
+- Code: the `acola-server` binary, sharing the session code of persistent mode; `acola --key-gen`
   in the client.
 - Build host (Linux first; FreeBSD and macOS later): a systemd user unit, lingering for the user,
-  and `~/.rbuild/server/`. No root, unless the host restricts unprivileged user namespaces or
+  and `~/.acola/server/`. No root, unless the host restricts unprivileged user namespaces or
   does not delegate the cgroup controllers to users; `check` names the administrator's step then.
 - Clients: a server is configured like any host; nothing changes for one-shot or persistent mode.
 - Step S12 in `openspec/reference/project/execution-plan.md`.

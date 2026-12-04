@@ -5,13 +5,13 @@ there is: builder and the development Mac; group 5 repeats them on a real fleet 
 
 ## 1. Coordinator and registration
 
-- [ ] 1.1 `rbuild-coordinator init` and `run`: key, registry and audit log on disk; `server add`, `remove` and `list`; `client add` and `remove`; verify with tests that an unknown key leaves the registry unchanged, and the "Audit" scenario
-- [ ] 1.2 `rbuild-server join`: TLS 1.3 with keys checked both ways, heartbeats, unhealthy after 3 missed, client list pushed to servers; verify the "Registered server", "Unknown key", "Wrong coordinator", "Server stops" and "New client" scenarios
+- [ ] 1.1 `acola-coordinator init` and `run`: key, registry and audit log on disk; `server add`, `remove` and `list`; `client add` and `remove`; verify with tests that an unknown key leaves the registry unchanged, and the "Audit" scenario
+- [ ] 1.2 `acola-server join`: TLS 1.3 with keys checked both ways, heartbeats, unhealthy after 3 missed, client list pushed to servers; verify the "Registered server", "Unknown key", "Wrong coordinator", "Server stops" and "New client" scenarios
 - [ ] 1.3 Key rotation and removal; verify the "Remove" and "Rotate" scenarios
 
 ## 2. Selection and tickets
 
-- [ ] 2.1 Selection (design.md D4): constraints, affinity ids, load, site, reservations, `rbuild --fleet-explain`; verify the server-selection scenarios against a simulated fleet of 50 servers, "Concurrent requests" included
+- [ ] 2.1 Selection (design.md D4): constraints, affinity ids, load, site, reservations, `acola --fleet-explain`; verify the server-selection scenarios against a simulated fleet of 50 servers, "Concurrent requests" included
 - [ ] 2.2 Tickets and `require_ticket`, clock offsets in heartbeats; verify the "Forged or stale tickets" scenario, and record the chosen ticket lifetime in design.md D5
 - [ ] 2.3 Client side: `@fleet` hosts, the coordinator over TLS or ssh forwarding, the signed fleet list, `KnownHostsCommand` for fleet servers, fleet pinning with `fleet.servers`; verify the "Build on the fleet", "Through ssh only" and "Unknown fleet server" scenarios on a test fleet
 
@@ -23,7 +23,7 @@ there is: builder and the development Mac; group 5 repeats them on a real fleet 
 ## 4. Metrics and gate
 
 - [ ] 4.1 Coordinator metrics and health (design.md D8) and the servers' coordinator metrics; verify `promtool check metrics`, and project-requirements task 1.3 for the coordinator
-- [ ] 4.2 Gate on a test fleet of two servers on builder (both under the user's account, with their own directories and ports) and the simulated fleet of task 2.1, with two clients building the corpus: verify project-requirements task 1.1 across the fleet, that at least 95% of second builds of a tree run on the server with its warm session, and that selection adds at most one round trip to the coordinator to a build's start (counter: time from rbuild's start to RUN); record the results in design.md
+- [ ] 4.2 Gate on a test fleet of two servers on builder (both under the user's account, with their own directories and ports) and the simulated fleet of task 2.1, with two clients building the corpus: verify project-requirements task 1.1 across the fleet, that at least 95% of second builds of a tree run on the server with its warm session, and that selection adds at most one round trip to the coordinator to a build's start (counter: time from acola's start to RUN); record the results in design.md
 
 ## 5. Later environments (no step waits for these)
 

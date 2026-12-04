@@ -76,11 +76,11 @@ fn field_table(out: &mut String, fields: fn() -> Vec<FieldInfo>) {
 macro_rules! INTRO {
     () => {
         "\
-# rbuild wire protocol
+# acola wire protocol
 
-Generated from the message table in `crates/rbuild-proto/src/messages.rs`; do not edit.
-`cargo test -p rbuild-proto` fails when this file is stale, and
-`RBUILD_BLESS=1 cargo test -p rbuild-proto` rewrites it (and fails once, to say so). The reasons behind the format are in
+Generated from the message table in `crates/acola-proto/src/messages.rs`; do not edit.
+`cargo test -p acola-proto` fails when this file is stale, and
+`ACOLA_BLESS=1 cargo test -p acola-proto` rewrites it (and fails once, to say so). The reasons behind the format are in
 `openspec/changes/native-protocol/design.md` (D5 framing, D7 priority classes).
 
 ## Frames
@@ -254,10 +254,10 @@ mod tests {
     fn protocol_md_is_current() {
         let want = protocol_md();
         let have = std::fs::read_to_string(path()).unwrap_or_default();
-        if std::env::var_os("RBUILD_BLESS").is_some() && have != want {
+        if std::env::var_os("ACOLA_BLESS").is_some() && have != want {
             std::fs::create_dir_all(path().parent().unwrap()).unwrap();
             std::fs::write(path(), &want).unwrap();
-            panic!("rewrote native/docs/protocol.md; rerun without RBUILD_BLESS");
+            panic!("rewrote native/docs/protocol.md; rerun without ACOLA_BLESS");
         }
         for table in [LocalMsg::MESSAGES, RemoteMsg::MESSAGES] {
             for m in table {
@@ -271,7 +271,7 @@ mod tests {
         }
         assert!(
             have == want,
-            "native/docs/protocol.md is stale; run RBUILD_BLESS=1 cargo test -p rbuild-proto"
+            "native/docs/protocol.md is stale; run ACOLA_BLESS=1 cargo test -p acola-proto"
         );
     }
 }

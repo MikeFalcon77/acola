@@ -1,21 +1,21 @@
 ## ADDED Requirements
 
 ### Requirement: Fleet as a host
-With `@fleet` as the host, rbuild SHALL ask the coordinator for a server and then run the session
+With `@fleet` as the host, acola SHALL ask the coordinator for a server and then run the session
 on that server, as with a host given by name.
 
 #### Scenario: Build on the fleet
-- **WHEN** a user runs `rbuild @fleet -- make` with a three-server fleet
+- **WHEN** a user runs `acola @fleet -- make` with a three-server fleet
 - **THEN** the build runs on one of the servers, and `--stats` names it
 
 ### Requirement: Constraints
 The coordinator SHALL pick only healthy servers that are not draining, that allow the client, and
-that meet the client's constraints on architecture and labels. When none does, rbuild SHALL exit
+that meet the client's constraints on architecture and labels. When none does, acola SHALL exit
 with an error naming the constraints.
 
 #### Scenario: arm64 only
 - **WHEN** a client asks for `arch=arm64` and the fleet has no healthy arm64 server
-- **THEN** rbuild exits before the command starts, with an error naming `arch=arm64`
+- **THEN** acola exits before the command starts, with an error naming `arch=arm64`
 
 ### Requirement: Affinity
 The coordinator SHALL prefer the server that holds the tree's warm session, then one that holds
@@ -40,9 +40,9 @@ starts or its ticket expires.
 - **THEN** each server gets 5 sessions, give or take one
 
 ### Requirement: Explained choice
-`rbuild --fleet-explain` SHALL print the candidate servers and the reason the chosen one won.
+`acola --fleet-explain` SHALL print the candidate servers and the reason the chosen one won.
 
 #### Scenario: Explain
-- **WHEN** a user runs `rbuild --fleet-explain` in a tree
-- **THEN** rbuild prints each candidate with its free slots, queue and affinity, and marks the one
+- **WHEN** a user runs `acola --fleet-explain` in a tree
+- **THEN** acola prints each candidate with its free slots, queue and affinity, and marks the one
   it would use

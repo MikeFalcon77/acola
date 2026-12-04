@@ -1,4 +1,4 @@
-# rbuild — execution plan
+# acola — execution plan
 
 The order of work across all changes. It is not a spec: what is built is in `openspec/specs/`, the
 work in progress is its change in `openspec/changes/`, and progress is that change's `tasks.md`.
@@ -20,7 +20,7 @@ specs are read, not documents. So the order lives here, in `openspec/reference/`
   others; a failed performance gate opens work in its step before the milestone is done.
 - ssh comes first: when two steps could run, the one on the ssh path goes first.
 - Gates run in the environment at hand: now the development Mac against builder over ssh, where
-  rbuild must be faster than `sshfs/rbuild`. Each change has a "Later environments" group (modern
+  acola must be faster than `sshfs/acola`. Each change has a "Later environments" group (modern
   machines, an open port, a LAN, more cores, other clients and hosts) that repeats its gates when
   those exist; it blocks no step (see "Later environments" below).
 - Nothing is installed on a build host without asking the user. "From the user" lists what a step
@@ -37,17 +37,17 @@ specs are read, not documents. So the order lives here, in `openspec/reference/`
 
 | Milestone | What it brings | Steps | Done when |
 |---|---|---|---|
-| M1 | Native rbuild over ssh, demand only: wire format, link, local tree server, remote file system, command and output | S1–S5 | smoke suite passes natively; corpus faster than `sshfs/` (5.9, on confirmation) |
+| M1 | Native acola over ssh, demand only: wire format, link, local tree server, remote file system, command and output | S1–S5 | smoke suite passes natively; corpus faster than `sshfs/` (5.9, on confirmation) |
 | M2 | Metadata cache and kept outputs: warm and incremental builds | S6 | 6.7 |
 | M3 | Trace-driven push | S7 (7.1–7.3) | 7.3 |
 | M4 | Changed-file, structure and reference predictors | S7 (7.4–7.7) | 7.5 |
 | M5 | Sockets without ssh, trusted mode, LAN profile, forwarded ports | S8 | 8.1–8.6 and 8.8 |
 | M6 | Scale-out where measured, overlayfs and `LD_PRELOAD` decisions, QUIC decision | S9 | 9.1–9.8 |
-| Native default | rbuild replaces the prototype; native-protocol archived | S10 | 10.2 |
+| Native default | acola replaces the prototype; native-protocol archived | S10 | 10.2 |
 | Persistent mode | local daemon, long-lived remote sessions | S11 | persistent-mode 5.2 |
 | Server mode | several isolated clients of one user on a host | S12 | server-mode 5.1, 5.2 |
 | Cluster mode | coordinator and fleet | S13 | cluster-mode 4.2 |
-| Windows client | rbuild from Windows 11 | S14 | windows-client 3.1, 4.1 |
+| Windows client | acola from Windows 11 | S14 | windows-client 3.1, 4.1 |
 | Tools | presets, shims, checks and scans, kernel and FreeBSD builds | S15 | tool-integration 3.4, 4.2, 4.3 |
 | Environments | images, packages, toolchains, cross targets | S16 | build-environments 4.6 |
 | Container hosts | Docker, Podman and Kubernetes builders started on demand | S17 | container-hosts 4.2 |
@@ -57,22 +57,22 @@ specs are read, not documents. So the order lives here, in `openspec/reference/`
 | # | Step | Change, tasks | Needs | Check (functional) | Performance gate (on confirmation) | From the user |
 |---|---|---|---|---|---|---|
 | S0 | Prototype | `sshfs/` | — | its 14 smoke checks pass on builder [v] | — | — |
-| S1 | Groundwork: workspace and Linux build, FUSE checks, Nagle, FSEvents and `notify`, corpus, cipher costs, smoke suite | native-protocol 1.1–1.7 | — | the [?] facts of D3, D4, D10, D11, D14 and D20 checked; the smoke suite passes with `sshfs/rbuild` (1.7) | corpus chosen and its baseline table recorded (1.5) | approval of the corpus (1.5) |
+| S1 | Groundwork: workspace and Linux build, FUSE checks, Nagle, FSEvents and `notify`, corpus, cipher costs, smoke suite | native-protocol 1.1–1.7 | — | the [?] facts of D3, D4, D10, D11, D14 and D20 checked; the smoke suite passes with `sshfs/acola` (1.7) | corpus chosen and its baseline table recorded (1.5) | approval of the corpus (1.5) |
 | S2 | Wire format | native-protocol 2.1–2.4 | S1's task 1.1 | property tests; 10 minutes of fuzzing without a crash | — | — |
 | S3 | Link: scheduler, compression, pacing, ssh launcher | native-protocol 3.1–3.6 | S2 | unit tests and the link simulator; 3.5's `bench-link` on builder (minutes) | — | — |
 | S4 | Local tree server, local platform layer, tree identity | native-protocol 4.1–4.5 | S2 | tests on case-insensitive APFS and on a case-sensitive volume; the "Tree identity" scenarios | — | — |
-| S5 | Remote file system behind the remote platform layer (Linux); command, output and signals (M1) | native-protocol 5.1–5.9 | S3, S4 | the smoke suite with native rbuild (5.7) | 5.9: faster than `sshfs/` on every corpus project | — |
+| S5 | Remote file system behind the remote platform layer (Linux); command, output and signals (M1) | native-protocol 5.1–5.9 | S3, S4 | the smoke suite with native acola (5.7) | 5.9: faster than `sshfs/` on every corpus project | — |
 | S6 | Metadata cache and kept outputs (M2) | native-protocol 6.1–6.7 | S5 | the smoke suite, run twice (the second warm) | 6.7 | — |
 | S7 | Predictive push (M3, M4) | native-protocol 7.1–7.7 | S6 | the smoke suite with push on; 7.1, 7.2, 7.4, 7.6, 7.7's tests | 7.3 (M3) and 7.5 | — |
 | S8 | Sockets without ssh, trusted mode, LAN profile (M5) | native-protocol 8.1–8.9 | S5 | 8.1–8.6 and 8.8 over an ssh-forwarded port to builder; the smoke suite over `tcp` | — | — |
 | S9 | Scale-out where gates call for it, overlayfs check, `LD_PRELOAD` fast path, QUIC decision (M6) | native-protocol 9.1–9.8 | S5; 9.3 and 9.4 also S8 | the smoke suite with each fast path on | 9.1–9.8's measurements on builder | — |
-| S10 | Integration: native by default, the future of `sshfs/` | native-protocol 10.1–10.2 | S7 | the smoke suite with native rbuild as the default | 10.2, then native-protocol is archived | — |
+| S10 | Integration: native by default, the future of `sshfs/` | native-protocol 10.1–10.2 | S7 | the smoke suite with native acola as the default | 10.2, then native-protocol is archived | — |
 | S11 | Persistent mode | persistent-mode 1.1–5.2 | S7; 4.3 also S8 | the smoke suite through the daemon | 5.2 | the JVM build tool and project (1.1) |
 | S12 | Server mode: several isolated clients of one user (Linux backend) | server-mode 1.1–5.2 | S11; 3.2 also S8 | 5.1 (isolation), the smoke suite through the server | 5.2 (load) | lingering and cgroup delegation on builder, if task 1.1 finds them missing |
 | S13 | Cluster mode | cluster-mode 1.1–4.2 | S12 | the smoke suite through the coordinator, on two servers on builder | 4.2 | — |
 | S14 | Windows client | windows-client 1.1–4.2 | S5; 4.1 also S11 | the smoke suite from Windows 11 | 3.1's corpus comparison, and 4.1 for persistent mode | a Windows 11 machine; until then the step waits, and blocks nothing |
-| S15 | Tool integration: presets, shims, persistent scratch, scratch stores, checks and scans, kernel and FreeBSD builds | tool-integration 1.1–4.4 | S5; group 4 also S7 and S16's task 2.2 | every example builds through rbuild and its shim (3.4) | 3.4's timing of the corpus's checks; 4.2 and 4.3 for large trees | a Linux kernel and a FreeBSD src checkout on a case-sensitive local volume |
-| S16 | Build environments: images, packages, toolchains, cross targets | build-environments 1.1–4.6 | S5; 4.4 also S12 | every cross example builds through rbuild (4.6) | — | — |
+| S15 | Tool integration: presets, shims, persistent scratch, scratch stores, checks and scans, kernel and FreeBSD builds | tool-integration 1.1–4.4 | S5; group 4 also S7 and S16's task 2.2 | every example builds through acola and its shim (3.4) | 3.4's timing of the corpus's checks; 4.2 and 4.3 for large trees | a Linux kernel and a FreeBSD src checkout on a case-sensitive local volume |
+| S16 | Build environments: images, packages, toolchains, cross targets | build-environments 1.1–4.6 | S5; 4.4 also S12 | every cross example builds through acola (4.6) | — | — |
 | S17 | Container hosts: Docker, Podman and Kubernetes builders on demand | container-hosts 1.1–4.2 | S5; 4.1 also S16's E1 | the smoke suite through each launcher (4.2) | — | a cluster and namespace for group 3, and whether its pods can get `/dev/fuse` |
 | X | Checks across modes, and the README | project-requirements 1.1–2.1 | at the gates below | below | 1.4 (older profile) | — |
 
@@ -84,7 +84,7 @@ Critical path: S1 → S2 → S3 → S5 → S6 → S7 → S11 → S12 → S13. S4
 - After S2: S3 and S4.
 - After S5: S6 and S7 are the ssh path and go first. S8 and S9's measurements (9.1, 9.2) need
   only S5, so they run beside S6 and S7 when there is room, or when the ssh path waits.
-- S10's task 10.1 (`rbuild --install`) can be done any time after S5.
+- S10's task 10.1 (`acola --install`) can be done any time after S5.
 - S15 (tools) and S16 (environments) need only S5 and run beside S6 and S7, after the ssh path's
   current step; S16's image provider (2.2) comes before S15's group 4.
 - S14 (Windows) needs only S5. It runs beside S6 and S7 when there is room, and never ahead of
@@ -113,7 +113,7 @@ a task here starts when its environment exists, which the user provides.
 
 | Check | Runs at |
 |---|---|
-| project-requirements 1.4: older profile against `sshfs/rbuild` (corpus, on confirmation) | S5's performance gate, again at S7, S8 and S11 |
+| project-requirements 1.4: older profile against `sshfs/acola` (corpus, on confirmation) | S5's performance gate, again at S7, S8 and S11 |
 | project-requirements 1.1: same results in every mode and transport | S5 (the ssh baseline), S8, S11, S12, S13, S14 |
 | project-requirements 1.2: no tree content at rest | S5, S6, S11, S12 |
 | project-requirements 1.3: metrics | S11 (daemon), S12 (server), S13 (coordinator) |

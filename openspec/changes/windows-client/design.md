@@ -33,7 +33,7 @@ the remote sees NodeRefs, UTF-8 names and POSIX attributes from every client.
   changes with content or attributes, in 100 ns units. Hard links: `NumberOfLinks`.
 - Opens are relative to the parent's handle (`NtCreateFile` with a root directory handle) with
   `FILE_OPEN_REPARSE_POINT`, so no symlink or junction is followed, and `MAX_PATH` never applies.
-- Handles are opened with `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`, so rbuild never
+- Handles are opened with `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`, so acola never
   stops an editor from saving or renaming.
 
 ### W3. Listings
@@ -46,7 +46,7 @@ the remote sees NodeRefs, UTF-8 names and POSIX attributes from every client.
 
 - Modes: directories 0755, files 0644, minus the write bits for read-only files.
 - Executable: a file is 0755 when git's index records it as 100755 (read with `gix`, refreshed when
-  `.git/index` changes), or when its path matches the `exec` patterns of rbuild's configuration
+  `.git/index` changes), or when its path matches the `exec` patterns of acola's configuration
   (default: none). Scripts such as `gradlew` are executable in git, so the common case needs no
   configuration.
 - Symlinks pass as symlinks, with `\` turned into `/`. Junctions, mount points and other reparse
@@ -62,7 +62,7 @@ the remote sees NodeRefs, UTF-8 names and POSIX attributes from every client.
   surrogate) is left out of its listing, with a warning naming its directory.
 - Directories are case-insensitive unless their case-sensitive flag is set; the layer reports it per
   directory, and lookups follow it, as on a case-insensitive Mac.
-- A result Windows cannot hold is an apply error, and rbuild exits 70 with the list
+- A result Windows cannot hold is an apply error, and acola exits 70 with the list
   (native-protocol D13): characters `<>:"\|?*` and control characters, a trailing dot or space,
   reserved names (CON, PRN, AUX, NUL, COM1–COM9, LPT1–LPT9, with or without an extension), case
   collisions, and symlinks when the user may not create them (no Developer Mode).
@@ -84,12 +84,12 @@ the remote sees NodeRefs, UTF-8 names and POSIX attributes from every client.
 
 ### W7. ssh on Windows
 
-- rbuild uses Windows' OpenSSH client (`System32\OpenSSH\ssh.exe`), or the `ssh` the user's
+- acola uses Windows' OpenSSH client (`System32\OpenSSH\ssh.exe`), or the `ssh` the user's
   configuration names.
 - Windows' OpenSSH has no connection multiplexing (`ControlMaster`) [?] task 1.3. Each one-shot run
   then opens a new connection (1.8 s to builder, against ≈ 275 ms over a master [v]
   native-protocol design.md Context), and lanes over ssh are separate connections. Persistent mode
-  and direct sockets (native-protocol D17) avoid this, and rbuild suggests them once on Windows.
+  and direct sockets (native-protocol D17) avoid this, and acola suggests them once on Windows.
 - Ciphers: Windows' OpenSSH is its own row in native-protocol's cipher table (D20) [?] task 1.3.
 
 ### W8. Console, signals and output
@@ -99,13 +99,13 @@ the remote sees NodeRefs, UTF-8 names and POSIX attributes from every client.
   replaced, so the build's output shows correctly whatever the console's code page. To a pipe or a
   file it is written unchanged.
 - No line-ending conversion. A tree checked out with `core.autocrlf=true` gives Linux tools CRLF
-  files; rbuild warns once per tree when git's configuration says so.
+  files; acola warns once per tree when git's configuration says so.
 
 ### W9. Files and the daemon
 
-- Configuration and keys in `%APPDATA%\rbuild`, the private key with an ACL for the user only;
-  caches and traces in `%LOCALAPPDATA%\rbuild`.
-- The persistent-mode daemon listens on `\\.\pipe\rbuild-<user SID>`, created with
+- Configuration and keys in `%APPDATA%\acola`, the private key with an ACL for the user only;
+  caches and traces in `%LOCALAPPDATA%\acola`.
+- The persistent-mode daemon listens on `\\.\pipe\acola-<user SID>`, created with
   `FILE_FLAG_FIRST_PIPE_INSTANCE` and a DACL for the user's SID only, so no other user can open it
   or squat on its name. It starts on demand or from a Task Scheduler logon task.
 
@@ -127,4 +127,4 @@ the remote sees NodeRefs, UTF-8 names and POSIX attributes from every client.
 ## Open Questions
 
 - Which Windows machine (x86-64, and arm64 if available) can the user provide for tests?
-- Should rbuild offer to install the logon task for the daemon?
+- Should acola offer to install the logon task for the daemon?

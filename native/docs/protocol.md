@@ -1,8 +1,8 @@
-# rbuild wire protocol
+# acola wire protocol
 
-Generated from the message table in `crates/rbuild-proto/src/messages.rs`; do not edit.
-`cargo test -p rbuild-proto` fails when this file is stale, and
-`RBUILD_BLESS=1 cargo test -p rbuild-proto` rewrites it (and fails once, to say so). The reasons behind the format are in
+Generated from the message table in `crates/acola-proto/src/messages.rs`; do not edit.
+`cargo test -p acola-proto` fails when this file is stale, and
+`ACOLA_BLESS=1 cargo test -p acola-proto` rewrites it (and fails once, to say so). The reasons behind the format are in
 `openspec/changes/native-protocol/design.md` (D5 framing, D7 priority classes).
 
 ## Frames

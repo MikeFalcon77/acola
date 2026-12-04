@@ -13,25 +13,25 @@ to builder; group 5 repeats them elsewhere and blocks no step.
 
 ## 2. Presets, scratch and fetch
 
-- [ ] 2.1 Presets (design.md T3) and `.rbuild.toml` overrides; verify the "Cargo target directory" scenario and that each example's artifacts, and only those, come back
-  - The model exists in `native/crates/rbuild-tools` (detection, rules, `.rbuild.toml`, unit tests); not wired into the binary
-- [ ] 2.2 The scratch root and `RBUILD_SCRATCH` (T4), in-tree scratch paths from presets and `.rbuild-scratch`, fetch and push rules, `--clean-scratch`, and the scratch stores of T10; verify the "Out-of-tree output kept" and "Encrypted scratch at rest" scenarios
+- [ ] 2.1 Presets (design.md T3) and `.acola.toml` overrides; verify the "Cargo target directory" scenario and that each example's artifacts, and only those, come back
+  - The model exists in `native/crates/acola-tools` (detection, rules, `.acola.toml`, unit tests); not wired into the binary
+- [ ] 2.2 The scratch root and `ACOLA_SCRATCH` (T4), in-tree scratch paths from presets and `.acola-scratch`, fetch and push rules, `--clean-scratch`, and the scratch stores of T10; verify the "Out-of-tree output kept" and "Encrypted scratch at rest" scenarios
 - [ ] 2.3 Paths (T5): `compile_commands.json` rewriting, and `same_path` on Linux if task 1.2 worked; verify the "clangd after a remote CMake build" scenario
 
 - [ ] 2.4 Presets for Meson, Zig, SwiftPM, sbt and Mix (T3), with an example each and toolchains from a build environment (build-environments E4); time the second corpus set (native-protocol design.md D27) locally on the development Mac and pin it; verify each example's artifacts, and only those, come back from builder
 
 ## 3. Switch and setup
 
-- [ ] 3.1 Shims (T2): `rbuild shims`, `RBUILD_HOST`, the local fallthrough, read-only subcommands run locally, no recursion; verify both "Switch with one variable" scenarios and that a shim inside a remote build is not on PATH
-- [ ] 3.2 `rbuild init` and `rbuild --explain` (T7); verify the "New project" scenario for every example
-- [ ] 3.3 Checks and scans (design.md T9): their shims, caches as scratch, SARIF path rewriting, and `native/examples/checks/`; verify the "Go checks" and "Scan report" scenarios, and that every checks example gives the same output and exit code through rbuild as directly on builder
-- [ ] 3.4 Gate, from the development Mac to builder: every example builds through rbuild and through its shim with the "Example projects" scenario's result, and the corpus's checks (native-protocol design.md D27) run faster through rbuild than locally on the development Mac (counter: wall time); a second unchanged build of each sends no content in either direction (counter: bytes sent); record in design.md
+- [ ] 3.1 Shims (T2): `acola shims`, `ACOLA_HOST`, the local fallthrough, read-only subcommands run locally, no recursion; verify both "Switch with one variable" scenarios and that a shim inside a remote build is not on PATH
+- [ ] 3.2 `acola init` and `acola --explain` (T7); verify the "New project" scenario for every example
+- [ ] 3.3 Checks and scans (design.md T9): their shims, caches as scratch, SARIF path rewriting, and `native/examples/checks/`; verify the "Go checks" and "Scan report" scenarios, and that every checks example gives the same output and exit code through acola as directly on builder
+- [ ] 3.4 Gate, from the development Mac to builder: every example builds through acola and through its shim with the "Example projects" scenario's result, and the corpus's checks (native-protocol design.md D27) run faster through acola than locally on the development Mac (counter: wall time); a second unchanged build of each sends no content in either direction (counter: bytes sent); record in design.md
 
 ## 4. Large source trees
 
 - [ ] 4.1 Count files, symlinks, hard links and case collisions in a Linux kernel and a FreeBSD src checkout; record in design.md T6
 - [ ] 4.2 Linux kernel preset (T6) with the case check; on builder (packages from a build environment, or installed by the user), verify the "Kernel image" and "Case-insensitive volume" scenarios, and that an incremental build after one edited `.c` file takes at most 1.5 times as long as the same incremental build run directly on builder (est.; counter: wall time)
-- [ ] 4.3 FreeBSD src preset (T6): `tools/build/make.py` with LLVM from a build environment on builder; verify the "Kernel from a Linux host" scenario, and record the time of `buildkernel` through rbuild against the same build directly on builder
+- [ ] 4.3 FreeBSD src preset (T6): `tools/build/make.py` with LLVM from a build environment on builder; verify the "Kernel from a Linux host" scenario, and record the time of `buildkernel` through acola against the same build directly on builder
 - [ ] 4.4 `native/README.md`: presets, shims, scratch and fetch, kernel and FreeBSD builds; verify every command runs as written
 
 ## 5. Later environments (no step waits for these)

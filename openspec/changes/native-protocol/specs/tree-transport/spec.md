@@ -1,13 +1,13 @@
 ## ADDED Requirements
 
 ### Requirement: Transports
-rbuild SHALL support `--transport ssh|tcp|auto`, with `ssh` as the default. With `tcp`, rbuild
-SHALL connect straight to rbuild's listener on the build host and SHALL NOT use ssh for that
+acola SHALL support `--transport ssh|tcp|auto`, with `ssh` as the default. With `tcp`, acola
+SHALL connect straight to acola's listener on the build host and SHALL NOT use ssh for that
 session. With `auto`, it SHALL use the listener when the host has one configured and it answers
 within the connect timeout, and ssh otherwise.
 
 #### Scenario: Default
-- **WHEN** rbuild runs without `--transport`
+- **WHEN** acola runs without `--transport`
 - **THEN** all traffic uses the ssh session
 
 #### Scenario: No listener configured
@@ -27,18 +27,18 @@ within the connect timeout, and ssh otherwise.
 
 ### Requirement: Direct connections are authenticated
 The listener SHALL accept a connection only from a client whose public key the build host's user
-has added, and rbuild SHALL accept only a listener whose key matches the one configured for the
+has added, and acola SHALL accept only a listener whose key matches the one configured for the
 host. Neither side SHALL read anything but the handshake before both keys are checked. Outside
 trusted mode the connection SHALL be encrypted.
 
 #### Scenario: Unknown client
 - **WHEN** a client whose key was not added connects to the listener
-- **THEN** the listener closes the connection without reading an rbuild message, and no session
+- **THEN** the listener closes the connection without reading an acola message, and no session
   starts
 
 #### Scenario: Wrong listener key
 - **WHEN** the listener at the configured address presents another key than the one configured
-- **THEN** rbuild sends no tree data and exits with an error naming both fingerprints, also with
+- **THEN** acola sends no tree data and exits with an error naming both fingerprints, also with
   `--transport auto`
 
 ### Requirement: Socket sessions match ssh sessions
@@ -47,13 +47,13 @@ variables, working directory and limits as an ssh session for that user, apart f
 variables.
 
 #### Scenario: Environment
-- **WHEN** `rbuild HOST -- env` runs over ssh and over `--transport tcp` to the same host and user
+- **WHEN** `acola HOST -- env` runs over ssh and over `--transport tcp` to the same host and user
 - **THEN** the two outputs are the same once the variables whose names start with `SSH_` are
   removed
 
 ### Requirement: Trusted mode is explicit
 Unencrypted connections SHALL be used only with `--trusted` or a per-host `trusted` setting, and
-`auto` SHALL NOT choose them otherwise. rbuild SHALL print, once per host, that the tree and the
+`auto` SHALL NOT choose them otherwise. acola SHALL print, once per host, that the tree and the
 outputs travel unencrypted.
 
 #### Scenario: Auto on a LAN
@@ -66,18 +66,18 @@ outputs travel unencrypted.
   the warning is printed on first use
 
 ### Requirement: Fastest ssh cipher by default
-By default, rbuild SHALL put first the ssh cipher with the lowest measured cost for the local ssh
+By default, acola SHALL put first the ssh cipher with the lowest measured cost for the local ssh
 build and CPU, among the ciphers the user's ssh configuration for the host allows. For an ssh build
 without measurements it SHALL keep OpenSSH's own order. When the build host has no AES
 instructions, ChaCha20-Poly1305 SHALL come first. The statistics SHALL name the cipher in use and
 the CPU per GB that ssh and sshd spend.
 
 #### Scenario: OpenSSL-based ssh with AES instructions
-- **WHEN** rbuild runs against builder on a modern Intel machine whose ssh uses OpenSSL 3
+- **WHEN** acola runs against builder on a modern Intel machine whose ssh uses OpenSSL 3
 - **THEN** the session uses `aes128-gcm@openssh.com`, and `--stats` names it
 
 #### Scenario: Apple's ssh on an older Intel Mac
-- **WHEN** rbuild runs against builder from the development Mac, whose ssh is Apple's OpenSSH with
+- **WHEN** acola runs against builder from the development Mac, whose ssh is Apple's OpenSSH with
   LibreSSL 3.3.6
 - **THEN** the session uses `aes128-gcm@openssh.com`
 
@@ -87,7 +87,7 @@ the CPU per GB that ssh and sshd spend.
 - **THEN** the session uses `aes256-gcm@openssh.com`
 
 #### Scenario: Unmeasured ssh build
-- **WHEN** the local ssh's crypto library has no measurements in rbuild
+- **WHEN** the local ssh's crypto library has no measurements in acola
 - **THEN** the session uses the cipher OpenSSH itself would choose
 
 #### Scenario: Build host without AES instructions
@@ -107,11 +107,11 @@ ChaCha20-Poly1305 otherwise.
 - **THEN** the connection uses `TLS13_CHACHA20_POLY1305_SHA256`
 
 ### Requirement: Optional bulk lanes
-With `--lanes N`, rbuild SHALL open N-1 more connections of the session's transport that carry
+With `--lanes N`, acola SHALL open N-1 more connections of the session's transport that carry
 only predicted data and result data. Control and demand traffic SHALL stay on the first.
 
 #### Scenario: Four lanes
-- **WHEN** rbuild runs with `--lanes 4`
+- **WHEN** acola runs with `--lanes 4`
 - **THEN** the build's results are the same as with one lane, and the statistics show predicted and
   result bytes on lanes 1-3 and none of their control or demand messages
 
@@ -150,7 +150,7 @@ product, and SHALL still fill the link when there is bulk to send.
 
 ### Requirement: Compression
 A frame SHALL be compressed only when compression shortens its delivery, and sent uncompressed
-otherwise. rbuild SHALL turn off ssh's own compression for its sessions.
+otherwise. acola SHALL turn off ssh's own compression for its sessions.
 
 #### Scenario: Source text over a slow link
 - **WHEN** a tree of C, Rust, Java and TypeScript sources is read by a build on builder
@@ -165,7 +165,7 @@ otherwise. rbuild SHALL turn off ssh's own compression for its sessions.
 - **THEN** the bytes on the wire exceed the files' sizes by at most 1%
 
 ### Requirement: LAN profile
-With a round trip under 2 ms and a rate of at least 50 MB/s, or with `--profile lan`, rbuild SHALL
+With a round trip under 2 ms and a rate of at least 50 MB/s, or with `--profile lan`, acola SHALL
 use the LAN profile: a direct connection when allowed, fast compression or none, larger transfer
 units, and no thread hand-off on the reply path. The statistics SHALL name the profile in use.
 
@@ -175,11 +175,11 @@ units, and no thread hand-off on the reply path. The statistics SHALL name the p
 
 ### Requirement: Version negotiation
 Both sides SHALL exchange protocol versions before anything else. When the versions are
-incompatible, rbuild SHALL exit before the command starts, with an error naming both versions.
+incompatible, acola SHALL exit before the command starts, with an error naming both versions.
 
 #### Scenario: Old agent on the build host
 - **WHEN** the agent installed on the build host speaks an incompatible protocol version
-- **THEN** rbuild exits with an error naming both versions and suggesting `rbuild --install`
+- **THEN** acola exits with an error naming both versions and suggesting `acola --install`
 
 ### Requirement: Malformed input
 A malformed or unexpected frame SHALL end the session with an error. It SHALL NOT crash either
@@ -187,43 +187,43 @@ side, and SHALL NOT read or write anything outside the tree.
 
 #### Scenario: Corrupted stream
 - **WHEN** a frame with an invalid length or an unknown type arrives
-- **THEN** the session ends with an error naming the frame, the build is stopped, and rbuild exits
+- **THEN** the session ends with an error naming the frame, the build is stopped, and acola exits
   with a non-zero code
 
 ### Requirement: Custom connection commands
-The `--ssh` option, the `RBUILD_SSH` variable or a host's settings SHALL replace `ssh` with
-another ssh-compatible command and its arguments, to which rbuild still passes its ssh options.
-`--connect`, `RBUILD_CONNECT` or a host's settings SHALL replace it with any command that connects
-its standard input and output to a shell on the host, to which rbuild appends the agent's command
+The `--ssh` option, the `ACOLA_SSH` variable or a host's settings SHALL replace `ssh` with
+another ssh-compatible command and its arguments, to which acola still passes its ssh options.
+`--connect`, `ACOLA_CONNECT` or a host's settings SHALL replace it with any command that connects
+its standard input and output to a shell on the host, to which acola appends the agent's command
 line.
 
 #### Scenario: Custom ssh command
-- **WHEN** rbuild runs with `--ssh "ssh -F build_config"`, where `build_config` is the only file
+- **WHEN** acola runs with `--ssh "ssh -F build_config"`, where `build_config` is the only file
   that names builder's address and key
 - **THEN** the build runs on builder, and the ssh process's arguments include `-F build_config`
-  and rbuild's master socket and cipher options
+  and acola's master socket and cipher options
 
 #### Scenario: Precedence
-- **WHEN** a host sets `ssh_command`, `RBUILD_SSH` is set, and rbuild runs with `--ssh`
-- **THEN** the `--ssh` command is used; without `--ssh`, `RBUILD_SSH`; without both, the host's
+- **WHEN** a host sets `ssh_command`, `ACOLA_SSH` is set, and acola runs with `--ssh`
+- **THEN** the `--ssh` command is used; without `--ssh`, `ACOLA_SSH`; without both, the host's
   setting
 
 #### Scenario: Connect command
-- **WHEN** rbuild runs with `--connect "virtctl ssh -n builds vmi/vm1 --command"` against a
+- **WHEN** acola runs with `--connect "virtctl ssh -n builds vmi/vm1 --command"` against a
   KubeVirt VM
-- **THEN** the build runs, its results match an ssh run, and no ssh option of rbuild's is passed
+- **THEN** the build runs, its results match an ssh run, and no ssh option of acola's is passed
 
 ### Requirement: Forwarded ports
 With a host's `address` set to a local address and port, a direct session SHALL connect there,
 to a listener reached through a port forward, and SHALL still check the listener's key. With
-`forward` set, rbuild SHALL start the forward itself, wait until the port accepts, and stop it
+`forward` set, acola SHALL start the forward itself, wait until the port accepts, and stop it
 after the persist period.
 
 #### Scenario: Forwarded port
 - **WHEN** `ssh -L 7700:127.0.0.1:7700 builder` runs, the listener on builder binds
   127.0.0.1:7700, and the host's `address` is `127.0.0.1:7700`
-- **THEN** `rbuild --transport tcp` builds through the forward with the listener's key checked
+- **THEN** `acola --transport tcp` builds through the forward with the listener's key checked
 
-#### Scenario: Forward started by rbuild
+#### Scenario: Forward started by acola
 - **WHEN** the host's `forward` is that `ssh -L` command and no forward is running
-- **THEN** rbuild starts it, builds through it, and the forward is gone after the persist period
+- **THEN** acola starts it, builds through it, and the forward is gone after the persist period

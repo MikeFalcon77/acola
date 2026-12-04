@@ -19,7 +19,7 @@ and sessions SHALL NOT depend on it.
 - **THEN** the build finishes with the same results
 
 ### Requirement: Working without the coordinator
-When the coordinator does not answer within 2 seconds, rbuild SHALL pick a server from its last
+When the coordinator does not answer within 2 seconds, acola SHALL pick a server from its last
 fleet list while that list is valid, and say so in one line. A server that has lost the
 coordinator for more than 15 seconds SHALL admit the clients of its last client list without
 tickets.
@@ -27,7 +27,7 @@ tickets.
 #### Scenario: Coordinator down
 - **WHEN** the coordinator has been down for a minute and a client with a valid fleet list starts
   a build
-- **THEN** the build runs on a fleet server, and rbuild prints one line naming the fallback
+- **THEN** the build runs on a fleet server, and acola prints one line naming the fallback
 
 ### Requirement: Access to the coordinator
 Clients SHALL reach the coordinator over TLS 1.3, checked against its pinned key and their client
@@ -49,5 +49,5 @@ every addition, removal and key rotation, with time and operator, in an audit lo
 
 #### Scenario: Audit
 - **WHEN** an operator adds and then removes a server
-- **THEN** the audit log holds both entries, and `rbuild_coordinator_registry_changes_total`
+- **THEN** the audit log holds both entries, and `acola_coordinator_registry_changes_total`
   rose by two

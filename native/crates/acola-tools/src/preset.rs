@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-/// A tool whose defaults rbuild knows.
+/// A tool whose defaults acola knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Preset {
     Cargo,
@@ -62,7 +62,7 @@ pub enum Kind {
 
 /// Files under a scratch directory that come back to the local tree. The pattern is a glob
 /// relative to each scratch directory of the same rules (a preset's, or the top level of
-/// `.rbuild.toml`); `*` does not cross `/`. In `.rbuild.toml` either `"glob"` or
+/// `.acola.toml`); `*` does not cross `/`. In `.acola.toml` either `"glob"` or
 /// `{ pattern = "glob", kind = "executable" }`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(from = "ReturnToml")]
@@ -114,7 +114,7 @@ pub struct Transfer {
     pub to: String,
 }
 
-/// A preset's defaults; every field can be replaced in `.rbuild.toml`.
+/// A preset's defaults; every field can be replaced in `.acola.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rules {
     /// Commands the preset expects on the host, named before the build when missing (T1).
@@ -179,7 +179,7 @@ fn one_shot(vars: &[(&str, &str, bool)]) -> BTreeMap<String, Var> {
 /// Cargo's own directories inside `target/<profile>/`; they stay on the host.
 const CARGO_INTERNAL: &str = "{deps,build,incremental,.fingerprint,examples}";
 
-/// The presets with their names in `.rbuild.toml` (`presets = [...]`, `[preset.<name>]`).
+/// The presets with their names in `.acola.toml` (`presets = [...]`, `[preset.<name>]`).
 const NAMES: [(Preset, &str); 17] = [
     (Preset::Cargo, "cargo"),
     (Preset::Go, "go"),
@@ -251,7 +251,7 @@ impl Preset {
         all
     };
 
-    /// The name used in `.rbuild.toml`.
+    /// The name used in `.acola.toml`.
     pub fn name(self) -> &'static str {
         NAMES
             .iter()

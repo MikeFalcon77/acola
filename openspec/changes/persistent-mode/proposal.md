@@ -11,8 +11,8 @@ these costs.
 
 ## What Changes
 
-- `rbuild --daemon`: one local daemon per user. It holds the connections and the sessions;
-  `rbuild CMD` and `rbuild HOST -- CMD` become thin clients of it. Without a daemon, rbuild runs
+- `acola --daemon`: one local daemon per user. It holds the connections and the sessions;
+  `acola CMD` and `acola HOST -- CMD` become thin clients of it. Without a daemon, acola runs
   one-shot as before.
 - Persistent remote sessions, one per tree, host and user: the mount, the metadata, file contents
   in RAM and the processes builds leave behind (tool daemons) stay between builds, until an idle
@@ -24,7 +24,7 @@ these costs.
   default), ssh forwarding of the remote agent's Unix socket, or native-protocol's direct sockets.
 - One connection per host carries all sessions to that host, in one priority order.
 - Content ids: content the host already holds is not sent again (reverts, other worktrees).
-- `rbuild --status` and `rbuild --end`. `--stats` names the session and whether it was warm, and
+- `acola --status` and `acola --end`. `--stats` names the session and whether it was warm, and
   the daemon serves Prometheus metrics when configured.
 
 ## Capabilities
@@ -42,10 +42,10 @@ of ending it (persistent-session, "Reconnect").
 
 ## Impact
 
-- Code: the daemon and the thin client in the `rbuild` binary; a persistent mode in the remote
+- Code: the daemon and the thin client in the `acola` binary; a persistent mode in the remote
   agent. Protocol: session ids, build ids on native-protocol's RUN, SIGNAL, IO and EXIT, and the
   ATTACH, END, REF and DROP messages, under a new protocol version.
-- Build host: memory held between builds, within limits; a control socket under `~/.rbuild/run/`.
+- Build host: memory held between builds, within limits; a control socket under `~/.acola/run/`.
   Still no root.
 - Local machine: one background process per user, a socket in the user's temporary directory, and
   a file watcher per open tree.

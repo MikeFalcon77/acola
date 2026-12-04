@@ -7,11 +7,11 @@ Numbers marked "est." are estimates to be replaced by measurements.
 
 The development Mac is a 2020 Intel MacBook (Core i5-1038NG7), an older machine. Performance
 targets come from modern machines (Apple Silicon Macs, modern Intel machines); older machines are
-supported, and rbuild must never be slower on them than the prototype (project-requirements P1).
+supported, and acola must never be slower on them than the prototype (project-requirements P1).
 The development Mac's link measurements describe the network path; its CPU numbers describe the
 older profile.
 
-Prototype `sshfs/` on builder (2026-12-04, timed through `sshfs/rbuild`):
+Prototype `sshfs/` on builder (2026-12-04, timed through `sshfs/acola`):
 
 - [v] A lookup of a name not seen yet costs 133 ms, one after another: 50 `stat` take 6.6–6.9 s.
 - [v] Listing a directory caches its existing entries (50 `stat` after `ls -la`: 60 ms), but not
@@ -53,7 +53,7 @@ Link Mac → builder (2026-12-04):
   ChaCha20-Poly1305 2.0 GB/s.
 
 On Linux hosts the prototype's namespace handling stays: user, mount and PID namespaces, the
-`/etc/passwd` copy with the build user's home, `.rbuild-scratch` bind mounts, and the kill on
+`/etc/passwd` copy with the build user's home, `.acola-scratch` bind mounts, and the kill on
 disconnect. Other hosts get the same guarantees where their kernels allow, through the remote
 platform layer (D23). This change
 replaces the transport and the filesystem (`sftp-server` and `sshfs`).
@@ -70,7 +70,7 @@ replaces the transport and the filesystem (`sftp-server` and `sshfs`).
    batched and coalesced on the remote and served in parallel locally.
 5. Demand traffic never queues behind predicted traffic or uploads, in either direction.
 6. Every byte is sent once, compressed when that helps.
-7. Results are complete on the local disk before rbuild reports the exit code.
+7. Results are complete on the local disk before acola reports the exit code.
 
 **Non-Goals:**
 
@@ -130,13 +130,13 @@ background and in predicted order (D12).
 
 ### D4. Transport and lanes
 
-- Lane 0 is the ssh session's stdin/stdout, as in the prototype. rbuild runs ssh with its own
+- Lane 0 is the ssh session's stdin/stdout, as in the prototype. acola runs ssh with its own
   master socket (`ControlMaster=auto`, `ControlPersist`) and `Compression=no`, since it
   compresses itself (D6). The second run then starts in ≈ 275 ms instead of 1.8 s [v].
-- Cipher: rbuild puts the cheapest cipher for the local ssh build and the build host first, within
+- Cipher: acola puts the cheapest cipher for the local ssh build and the build host first, within
   what the user's ssh configuration allows (D20).
 - Optional bulk lanes (`--lanes N`) use the session's transport. Over ssh they are extra sessions
-  on the same master: each runs `rbuild-agent --lane <session> <token>`, which hands its
+  on the same master: each runs `acola-agent --lane <session> <token>`, which hands its
   stdin/stdout to the session agent over an abstract Unix socket (SCM_RIGHTS) and then waits.
   Over a socket they are extra connections to the listener, which present the session's lane
   token after the handshake (D17). Lanes carry only bulk classes (C4, C5, U4); lane 0 keeps
@@ -148,13 +148,13 @@ background and in predicted order (D12).
   adjust 2097152`, `rmax 32768`; builder's OpenSSH 8.9p1 and the many-core test host's OpenSSH
   9.9). The local ssh's window, which caps data from the build host, is not measured [?].
 - Small frames and Nagle: ssh and sshd send small frames without Nagle's delay on sessions
-  without a tty, so rbuild runs no `ProxyCommand` of its own and no pty for it [v] (task 1.3,
+  without a tty, so acola runs no `ProxyCommand` of its own and no pty for it [v] (task 1.3,
   2026-12-04, `native/checks/ssh-nagle` over `ssh -T` from the development Mac's OpenSSH 10.5p1,
   medians of 5–7). A 64-byte frame sent 5 ms after another, while the first is unacknowledged,
   arrives 5–6 ms after it in both directions on builder and on the many-core test host; idle round
   trips are 105–121 ms and 111–112 ms. Through a `ProxyCommand` relay without TCP_NODELAY the same
   frame sent upstream waited 170 ms, a round trip plus a delayed ACK (control, builder), so a
-  socket rbuild owns, or a relay in between, needs TCP_NODELAY. TCP_NODELAY holds for the whole
+  socket acola owns, or a relay in between, needs TCP_NODELAY. TCP_NODELAY holds for the whole
   socket, so frames after bulk data are not delayed either; sent after 64 KiB or 1 MiB, a small
   frame arrived with the bulk data's tail both with and without Nagle, so that variant cannot tell
   them apart.
@@ -163,24 +163,24 @@ background and in predicted order (D12).
 ### D5. Framing
 
 - Each lane and direction is a stream of frames: `len varint | type u8 | flags u8 | body`.
-  Bodies are encoded by code generated from one message table in `rbuild-proto` (a declarative
+  Bodies are encoded by code generated from one message table in `acola-proto` (a declarative
   macro): fields are varints, fixed integers and length-prefixed bytes in a fixed order; data
   bodies are zero-copy slices of the receive buffer; names in DIR entries are slices too, not
   `String`s. The same table generates the codecs, the property tests, the fuzz targets and the
   message list in `native/docs/protocol.md` (tasks 2.1–2.4).
 - Evolution: a message may gain fields only at its end, each behind a capability agreed in HELLO
-  (task 2.3); a decoder skips trailing bytes it does not know. Both peers are rbuild of nearby
-  releases (`rbuild --install HOST` copies the agent of the same release, D14), so this is enough; a version gap beyond it
+  (task 2.3); a decoder skips trailing bytes it does not know. Both peers are acola of nearby
+  releases (`acola --install HOST` copies the agent of the same release, D14), so this is enough; a version gap beyond it
   ends at HELLO with an error naming both versions.
 - Alternatives considered:
 
 | Format | For | Against |
 |---|---|---|
-| Protocol Buffers (`prost`) | a schema file, field-number evolution, every language, well known | a tag per field; `String` and `Vec` per name and entry on decode, so a 4,096-entry DIR page costs thousands of allocations; a `protoc` or `prost-build` step; length-delimited nesting means the header of a DATA message cannot be written before its size is known without copying. Evolution is its real strength, and D5's capability rule covers rbuild's case |
-| FlatBuffers, Cap'n Proto | zero-copy reads of whole messages; Cap'n Proto has RPC with promise pipelining | alignment and offset tables make small messages 1.5–2× larger, which counts at 6 MB/s (packed Cap'n Proto shrinks it, at a decode cost); builder-style Rust APIs; rbuild's lanes, priorities and pushes are its own, so their RPC layers go unused |
+| Protocol Buffers (`prost`) | a schema file, field-number evolution, every language, well known | a tag per field; `String` and `Vec` per name and entry on decode, so a 4,096-entry DIR page costs thousands of allocations; a `protoc` or `prost-build` step; length-delimited nesting means the header of a DATA message cannot be written before its size is known without copying. Evolution is its real strength, and D5's capability rule covers acola's case |
+| FlatBuffers, Cap'n Proto | zero-copy reads of whole messages; Cap'n Proto has RPC with promise pipelining | alignment and offset tables make small messages 1.5–2× larger, which counts at 6 MB/s (packed Cap'n Proto shrinks it, at a decode cost); builder-style Rust APIs; acola's lanes, priorities and pushes are its own, so their RPC layers go unused |
 | serde formats (`bincode`, `postcard`, `rkyv`) | no schema to write; compact (`postcard` uses varints) | the wire format is whatever the Rust types are, so a refactor changes the protocol silently; an allocation per owned field; Rust only |
 | MessagePack, CBOR | self-describing, easy to debug | field names or indices on the wire, larger and slower to decode, no schema checks |
-| gRPC (HTTP/2 + protobuf) | tooling, deadlines, streaming | one HTTP/2 connection shares one TCP window and its own flow control, which D2's lanes and D4's priorities replace; a whole stack between rbuild and the socket |
+| gRPC (HTTP/2 + protobuf) | tooling, deadlines, streaming | one HTTP/2 connection shares one TCP window and its own flow control, which D2's lanes and D4's priorities replace; a whole stack between acola and the socket |
 
   Verdict: the custom framing stays. What protobuf would add (a schema, checked evolution,
   readable docs) comes from the generated message table; what it costs (allocations, a tag per
@@ -274,7 +274,7 @@ Remote → local:
   local changes invalidate them (FUSE notify inval entry/inode) [v]. Missing names in a complete
   listing are answered as negative entries (node id 0) with the same timeout; the kernel caches
   them, and a plain ENOENT is not cached [v].
-- `open` never goes over the network: rbuild answers it locally, or the kernel does not send it
+- `open` never goes over the network: acola answers it locally, or the kernel does not send it
   (`NO_OPEN_SUPPORT`, below). FOPEN_KEEP_CACHE keeps the page cache across opens; `readdir` is
   served from the listing and cached by the kernel (FOPEN_CACHE_DIR): a 1000-name listing is 41
   READDIRPLUS, the `stat`s after it need no lookup, and a second listing sends no request, both
@@ -284,7 +284,7 @@ Remote → local:
   straight into the page cache (FUSE notify store): pushed pages are read with no READ [v].
 - FUSE init requests the performance options the kernel offers and runs without the rest: an
   option the kernel (or macFUSE, FreeBSD's `fusefs`, `fuser`) lacks is skipped, listed once in
-  `rbuild --explain` and in `--stats`, and never fails the mount. The list lives in the code.
+  `acola --explain` and in `--stats`, and never fails the mount. The list lives in the code.
   Performance options: async reads and direct I/O, parallel dirops, READDIRPLUS always, cached
   symlinks, `MAX_PAGES` and the largest `max_write`, `max_readahead` and `max_background`.
 - Both hosts offer every option here and in D13 and D28 but passthrough and FUSE over io_uring
@@ -303,7 +303,7 @@ Remote → local:
     backing file and `FOPEN_KEEP_CACHE` travel in the open reply. Without open replies the
     kernel still keeps the page cache across opens: one OPEN and one OPENDIR answered ENOSYS
     were the only ones, and the inval-inode and notify-store checks passed [v].
-  - `EXPLICIT_INVAL_DATA`, not `AUTO_INVAL_DATA` (a GETATTR per open): rbuild invalidates itself
+  - `EXPLICIT_INVAL_DATA`, not `AUTO_INVAL_DATA` (a GETATTR per open): acola invalidates itself
     with the notify messages above.
   - Writeback cache: D13. Passthrough, `splice` and FUSE over io_uring: D28.
 - Replies can be deferred: with one dispatch thread, a lookup answered from another thread 300 ms
@@ -328,7 +328,7 @@ Remote → local:
 
 ### D11. Remote metadata cache
 
-- Per tree, under `~/.rbuild/cache/<tree-id>/` on the build host: listings and attributes, never
+- Per tree, under `~/.acola/cache/<tree-id>/` on the build host: listings and attributes, never
   content. Records are encrypted with AES-128-GCM, or ChaCha20-Poly1305 on a host without AES
   instructions (D20), with a random nonce per record and a per-tree key that only the local side
   stores and sends in HELLO. The cache header names the cipher. A lost key means the cache is
@@ -393,7 +393,7 @@ Sources, highest confidence first:
 1. Files and directories changed since the last session (from CACHE_DELTA).
 2. Trace replay. A trace is a previous session's first-touch sequence: paths, times relative to
    the start, and fan-in (how many processes touched each). Traces live on the local side
-   (`~/Library/Caches/rbuild/<tree-id>/`); the last 3 are merged. Key: argv plus the working
+   (`~/Library/Caches/acola/<tree-id>/`); the last 3 are merged. Key: argv plus the working
    directory, falling back to the tree's latest trace.
 3. References in content the local side is about to send:
    - C/C++ `#include`, resolved with the search order seen in the remote's misses;
@@ -421,7 +421,7 @@ Scheduling:
 ### D13. Results
 
 - The remote completes writes locally. Data goes to a per-session staging directory on the build
-  host's disk (`~/.rbuild/work/<id>/staging`, treated like scratch), so write and close never wait
+  host's disk (`~/.acola/work/<id>/staging`, treated like scratch), so write and close never wait
   on the network.
 - The journal (U3) carries namespace operations in order, with objects as NodeRefs or remote ids.
   CLOSE_WRITE references staged content.
@@ -432,14 +432,14 @@ Scheduling:
 - Local apply: content goes into a temporary name in the target directory, mode and mtime are set,
   then it is renamed into place, so a file is either complete or absent. Journal operations apply
   in order; an operation waits for the content it references.
-- Times pass through unchanged in both directions. rbuild measures the clock offset with
+- Times pass through unchanged in both directions. acola measures the clock offset with
   PING/PONG and warns above 1 s. Rejected: shifting times by the offset. The measured offset jitters
   between sessions, so source mtimes would change, and tools that compare times for equality (git's
   index) would see every file as modified.
 - Exit: the build exits, the remote flushes its output (D21), the journal and uploads, then sends
-  EXIT (code, statistics, cache token). The local side applies everything and sends BYE, and rbuild exits with
+  EXIT (code, statistics, cache token). The local side applies everything and sends BYE, and acola exits with
   the build's code.
-  - A result that cannot be applied makes rbuild exit 70 with the list, even if the build succeeded
+  - A result that cannot be applied makes acola exit 70 with the list, even if the build succeeded
     (for example two names that differ only in case, on a case-insensitive Mac).
   - A lost connection exits 255; files already applied are whole.
 - With `-R`, writes fail with EROFS on the remote and nothing goes upstream.
@@ -447,12 +447,12 @@ Scheduling:
 ### D14. Implementation
 
 - `native/` is a Cargo workspace:
-  - `rbuild-proto`: wire format, no I/O;
-  - `rbuild-link`: lanes, scheduler, pacing, compression;
-  - `rbuild-local`: tree server, platform layer (D22), predictor, applier;
-  - `rbuild-remote`: FUSE, caches, staging, the remote platform layer (D23): POSIX and FUSE,
+  - `acola-proto`: wire format, no I/O;
+  - `acola-link`: lanes, scheduler, pacing, compression;
+  - `acola-local`: tree server, platform layer (D22), predictor, applier;
+  - `acola-remote`: FUSE, caches, staging, the remote platform layer (D23): POSIX and FUSE,
     with Linux-only features as fast paths;
-  - `rbuild`: one binary for both roles.
+  - `acola`: one binary for both roles.
 - Threads and channels, no async runtime: few streams, blocking file I/O, predictable latency.
 - `fuser` [v] (crates.io and its changelog, 2026-12-04): 0.19.0 of 2026-11-20, maintained (last
   commit 2026-12-01), pure-Rust backends for Linux and the BSDs. It has what D10, D23 and D28 use:
@@ -463,8 +463,8 @@ Scheduling:
   released yet. It does not have FUSE over io_uring: `add_capabilities()` refuses
   `FUSE_OVER_IO_URING`, and its issue #380 is open. A contributor's fork has the transport as a
   stack of pull requests that the project has not taken (only collaborators can open them).
-- FUSE over io_uring comes to rbuild as a pull request to `fuser`, never as a transport of rbuild's
-  own: rbuild builds on the existing fork's work where it holds up, agrees the API with `fuser`'s
+- FUSE over io_uring comes to acola as a pull request to `fuser`, never as a transport of acola's
+  own: acola builds on the existing fork's work where it holds up, agrees the API with `fuser`'s
   maintainer (and asks for the access a pull request needs), and depends on the branch by git
   revision only until a release has it (task 9.2).
 - builder [v] (`/etc/os-release`, `uname`, `/boot/config-*`, 2026-12-04): Ubuntu 22.04.5 LTS,
@@ -473,7 +473,7 @@ Scheduling:
 - Crates: `fuser` [v] (task 1.2, D10). To confirm: `zstd`, `aws-lc-rs` (the cache's ciphers, and
   rustls's provider in D17), `blake3`, `nix`, an embedded store for the cache (`redb` [?]),
   `inotify` (Linux), `notify` (Windows) and FSEvents bindings (D22) [?].
-- Namespaces: at first the prototype's agent script launches `rbuild remote` in place of sshfs;
+- Namespaces: at first the prototype's agent script launches `acola remote` in place of sshfs;
   later the binary does it itself.
 - Host binaries: static musl for Linux, cross-built on the Mac in a `rust:1-alpine` container
   (`native/scripts/build-linux.sh`, Docker Desktop's Linux VM) [v] (task 1.1, 2026-12-04: 2 min 17 s
@@ -481,7 +481,7 @@ Scheduling:
   host). builder's own Rust (1.75) is too old for the workspace (edition 2024). FreeBSD and macOS
   binaries later (task 11.6). One-off checks are standalone Cargo projects under
   `native/checks/` (own `[workspace]`), built the same way by `native/checks/build.sh NAME`.
-  `rbuild --install HOST` picks the binary by the host's `uname -sm` and copies it.
+  `acola --install HOST` picks the binary by the host's `uname -sm` and copies it.
 
 ### D15. Observability
 
@@ -500,17 +500,17 @@ Scheduling:
 | Mode | Data path | Used |
 |---|---|---|
 | `ssh` | the session's stdin/stdout | default |
-| `tcp` | TLS 1.3 over TCP, straight to rbuild's listener on the build host; no ssh | `--transport tcp`, or `auto` when the host has a listener configured |
+| `tcp` | TLS 1.3 over TCP, straight to acola's listener on the build host; no ssh | `--transport tcp`, or `auto` when the host has a listener configured |
 | `tcp-plain` | TCP without encryption, keys checked when the connection starts; no ssh | only in trusted mode (D19) |
 | `quic` | QUIC over UDP: one stream per priority class, DATAGRAM frames for hints | not in this change: a follow-up if task 9.4 calls for it |
 
 - ssh is the first priority: the default, the only way into builder today, and the path that
   milestones M1–M4 make fast before direct sockets come in M5.
 - A socket session uses no ssh: no ssh process runs and no ssh session stays open. The build host
-  runs rbuild's listener, and the two ends check each other's keys (D17).
-- With `auto`, rbuild uses the listener when the host's settings name one, with a connect timeout
+  runs acola's listener, and the two ends check each other's keys (D17).
+- With `auto`, acola uses the listener when the host's settings name one, with a connect timeout
   of 1 s, or 3 × the last round trip to that host when it is known. When the listener does not
-  answer, rbuild uses ssh and remembers that for the host for a day. A listener that answers with
+  answer, acola uses ssh and remembers that for the host for a day. A listener that answers with
   another key is an error, never a reason to fall back (D17).
 - Messages can now arrive out of order across lanes. Every DIR, ATTR and DATA carries its version,
   and the remote drops anything older than what an INVAL announced. Journal operations stay on one
@@ -543,18 +543,18 @@ Scheduling:
 
 ### D17. Socket listener and keys
 
-- The listener is `rbuild-agent --listen [ADDRESS:]PORT`, run as the build host's user: a systemd
+- The listener is `acola-agent --listen [ADDRESS:]PORT`, run as the build host's user: a systemd
   user unit, a launchd agent on macOS, or started by hand. It needs no root. It starts one session per connection, with the
   namespaces and the kill on disconnect of a session started over ssh. In the later modes the
   persistent agent (persistent-mode) and the server (server-mode) listen the same way.
 - Keys are made once, where they are used, and only public keys are exchanged:
-  - the listener makes its Ed25519 key on first start (`~/.rbuild/listener_key`, mode 0600), and
-    `rbuild-agent --key` prints the public key and its fingerprint;
-  - the client makes its key with `rbuild --key-gen` (`~/.config/rbuild/key`, mode 0600);
-  - the user adds the client's public key on the build host (`rbuild-agent --allow KEY`, into
-    `~/.rbuild/allowed_keys`), and the listener's key and address on the client
-    (`rbuild --trust HOST KEY`);
-  - `rbuild --pair HOST` does both over ssh, once, for users who have ssh to the host. It is a
+  - the listener makes its Ed25519 key on first start (`~/.acola/listener_key`, mode 0600), and
+    `acola-agent --key` prints the public key and its fingerprint;
+  - the client makes its key with `acola --key-gen` (`~/.config/acola/key`, mode 0600);
+  - the user adds the client's public key on the build host (`acola-agent --allow KEY`, into
+    `~/.acola/allowed_keys`), and the listener's key and address on the client
+    (`acola --trust HOST KEY`);
+  - `acola --pair HOST` does both over ssh, once, for users who have ssh to the host. It is a
     convenience: connections never use ssh.
 - `tcp`: TLS 1.3, rustls on aws-lc-rs. Both ends present self-signed certificates, and each checks
   the other's key against the keys it was given; nothing else counts, so there is no PKI. Nothing
@@ -604,22 +604,22 @@ when the round trip is under 2 ms and the rate at least 50 MB/s, or with `--prof
 
 ### D19. Trusted mode
 
-- `--trusted`, or `trusted = true` for a host in rbuild's config, allows `tcp-plain`: no
+- `--trusted`, or `trusted = true` for a host in acola's config, allows `tcp-plain`: no
   encryption and no per-frame MAC. `auto` never picks it otherwise.
 - Keys are still checked when a connection starts (D17), which costs nothing per frame. That keeps
   stray connections and other users out, not attackers on the LAN.
 - Trusted means everyone who can see or inject packets on the path is trusted with the tree's
-  contents and the build's outputs. rbuild prints that once per host.
+  contents and the build's outputs. acola prints that once per host.
 
 ### D20. Ciphers
 
 Encryption costs CPU on both ends: on a LAN it can cap the rate, and on a small build host it
 competes with the build. The cheapest cipher depends on the crypto library as much as on the CPU,
-so rbuild ranks ciphers per library and CPU, from measurements on modern machines and on the
+so acola ranks ciphers per library and CPU, from measurements on modern machines and on the
 development Mac (older profile).
 
 - ssh: OpenSSH puts `chacha20-poly1305@openssh.com` first, and builder negotiates it today [v].
-  rbuild reorders the host's effective `Ciphers` (from `ssh -G`) by the table below and passes the
+  acola reorders the host's effective `Ciphers` (from `ssh -G`) by the table below and passes the
   list to its master, so a cipher the user's configuration excludes stays excluded. The table is
   keyed by the local ssh's crypto library (from `ssh -V`) and the CPU:
 
@@ -654,15 +654,15 @@ development Mac (older profile).
   starts the agent, and arguments no longer pass through a remote shell's quoting.
 - IO carries the build's standard output and standard error as two streams, in frames of at most
   16 KiB, in class U1: the user watches them, and demand requests, being shorter, still go first.
-  The build's stdout goes to rbuild's stdout and its stderr to rbuild's stderr. The prototype
-  merges both into stderr (`sshfs/rbuild-agent` redirects stdout [v]).
+  The build's stdout goes to acola's stdout and its stderr to acola's stderr. The prototype
+  merges both into stderr (`sshfs/acola-agent` redirects stdout [v]).
 - Each stream keeps its order; across the two, frames keep the order in which the agent read
   them. The agent reads the pipes only while less than 1 MiB of output waits to be sent (est.), so
   a build that prints faster than the link carries blocks, as it would on a slow terminal.
-- EXIT leaves only after the last IO frame, so all output is out before rbuild exits.
+- EXIT leaves only after the last IO frame, so all output is out before acola exits.
 - Standard input is `/dev/null`, as in the prototype. IO's stream number leaves room for stdin in a
   later protocol version.
-- SIGNAL carries Ctrl-C (SIGINT), SIGTERM and SIGHUP from rbuild to the build's process group. A
+- SIGNAL carries Ctrl-C (SIGINT), SIGTERM and SIGHUP from acola to the build's process group. A
   build still running 1 s later is killed with all its processes (D23), so remote-build's 2-second limit
   holds. Over ssh the build used to learn of Ctrl-C only from the connection dropping; now it can
   clean up first.
@@ -672,7 +672,7 @@ development Mac (older profile).
 ### D22. Local platform layer
 
 Clients run on macOS, Linux and Windows (project-requirements, platform-support). Everything
-platform-specific on the local side sits behind one interface in `rbuild-local`, so the tree server,
+platform-specific on the local side sits behind one interface in `acola-local`, so the tree server,
 predictor and applier are the same code everywhere:
 
 | Part | macOS | Linux | Windows (windows-client) |
@@ -685,7 +685,7 @@ predictor and applier are the same code everywhere:
 | Flush at a barrier (persistent-mode D3) | `FSEventStreamFlushSync` | drain inotify | read the USN journal to its end |
 
 - The `notify` crate covers inotify, ReadDirectoryChangesW, kqueue and FSEvents behind one API,
-  and is the live watcher on Windows. It has no history and no flush, so on macOS rbuild keeps its
+  and is the live watcher on Windows. It has no history and no flush, so on macOS acola keeps its
   own FSEvents stream, which gives history, live events and flush from one source; on Linux it
   adds new directories' watches too late (below).
 - No portable library gives changes since the last run; that needs each platform's journal. Where
@@ -695,7 +695,7 @@ predictor and applier are the same code everywhere:
   event id it handled, the same code as the start (D11) from another id. inotify's
   `IN_Q_OVERFLOW` and a full ReadDirectoryChangesW buffer name no subtree, so the whole tree is
   checked with VALIDATE.
-- A volume with no FSEvents UUID (mounted `nobrowse`) gets no events, live or history [v]; rbuild
+- A volume with no FSEvents UUID (mounted `nobrowse`) gets no events, live or history [v]; acola
   runs a tree there without the remote cache, with kernel timeouts of 1 s instead of D10's hour,
   and says so.
 - macOS overflow [v] (`native/checks/fsevents/macos`, 2026-12-04): a live stream whose callback
@@ -715,7 +715,7 @@ predictor and applier are the same code everywhere:
   as changed, recursively. notify stays the watcher on Windows.
 - Names travel as UTF-8. The layer converts Windows' UTF-16 names and reports names it cannot
   convert (windows-client).
-- No Watchman: rbuild does not depend on an external watcher daemon, even where one runs.
+- No Watchman: acola does not depend on an external watcher daemon, even where one runs.
 - Rejected: one portable stat-scan of the whole tree at every start. It costs a full local walk
   before the first compile (1M entries: seconds), which D2 rules out.
 
@@ -728,8 +728,8 @@ has is a fast path behind this layer, never something the protocol depends on.
 |---|---|---|---|
 | FUSE | kernel FUSE, mounted in a user namespace (4.18+) | `fusefs`, `vfs.usermount=1` and access to `/dev/fuse` [?] task 11.6 | macFUSE with its FSKit backend (no kernel extension) or FUSE-T [?] task 11.6 |
 | Tree visible to | the build only (mount namespace) | the build's user (no `allow_other`) | the build's user (no `allow_other`) |
-| Mount path | `~/.rbuild/work/<tree id>/src` (D24) | same | same |
-| Scratch directories | bind mounts in the namespace | served by rbuild's file system from the host's disk | as FreeBSD |
+| Mount path | `~/.acola/work/<tree id>/src` (D24) | same | same |
+| Scratch directories | bind mounts in the namespace | served by acola's file system from the host's disk | as FreeBSD |
 | Ending every process | PID namespace | `procctl(PROC_REAP_ACQUIRE)`, then `PROC_REAP_KILL` | process group, and descendants tracked from the agent [?] task 11.6 |
 | Fast paths | passthrough, FUSE over io_uring, cloned queues (D10, group 9) | none yet | none yet |
 | Memory pressure (persistent mode) | `/proc/pressure/memory` | `vm.stats` | `kern.memorystatus_level` |
@@ -757,13 +757,13 @@ has is a fast path behind this layer, never something the protocol depends on.
   - Kernel-only paths without a user-space hop (EROFS over fscache, fanotify pre-content events,
     a block device through ublk, virtiofs with DAX): D28.
   - So FUSE stays. Speed comes from fewer requests (D10–D12) and Linux's fast paths (D28).
-- overlayfs on Linux, considered: rbuild's mount as the lower layer and the host's disk as the
+- overlayfs on Linux, considered: acola's mount as the lower layer and the host's disk as the
   upper, so writes stay in the kernel at disk speed, without root in a user namespace (5.11+).
   Not the default: overlayfs leaves changes to the lower layer while mounted undefined, and
-  rbuild's lower layer changes with every local edit (INVAL, persistent mode); copy-up reads a
+  acola's lower layer changes with every local edit (INVAL, persistent mode); copy-up reads a
   whole file through FUSE before an append; renaming a lower directory fails with EXDEV without
   `redirect_dir`, which unprivileged mounts lack [?] task 9.5; results would need whiteouts and
-  opaque directories parsed. Staging in rbuild's file system with passthrough for staged files
+  opaque directories parsed. Staging in acola's file system with passthrough for staged files
   (task 9.2) gives disk-speed writes without these. Task 9.5 measures both on a write-heavy build;
   overlayfs becomes an opt-in fast path only if it wins there.
 
@@ -772,17 +772,17 @@ has is a fast path behind this layer, never something the protocol depends on.
 - A tree has a random 128-bit tree id, assigned by the client the first time it builds that tree
   root. The client's tree registry (in its data directory) maps the root's (volume id, file id) to
   the tree id, the tree key (D11) and the root's last path. Nothing is written into the tree.
-- Tree root: the nearest ancestor of the working directory with `.rbuild.toml` or
-  `.rbuild-scratch`, else the top of the git work tree, else the working directory. A build
+- Tree root: the nearest ancestor of the working directory with `.acola.toml` or
+  `.acola-scratch`, else the top of the git work tree, else the working directory. A build
   started in a subdirectory belongs to the same tree and runs in that subdirectory.
 - A tree moved or renamed within its volume keeps its id (its file id stays). A copy or a new clone
   gets a new id. A root with an unknown file id whose path matches a registry entry whose own root
   is gone takes that entry over (a move across volumes, a restore).
-- On the host, `~/.rbuild/work/<tree id>/` holds what the tree keeps between sessions: the mount
+- On the host, `~/.acola/work/<tree id>/` holds what the tree keeps between sessions: the mount
   point `src`, scratch directories, the metadata cache (D11) and the kept outputs (D25). The mount
   path is the same in every session, so absolute paths in outputs and in tools' caches stay valid.
 - Host state of a tree unused for 30 days (default) is removed when the agent starts;
-  `rbuild --forget [HOST]` removes it at once.
+  `acola --forget [HOST]` removes it at once.
 - Rejected: the path as identity, as in the prototype (directory name plus a checksum of the
   path). Two machines with the same path would share state on a host, a moved tree would lose it,
   and a new tree at an old path would inherit the old one's scratch outputs.
@@ -792,7 +792,7 @@ has is a fast path behind this layer, never something the protocol depends on.
 - An incremental build reads what the last build wrote: object files, class files, generated
   sources. Outside scratch directories these live in the local tree, so without help the next
   session reads them back over the link, although the host made them.
-- The agent keeps each output it uploaded under `~/.rbuild/work/<tree id>/outputs/`, by content id
+- The agent keeps each output it uploaded under `~/.acola/work/<tree id>/outputs/`, by content id
   (BLAKE3), encrypted with the tree key as in D11. APPLIED reports each output's local NodeRef and
   version after the apply. When a later session's metadata shows that file unchanged since then, a
   read is served from the kept copy, without a transfer. A local change gives the file a new
@@ -802,7 +802,7 @@ has is a fast path behind this layer, never something the protocol depends on.
   holds.
 - Caps: 2 GiB per tree, 10 GiB in total (est., set by task 6.6), least recently used first;
   `keep_outputs = false` per host turns it off.
-- Directories listed in `.rbuild-scratch` never come back at all; kept outputs are for outputs the
+- Directories listed in `.acola-scratch` never come back at all; kept outputs are for outputs the
   user also needs locally.
 - Rejected: keeping source content as well. It breaks the project's premise (the tree is not
   copied to the host's disk), and predictive push (D12) already covers sources.
@@ -810,13 +810,13 @@ has is a fast path behind this layer, never something the protocol depends on.
 ### D26. Custom connection commands and forwarded ports
 
 - The ssh command is a setting from the first milestone (M1), as rsync's `-e` is: the
-  `--ssh CMD` option, the `RBUILD_SSH` variable, or `ssh_command` per host in the configuration,
+  `--ssh CMD` option, the `ACOLA_SSH` variable, or `ssh_command` per host in the configuration,
   in that order of precedence; the default is `ssh`. CMD is split into words like a shell would,
   without running a shell. It names any ssh-compatible client and its own options
-  (`--ssh "ssh -F ~/.ssh/build_config -i ~/.ssh/build_key"`, Teleport's `tsh ssh`). rbuild still adds
+  (`--ssh "ssh -F ~/.ssh/build_config -i ~/.ssh/build_key"`, Teleport's `tsh ssh`). acola still adds
   its options (master socket, cipher order, `Compression=no`), so every ssh feature stays.
-- `--connect CMD`, `RBUILD_CONNECT` or `connect` per host names a command that gives a byte stream to a shell on the host on its
-  stdin and stdout, such as `virtctl ssh --command`, `kubectl exec -i` or `docker exec -i`. rbuild
+- `--connect CMD`, `ACOLA_CONNECT` or `connect` per host names a command that gives a byte stream to a shell on the host on its
+  stdin and stdout, such as `virtctl ssh --command`, `kubectl exec -i` or `docker exec -i`. acola
   appends the agent's command line as the last argument. Nothing ssh-specific applies: no master,
   no cipher choice; each lane runs the command again.
 
@@ -829,13 +829,13 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
 ```
 
 - A ProxyCommand in the user's ssh configuration (`virtctl port-forward --stdio=true`) needs no
-  rbuild setting and keeps the master; the README shows it first.
+  acola setting and keeps the master; the README shows it first.
 - Forwarded ports: `address = "127.0.0.1:7700"` per host makes `tcp` connect there instead of to
   the host's name, for a port that `ssh -L`, `kubectl port-forward` or `virtctl port-forward`
   forwards to the listener, which can then bind only the host's loopback
-  (`rbuild-agent --listen 127.0.0.1:7700`). The listener's key is still checked (D17), so a forward
+  (`acola-agent --listen 127.0.0.1:7700`). The listener's key is still checked (D17), so a forward
   cannot stand in for another host.
-- `forward = ["kubectl", "port-forward", "pod/builder-0", "7700:7700"]` per host lets rbuild start
+- `forward = ["kubectl", "port-forward", "pod/builder-0", "7700:7700"]` per host lets acola start
   the forward itself: it runs the command, waits until the local port accepts (up to 10 s), keeps
   it for the persist period (remote-build, "Session reuse") and stops it then. Lanes open more
   connections to the same port.
@@ -848,7 +848,7 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   runs in under 2 minutes on builder and after every task that changes behaviour. Corpus runs take
   from tens of minutes to hours, so they run only when the user confirms them (execution plan,
   Rules).
-- `native/tests/smoke.sh sshfs/rbuild builder` passes in 55–77 s [v] (2026-12-04, from the
+- `native/tests/smoke.sh sshfs/acola builder` passes in 55–77 s [v] (2026-12-04, from the
   development Mac, 121 ms RTT): 21 checks pass, the workspace's cold build takes about 20 s and
   Ctrl-C ends the remote build in 0.2–0.5 s. One skip: separate stdout and stderr, since the
   prototype sends the build's stdout to stderr. Each tree's checks run as a group of their own,
@@ -856,12 +856,12 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   SFTP" failed once and did not recur.
 
 - Projects that take 5 to 10 minutes to build cold on the development Mac itself, one or more per
-  supported tool, pinned by commit in `native/bench/corpus.toml`, plus rbuild building itself.
+  supported tool, pinned by commit in `native/bench/corpus.toml`, plus acola building itself.
   Candidates, timed in task 1.5; one outside 5–10 minutes is replaced by the next candidate:
 
 | Tool | Project (candidates) | Command | Checks (tool-integration T9) |
 |---|---|---|---|
-| Cargo (self-hosted) | rbuild's own `native/` workspace | `cargo build --release` | clippy |
+| Cargo (self-hosted) | acola's own `native/` workspace | `cargo build --release` | clippy |
 | Make, autotools | curl | `./configure --with-openssl && make` | — |
 | Make | git | `make` | — |
 | CMake, C++ | Protocol Buffers | `cmake -B build && cmake --build build` | clang-tidy |
@@ -886,7 +886,7 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
 
 ### D28. Keeping requests in the kernel
 
-FUSE costs a round trip from the kernel to rbuild and back for every request that reaches it
+FUSE costs a round trip from the kernel to acola and back for every request that reaches it
 (est. 5–20 µs, plus a context switch each way). The aim is that, once a file is known, the build's
 system calls never leave the kernel, and that the alternatives without any user-space hop are
 measured before they are ruled out.
@@ -903,11 +903,11 @@ In order of what they remove, all without root:
 | FUSE over io_uring: requests through shared rings, one queue per CPU | the system call per request, wake-ups | Linux 6.14+ with the `fuse` module's `enable_uring` set by root; not in `fuser` (D14) (task 9.2) |
 | `splice` on `/dev/fuse` (`FUSE_SPLICE_READ`, `SPLICE_WRITE`, `SPLICE_MOVE`): write data and read replies pass through a pipe as page references | the copy of each read and write body through the agent's buffers | Linux; `fuser` support [?] task 9.2; pays off only for large bodies, so not for files passthrough already serves |
 
-- What reaches rbuild then is mostly the first `open` of a file not yet fetched, and misses, which
+- What reaches acola then is mostly the first `open` of a file not yet fetched, and misses, which
   wait on the network anyway. Task 9.6 measures how many requests and how much time per corpus
-  build go to rbuild after a warm start; the alternatives below are prototyped only if that time
+  build go to acola after a warm start; the alternatives below are prototyped only if that time
   is a real share of the build.
-- On the data path, `splice` and `sendfile` carry only raw frames rbuild does not compress, hash
+- On the data path, `splice` and `sendfile` carry only raw frames acola does not compress, hash
   or encrypt in user space (D18's zero copy; never over ssh or rustls), on Linux behind D22; task
   11.4 measures them.
 
@@ -917,16 +917,16 @@ an ordinary account):
 | Alternative | How it works | Against |
 |---|---|---|
 | fanotify pre-content events on a real file system (the "HSM" hooks) | the agent lays the tree out on ext4, XFS or tmpfs with empty placeholder files; the first access to a file blocks until the agent fills it; afterwards the kernel serves it natively | Linux 6.14+ [?] task 11.9; needs `CAP_SYS_ADMIN`; names must all exist up front (no hook for lookups), so the whole listing comes first, which D2 avoids; content lands on disk unless the file system is tmpfs |
-| EROFS over fscache on demand (Nydus's path) | rbuild writes an EROFS metadata image of the tree; data blobs are fetched by the agent on demand through cachefiles; the kernel serves everything from the page cache | root; one image per snapshot of the tree, so local edits mean a new image or an overlay on top; cachefiles keeps data on disk (encrypt or tmpfs) |
+| EROFS over fscache on demand (Nydus's path) | acola writes an EROFS metadata image of the tree; data blobs are fetched by the agent on demand through cachefiles; the kernel serves everything from the page cache | root; one image per snapshot of the tree, so local edits mean a new image or an overlay on top; cachefiles keeps data on disk (encrypt or tmpfs) |
 | composefs (EROFS metadata, overlayfs, content-addressed backing files) | the tree as an image whose files point to content files fetched by id | root for EROFS mounts [?]; content files must be present before a file opens, so no lazy loading without fanotify |
 | ublk with a file-system image | a block device served by the agent over io_uring, with EROFS or ext4 on it; the kernel's file-system code does all metadata work, only missing blocks reach the agent | root to mount; the tree must be laid out as an image first |
 | virtiofs with DAX | builds in a microVM; the host's virtiofs daemon maps file pages into the guest's memory | a VM per build or session; the daemon is still user space, but the guest reads mapped pages without requests |
 | FUSE-BPF | BPF programs answer lookups and attributes in the kernel and pass I/O to backing files | not in mainline Linux (Android) [?] |
-| rbuild's own kernel file system (a Linux VFS module, `rbuildfs`) | the module keeps rbuild's model in the kernel: whole-directory replies go into the dentry and inode caches, pushed content into the page cache, invalidations apply in place; only misses go to the agent, through a shared-memory ring, and data could even arrive by kTLS sockets owned by the module | root to load it, a module per kernel version, signing under Secure Boot, a kernel crash takes the host down, Linux only (FreeBSD would need its own) |
+| acola's own kernel file system (a Linux VFS module, `acolafs`) | the module keeps acola's model in the kernel: whole-directory replies go into the dentry and inode caches, pushed content into the page cache, invalidations apply in place; only misses go to the agent, through a shared-memory ring, and data could even arrive by kTLS sockets owned by the module | root to load it, a module per kernel version, signing under Secure Boot, a kernel crash takes the host down, Linux only (FreeBSD would need its own) |
 
-A custom kernel file system removes FUSE's generic protocol and lets rbuild decide what the
+A custom kernel file system removes FUSE's generic protocol and lets acola decide what the
 kernel caches ahead of requests, which FUSE's notify messages do only in part. It is the most
-work and the most risk, so it is worth it only for a fleet of hosts rbuild's operator controls,
+work and the most risk, so it is worth it only for a fleet of hosts acola's operator controls,
 and only if task 9.6 shows the user-space share is large after the first table's techniques.
 Task 11.10 prototypes the miss path (lookups and reads through a ring) to measure the gain.
 
@@ -937,7 +937,7 @@ Purely in user space, with no kernel file system at all (no root):
 | seccomp user notification with fd injection (Linux 5.9+) | path-based calls of the build (`openat`, `statx`, `access`, `readlink`, `execve`) stop in the kernel and wake the agent, which opens the file in a tmpfs it fills on demand and injects the descriptor (`SECCOMP_IOCTL_NOTIF_ADDFD`); reads, `getdents` and `mmap` on that descriptor then run natively | a BPF filter cannot read path strings, so every path-based call of every path goes to the agent, including repeats that FUSE answers from the dentry cache; io_uring's file operations bypass seccomp, so it must be blocked for the build; many calls to cover (`openat2`, `*at` variants, `execveat`) |
 | `LD_PRELOAD` interposition | the C library's file calls are answered in the build's own processes, from memory shared with the agent | static binaries and direct system calls bypass it; evaluated below as a fast path on top of FUSE, not a replacement |
 | ptrace (as PRoot does) | the agent edits each system call | two context switches per call; several times slower on builds |
-| A user-space kernel (gVisor's `runsc --rootless`) | the build runs on gVisor's own VFS in user space, with files served by rbuild | every system call of the build is handled in user space, a large overhead on compiler workloads [?]; its value is sandboxing, which servers could use separately |
+| A user-space kernel (gVisor's `runsc --rootless`) | the build runs on gVisor's own VFS in user space, with files served by acola | every system call of the build is handled in user space, a large overhead on compiler workloads [?]; its value is sandboxing, which servers could use separately |
 
 - None of these takes the kernel–user-space hop away: they move it from the file system to the
   system-call boundary, where the kernel's caches no longer help. seccomp with fd injection is the
@@ -949,7 +949,7 @@ Builds whose binaries are static (the Go toolchain, `-static` musl tools) are no
 they keep using FUSE, and so does everything else the library does not cover. FUSE stays the
 ground truth, so a call the library misses is slower, never wrong.
 
-- `librbuild_preload.so` is set in the build's `LD_PRELOAD` by the agent. It maps a read-only
+- `libacola_preload.so` is set in the build's `LD_PRELOAD` by the agent. It maps a read-only
   table the agent shares (a `memfd`): path → attributes, state and, for content already in the RAM
   store, the backing file in the session's tmpfs. Entries carry a generation, read under a seqlock,
   so invalidations (D10) apply without locks in the build.
@@ -978,13 +978,13 @@ ground truth, so a call the library misses is slower, never wrong.
 - What it saves: a stat that FUSE's caches answer costs about 1 µs in the kernel (est.); from the
   shared table, under 0.1 µs. The bigger saving is the first `open` of a known file (one FUSE
   request, est. 10–20 µs) and reads where passthrough is missing. Task 9.8 measures it on builder.
-- Risk: an interposition bug gives a wrong answer, not an error. `RBUILD_PRELOAD_CHECK=1` makes the
+- Risk: an interposition bug gives a wrong answer, not an error. `ACOLA_PRELOAD_CHECK=1` makes the
   library ask FUSE as well and abort on any difference; the corpus runs with it in task 9.8, and
   the same-results check (project-requirements task 1.1) runs with the library on.
 
 #### The miss path without user space
 
-A kernel file system (`rbuildfs`, above) still sends misses to the agent in user space, and the
+A kernel file system (`acolafs`, above) still sends misses to the agent in user space, and the
 agent to the network. A kernel module can own sockets itself (`sock_create_kern`), as NFS, SMB,
 Ceph and 9p do, so the miss path could stay in the kernel:
 
@@ -1006,7 +1006,7 @@ Ceph and 9p do, so the miss path could stay in the kernel:
   per lookup and per open (NFSv4 compounds help only in part), no prediction or push, root to
   mount on the host, and a server exported from the user's machine.
 - Verdict: only for a LAN with direct sockets, and only after the polling variant has been
-  measured; task 11.10 adds a kTLS lane to the `rbuildfs` prototype to compare the two.
+  measured; task 11.10 adds a kTLS lane to the `acolafs` prototype to compare the two.
 
 - Verdict for now: FUSE with the techniques of the first table, everywhere; seccomp interception
   and a custom kernel module only if tasks 9.7 and 11.10 show a clear gain; the `LD_PRELOAD` fast
@@ -1081,7 +1081,7 @@ Remote → local:
   buffer] → on macOS history from the last id; elsewhere VALIDATE of the tree (D22).
 - [One FUSE dispatch thread saturates on many-core hosts] → seen with trivial requests (task 1.2,
   D10); cloned queues (tasks 9.1, 11.5).
-- [Nagle on non-tty ssh sessions] → not seen on either host (task 1.3); sockets rbuild owns set
+- [Nagle on non-tty ssh sessions] → not seen on either host (task 1.3); sockets acola owns set
   TCP_NODELAY.
 - [Remote RAM on small hosts (builder: 7 GiB)] → content store cap; pushes stop when it is full.
 - [Case and Unicode normalization: the Mac usually folds both, Linux neither] → names are used as

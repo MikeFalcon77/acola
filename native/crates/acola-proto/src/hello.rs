@@ -109,7 +109,7 @@ impl fmt::Display for Side {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "rbuild {} speaks protocol {} (accepts {}-{})",
+            "acola {} speaks protocol {} (accepts {}-{})",
             self.release, self.version, self.min_version, self.version
         )
     }
@@ -127,7 +127,7 @@ impl fmt::Display for VersionMismatch {
         write!(
             f,
             "incompatible protocol versions: local {}, remote {}; install the same release on \
-             both sides (rbuild --install HOST)",
+             both sides (acola --install HOST)",
             self.local, self.remote
         )
     }
@@ -230,8 +230,8 @@ mod tests {
             .unwrap_err()
             .to_string();
         for want in [
-            format!("local rbuild {RELEASE} speaks protocol {PROTOCOL_VERSION}"),
-            "remote rbuild 0.9.0 speaks protocol 9 (accepts 7-9)".into(),
+            format!("local acola {RELEASE} speaks protocol {PROTOCOL_VERSION}"),
+            "remote acola 0.9.0 speaks protocol 9 (accepts 7-9)".into(),
         ] {
             assert!(text.contains(&want), "{text:?} lacks {want:?}");
         }
@@ -242,11 +242,11 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            text.contains("local rbuild 0.5.0 speaks protocol 5 (accepts 4-5)"),
+            text.contains("local acola 0.5.0 speaks protocol 5 (accepts 4-5)"),
             "{text}"
         );
         assert!(
-            text.contains("remote rbuild 0.2.0 speaks protocol 2"),
+            text.contains("remote acola 0.2.0 speaks protocol 2"),
             "{text}"
         );
     }

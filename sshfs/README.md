@@ -1,37 +1,37 @@
-# rbuild
+# acola
 
 Run a build on a remote Linux host against the source tree on this machine,
 without copying the tree there. Outputs land back in the local tree.
 
 ```sh
 cd my-project
-rbuild builder -- make            # or: cargo build, mvn package, ./build.sh …
+acola builder -- make            # or: cargo build, mvn package, ./build.sh …
 ```
 
 ## How it works
 
 ```
 local                                        build host
-sftp-server -d $PWD <── ssh stdin/stdout ──> rbuild-agent
+sftp-server -d $PWD <── ssh stdin/stdout ──> acola-agent
                                               unshare: user + mount + PID namespace
-                                               ├─ sshfs -o passive → ~/.rbuild/work/<id>/src
-                                               ├─ bind mounts from .rbuild-scratch
+                                               ├─ sshfs -o passive → ~/.acola/work/<id>/src
+                                               ├─ bind mounts from .acola-scratch
                                                └─ CMD (stdout → stderr; stdout carries SFTP)
 ```
 
 - One ssh connection. The local `sftp-server` serves the tree; the agent mounts
   it with `sshfs -o passive`, like `rsync --server` speaking over the pipe.
 - The mount exists only in the build's mount namespace: other processes on the
-  host see an empty `~/.rbuild/work/<id>/src`.
+  host see an empty `~/.acola/work/<id>/src`.
 - The mount path is the same on every run of the same local directory, so
   incremental builds and absolute paths in caches keep working.
 - Ctrl-C or a dropped connection kills the whole remote build (PID namespace).
-- The build's exit code becomes `rbuild`'s exit code.
+- The build's exit code becomes `acola`'s exit code.
 
 ## Setup
 
 Local (macOS or Linux): OpenSSH `sftp-server` (macOS: `/usr/libexec/sftp-server`;
-set `RBUILD_SFTP_SERVER` elsewhere, e.g. `/usr/lib/openssh/sftp-server`).
+set `ACOLA_SFTP_SERVER` elsewhere, e.g. `/usr/lib/openssh/sftp-server`).
 
 Build host (Linux):
 
@@ -42,21 +42,21 @@ Build host (Linux):
 - util-linux `unshare`, `mountpoint`.
 
 ```sh
-rbuild --install builder          # copies rbuild-agent to ~/.rbuild/bin/
+acola --install builder          # copies acola-agent to ~/.acola/bin/
 ```
 
-Optional `~/.rbuild/env` on the build host is sourced before the build, for
+Optional `~/.acola/env` on the build host is sourced before the build, for
 toolchains outside the default `PATH`:
 
 ```sh
-PATH=$HOME/.rbuild/toolchains/jdk/bin:$HOME/.rbuild/toolchains/maven/bin:$PATH
+PATH=$HOME/.acola/toolchains/jdk/bin:$HOME/.acola/toolchains/maven/bin:$PATH
 export PATH
 ```
 
 ## Per-project config
 
-`.rbuild-scratch` in the project root: one relative directory per line. Each is
-bind-mounted from the build host's disk (`~/.rbuild/work/<id>/scratch/<dir>`),
+`.acola-scratch` in the project root: one relative directory per line. Each is
+bind-mounted from the build host's disk (`~/.acola/work/<id>/scratch/<dir>`),
 so heavy intermediate output never crosses the wire. An empty directory is
 created locally as the mount point.
 
@@ -69,12 +69,12 @@ created locally as the mount point.
 | Go | none (caches live in the host's `~/.cache/go-build`) | `go build -o bin/` |
 | .NET | `obj`, `bin` | `dotnet publish -o dist` |
 
-`rbuild -R HOST CMD` serves the tree read-only.
+`acola -R HOST CMD` serves the tree read-only.
 
 ## Examples and tests
 
 `examples/` holds C, Go, Rust and Java projects; the Rust and Java ones run
-their `build.sh` (`rbuild builder ./build.sh`). `tests/smoke.sh HOST` runs
+their `build.sh` (`acola builder ./build.sh`). `tests/smoke.sh HOST` runs
 the checks: write-back, exit code, stdout isolation, namespace isolation,
 read-only mode, scratch dirs and incremental builds, Go build, Ctrl-C and
 connection-drop cleanup.
@@ -92,7 +92,7 @@ connection-drop cleanup.
   resolve to your home, not `/root`.
 - macOS file names are case-insensitive, Linux tools are not.
 - Absolute symlinks in the tree point at the build host's filesystem.
-- "Not copied" means not written to the host's disk by rbuild: contents pass
+- "Not copied" means not written to the host's disk by acola: contents pass
   through its page cache, and scratch dirs and tool caches (`~/.m2`,
   `~/.cargo`, Go's build cache) keep derived files there.
 - sshfs's own stdin/stdout are the only SFTP channel; `scp`/`rsync` from the

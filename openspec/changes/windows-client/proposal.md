@@ -2,7 +2,7 @@
 
 ## Why
 
-rbuild's clients are macOS and Linux. Developers on Windows have the same problem, a local machine
+acola's clients are macOS and Linux. Developers on Windows have the same problem, a local machine
 slower than a build host, and often a tree that must stay on Windows for their editor and tools.
 WSL is no answer for a tree on a Windows volume: WSL 2 reaches it through a 9P file server, so
 every file access from the Linux client would pay a second file-system hop before the network one.
@@ -36,8 +36,8 @@ lists Windows among the client platforms.
 
 ## Impact
 
-- Code: the Windows part of `rbuild-local`'s platform layer, the applier's name checks, console
-  handling in `rbuild`, and the Windows daemon socket. Crates: `windows-sys`, `notify`, `gix` (the
+- Code: the Windows part of `acola-local`'s platform layer, the applier's name checks, console
+  handling in `acola`, and the Windows daemon socket. Crates: `windows-sys`, `notify`, `gix` (the
   git index) [?] task 1.1.
 - Builds: `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` binaries.
 - Hosts: a Windows 11 machine from the user for the tests; build hosts are unchanged.

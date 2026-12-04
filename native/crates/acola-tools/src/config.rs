@@ -1,4 +1,4 @@
-//! The `.rbuild.toml` model: scratch, fetch and push rules, preset overrides and the scratch
+//! The `.acola.toml` model: scratch, fetch and push rules, preset overrides and the scratch
 //! store (tool-integration design.md T3, T4, T10).
 //!
 //! ```toml
@@ -38,7 +38,7 @@ pub enum Store {
     Tmpfs,
 }
 
-/// A parsed `.rbuild.toml`. Absent entries are `None` or empty, and the defaults apply.
+/// A parsed `.acola.toml`. Absent entries are `None` or empty, and the defaults apply.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -87,7 +87,7 @@ pub struct PresetOverride {
     pub vars: BTreeMap<String, String>,
 }
 
-/// Settings a tree takes from its `.rbuild.toml`, else from the host's configuration, else the
+/// Settings a tree takes from its `.acola.toml`, else from the host's configuration, else the
 /// defaults.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
@@ -151,16 +151,16 @@ impl PresetOverride {
 }
 
 impl Config {
-    /// Parses and checks a `.rbuild.toml`.
+    /// Parses and checks a `.acola.toml`.
     pub fn parse(text: &str) -> Result<Config, Error> {
-        let c: Config = toml::from_str(text).map_err(|e| Error(format!(".rbuild.toml: {e}")))?;
+        let c: Config = toml::from_str(text).map_err(|e| Error(format!(".acola.toml: {e}")))?;
         c.check()?;
         Ok(c)
     }
 
-    /// Reads `root/.rbuild.toml`; `None` when there is none.
+    /// Reads `root/.acola.toml`; `None` when there is none.
     pub fn load(root: &Path) -> Result<Option<Config>, Error> {
-        read_optional(root, ".rbuild.toml")?
+        read_optional(root, ".acola.toml")?
             .map(|t| Config::parse(&t))
             .transpose()
     }

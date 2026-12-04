@@ -14,7 +14,7 @@ modification time, or not at all.
 
 #### Scenario: Connection lost during upload
 - **WHEN** the connection is lost while outputs are being sent
-- **THEN** each output is either absent or complete in the local tree, and rbuild exits 255
+- **THEN** each output is either absent or complete in the local tree, and acola exits 255
 
 ### Requirement: Temporary files are not sent
 A file the build deletes, or renames another file over, within 100 ms of closing it SHALL NOT be
@@ -25,13 +25,13 @@ sent.
 - **THEN** the content is sent once, as `out`
 
 ### Requirement: Results applied before exit
-rbuild SHALL exit only after every result has been applied to the local tree. When a result cannot
-be applied, rbuild SHALL exit 70 and list the paths, even if the build succeeded.
+acola SHALL exit only after every result has been applied to the local tree. When a result cannot
+be applied, acola SHALL exit 70 and list the paths, even if the build succeeded.
 
 #### Scenario: Case collision on a case-insensitive Mac
 - **WHEN** the build creates `Out.txt` and `out.txt` in one directory and the local file system
   ignores case
-- **THEN** rbuild exits 70 and names both paths
+- **THEN** acola exits 70 and names both paths
 
 ### Requirement: Kept outputs
 The build host SHALL keep the outputs a build wrote, encrypted with a key only the client holds,
@@ -49,7 +49,7 @@ unchanged since it was applied. It SHALL NOT keep content it did not write.
 
 ### Requirement: Times and modes kept
 Modes and modification times SHALL be applied as the build set them, without shifting times by
-the clock offset between the machines. rbuild SHALL warn when that offset exceeds 1 second.
+the clock offset between the machines. acola SHALL warn when that offset exceeds 1 second.
 
 #### Scenario: Executable output
 - **WHEN** the build links an executable into the tree
@@ -57,4 +57,4 @@ the clock offset between the machines. rbuild SHALL warn when that offset exceed
 
 #### Scenario: Clocks apart
 - **WHEN** the build host's clock is 3 seconds ahead of the local clock
-- **THEN** rbuild prints a warning naming the offset
+- **THEN** acola prints a warning naming the offset

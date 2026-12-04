@@ -1,4 +1,4 @@
-//! A tree's plan: the presets that apply with `.rbuild.toml` and `.rbuild-scratch` folded in,
+//! A tree's plan: the presets that apply with `.acola.toml` and `.acola-scratch` folded in,
 //! scratch directories resolved against the tree, and the test of what comes back.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -37,7 +37,7 @@ pub struct Plan {
 
 #[derive(Debug, Default)]
 struct Owner {
-    /// From `.rbuild-scratch`: nothing in it comes back.
+    /// From `.acola-scratch`: nothing in it comes back.
     sealed: bool,
     /// Indexes into `rule_sets`.
     sets: BTreeSet<usize>,
@@ -68,15 +68,15 @@ fn glob_set<'a>(patterns: impl IntoIterator<Item = &'a str>) -> Result<GlobSet, 
     b.build().map_err(|e| Error(e.to_string()))
 }
 
-/// Reads `.rbuild-scratch`: one relative path per line; blank lines and `#` comments skipped.
+/// Reads `.acola-scratch`: one relative path per line; blank lines and `#` comments skipped.
 fn read_scratch_file(root: &Path) -> Result<Vec<PathBuf>, Error> {
-    let text = config::read_optional(root, ".rbuild-scratch")?.unwrap_or_default();
+    let text = config::read_optional(root, ".acola-scratch")?.unwrap_or_default();
     text.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .map(|l| {
             let l = l.trim_end_matches('/');
-            config::relative(".rbuild-scratch", l).map(|()| PathBuf::from(l))
+            config::relative(".acola-scratch", l).map(|()| PathBuf::from(l))
         })
         .collect()
 }
@@ -88,7 +88,7 @@ struct Marker {
 }
 
 impl Plan {
-    /// Reads `.rbuild.toml` and `.rbuild-scratch` from `root` and makes the plan.
+    /// Reads `.acola.toml` and `.acola-scratch` from `root` and makes the plan.
     pub fn load(root: &Path, host: Option<&Config>) -> Result<Plan, Error> {
         let config = Config::load(root)?.unwrap_or_default();
         Plan::new(root, &config, host, &read_scratch_file(root)?)
@@ -227,7 +227,7 @@ impl Plan {
 
     /// Whether a file the build wrote at `rel` comes back to the local tree. Outside scratch
     /// directories every file does; inside, only what a return rule of a directory holding it
-    /// takes, and nothing from a directory of `.rbuild-scratch`.
+    /// takes, and nothing from a directory of `.acola-scratch`.
     pub fn comes_back(&self, rel: &Path, executable: bool) -> bool {
         let owners: Vec<_> = self.owners(rel).collect();
         if owners.is_empty() {

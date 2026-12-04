@@ -7,7 +7,7 @@ repeats them elsewhere and blocks no step.
 ## 1. Groundwork
 
 - [ ] 1.1 On builder, without changing anything: unprivileged user namespaces, subordinate ids for the user, and whether apt, dnf and apk run as root inside a user namespace over an unpacked image; record in design.md E3
-- [ ] 1.2 `.rbuild.toml` `[env]` and `.rbuild.lock` formats, resolution to an environment id; verify with tests that equal declarations give equal ids and that the lock pins every version
+- [ ] 1.2 `.acola.toml` `[env]` and `.acola.lock` formats, resolution to an environment id; verify with tests that equal declarations give equal ids and that the lock pins every version
 
 ## 2. Store and image provider
 
@@ -24,8 +24,8 @@ repeats them elsewhere and blocks no step.
 - [ ] 4.2 Kernel and FreeBSD targets (E5): `ARCH`/`CROSS_COMPILE` and `LLVM=1`, LLVM for `make.py`; verify the "Kernel for arm64" scenario and tool-integration task 4.3's FreeBSD kernel with this environment
 - [ ] 4.3 npm native modules for another target; verify a project with one native module builds for aarch64, or record in design.md E5 why it cannot
 - [ ] 4.4 Servers (E7), after server-mode: the server's store, read-only to clients' builds, installs in their own session holder; verify the "Two clients, one toolchain" scenario
-- [ ] 4.5 `rbuild env add`, `show`, `install`, `update` and `gc` (E8), the "cannot provide" messages (E2), and `native/examples/cross/`; verify the "Every example" and "Host that cannot provide a base" scenarios (the latter with a fake host description), and that `native/README.md`'s environment section runs as written
-- [ ] 4.6 Gate on builder: every cross example builds through rbuild from the development Mac; a second build of each installs nothing (counter: bytes downloaded by the host); record install times and store sizes in design.md
+- [ ] 4.5 `acola env add`, `show`, `install`, `update` and `gc` (E8), the "cannot provide" messages (E2), and `native/examples/cross/`; verify the "Every example" and "Host that cannot provide a base" scenarios (the latter with a fake host description), and that `native/README.md`'s environment section runs as written
+- [ ] 4.6 Gate on builder: every cross example builds through acola from the development Mac; a second build of each installs nothing (counter: bytes downloaded by the host); record install times and store sizes in design.md
 
 ## 5. Later environments (no step waits for these)
 

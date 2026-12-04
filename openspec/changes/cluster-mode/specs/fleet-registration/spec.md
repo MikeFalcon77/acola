@@ -6,7 +6,7 @@ Servers and the coordinator SHALL make their own keys, and only public keys SHAL
 coordinator SHALL refuse unknown keys and store nothing for them.
 
 #### Scenario: Registered server
-- **WHEN** an operator adds a server's public key and the server runs `rbuild-server join` with
+- **WHEN** an operator adds a server's public key and the server runs `acola-server join` with
   the coordinator's public key
 - **THEN** the server appears as healthy within one heartbeat
 

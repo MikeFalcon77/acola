@@ -5,7 +5,7 @@ Numbers marked "est." are estimates to be replaced by measurements.
 
 ## Context
 
-`rbuild HOST -- CMD` already runs any command against the local tree (native-protocol). What it
+`acola HOST -- CMD` already runs any command against the local tree (native-protocol). What it
 lacks is knowledge of the tools: which of their outputs are worth sending back, which belong in a
 host cache, and how to make the switch between local and remote builds one setting. The tree's id,
 mount path and scratch directories persist per tree (native-protocol D24, D25).
@@ -15,7 +15,7 @@ source trees work.
 
 **Non-Goals:**
 
-- Splitting one build into steps across machines (distcc's model); rbuild moves the whole build.
+- Splitting one build into steps across machines (distcc's model); acola moves the whole build.
 - Interactive commands (`make menuconfig`): standard input is empty (native-protocol D21).
 - Installing tools on the host: that is change build-environments.
 
@@ -23,35 +23,35 @@ source trees work.
 
 ### T1. Unmodified builds
 
-- `rbuild HOST -- CMD` runs the project's own command on the host, in the tree root found by
+- `acola HOST -- CMD` runs the project's own command on the host, in the tree root found by
   native-protocol D24, in the subdirectory the user is in. No wrapper scripts, no build-file
   changes, no compiler wrappers.
 - What a tool needs from the host (compilers, `cargo`, `mvn`, headers) comes from the host or from
-  a build environment (build-environments). rbuild names a missing tool before the build starts
+  a build environment (build-environments). acola names a missing tool before the build starts
   when a preset knows it (`cargo` for a Cargo tree).
 
 ### T2. The switch: shims on PATH
 
-- `rbuild shims` installs symlinks to `rbuild` named `cargo`, `go`, `make`, `gmake`, `cmake`,
+- `acola shims` installs symlinks to `acola` named `cargo`, `go`, `make`, `gmake`, `cmake`,
   `ninja`, `mvn`, `gradle`, `npm`, `npx`, `yarn`, `pnpm`, `bun` and `bunx`, and the checkers and scanners of T9,
   in its shim directory and prints the
   line that puts it first in PATH. ccache's masquerade directory works the same way.
-- A shim run with `RBUILD_HOST` set (or `host` in the tree's `.rbuild.toml` and `RBUILD=1`) runs
-  the same command on that host, as `rbuild $RBUILD_HOST -- <tool> <args>`. Without it, the shim
+- A shim run with `ACOLA_HOST` set (or `host` in the tree's `.acola.toml` and `ACOLA=1`) runs
+  the same command on that host, as `acola $ACOLA_HOST -- <tool> <args>`. Without it, the shim
   runs the next tool of that name on PATH, locally, so leaving the directory on PATH costs nothing.
 - Subcommands that only answer a question about the project (`cargo metadata`, `go list`, `npm
   view`) run locally by default; the list is in the configuration. Checks that use CPU (`cargo
   check`, `cargo clippy`, `go vet`) run remotely, as builds do (T9).
 - No recursion: inside a remote build the shim directory is not on PATH, and a shim never calls
   itself (it skips its own directory when it looks up the next tool).
-- Rejected: a per-compiler switch (`CC="rbuild cc"`). That is distcc's model, compile steps
+- Rejected: a per-compiler switch (`CC="acola cc"`). That is distcc's model, compile steps
   moved one by one, which the project does not do (project-requirements P6); it would also not
   cover Cargo, Go, Maven or npm.
 
 ### T3. Presets
 
-A preset is detected from files in the tree root and gives defaults; `.rbuild.toml` overrides
-every item, and `.rbuild-scratch` keeps working.
+A preset is detected from files in the tree root and gives defaults; `.acola.toml` overrides
+every item, and `.acola-scratch` keeps working.
 
 | Preset | Detected by | Scratch (stays on the host) | Comes back | Host caches |
 |---|---|---|---|---|
@@ -70,8 +70,8 @@ every item, and `.rbuild-scratch` keeps working.
 | SwiftPM | `Package.swift` | `.build/` | products named in `fetch` (default: the executables of `.build/release/` and `.build/debug/`) | `~/.cache/org.swift.swiftpm` |
 | sbt (Scala) | `build.sbt` | `target/` and `project/target/` in each module | `*.jar` in `target/scala-*/` | `~/.ivy2`, `~/.cache/coursier`, `~/.sbt` |
 | Mix (Elixir), rebar3 (Erlang) | `mix.exs`, `rebar.config` | `_build/`, `deps/` | releases in `_build/<env>/rel/` | `~/.hex`, `~/.mix`, `~/.cache/rebar3` |
-| Linux kernel | `Kbuild` and `MAINTAINERS` | `$RBUILD_SCRATCH/linux` as `KBUILD_OUTPUT` | the images named in `fetch` (default: `arch/*/boot/*Image`) | — |
-| FreeBSD src | `Makefile.inc1` and `sys/conf` | `$RBUILD_SCRATCH/obj` as `MAKEOBJDIRPREFIX` | the files named in `fetch` | — |
+| Linux kernel | `Kbuild` and `MAINTAINERS` | `$ACOLA_SCRATCH/linux` as `KBUILD_OUTPUT` | the images named in `fetch` (default: `arch/*/boot/*Image`) | — |
+| FreeBSD src | `Makefile.inc1` and `sys/conf` | `$ACOLA_SCRATCH/obj` as `MAKEOBJDIRPREFIX` | the files named in `fetch` | — |
 
 - Presets that point a tool at the scratch directory do it through variables the tool reads
   (`KBUILD_OUTPUT`, `MAKEOBJDIRPREFIX`), never by changing its command line.
@@ -90,7 +90,7 @@ every item, and `.rbuild-scratch` keeps working.
   scratch; the editor keeps its own local environment. Extensions built in place
   (`pip install -e .`, `maturin develop`) are host binaries; wheels for the local machine come
   from targets (build-environments E5).
-- Without a preset yet, configured in `.rbuild.toml` until users ask for one: Android (Gradle with
+- Without a preset yet, configured in `.acola.toml` until users ask for one: Android (Gradle with
   the Android SDK from a build environment), Haskell (cabal's `dist-newstyle/`, stack's
   `.stack-work/`), OCaml (dune's `_build/`), Dart and Flutter (`.dart_tool/`, `build/`), and Bazel
   (unchanged; its output base is in the host user's cache, so outputs come back through fetch
@@ -98,18 +98,18 @@ every item, and `.rbuild-scratch` keeps working.
 
 ### T4. The persistent scratch directory
 
-- Each tree has one scratch root on the host, `~/.rbuild/work/<tree id>/scratch/`, kept between
+- Each tree has one scratch root on the host, `~/.acola/work/<tree id>/scratch/`, kept between
   sessions until the tree's host state expires (native-protocol D24). The build gets its path as
-  `RBUILD_SCRATCH`.
+  `ACOLA_SCRATCH`.
 - In-tree scratch paths (`target/`, `node_modules/`) are directories under it, mounted at their
   place in the tree (native-protocol D23). Out-of-tree outputs (a kernel's output directory,
   FreeBSD's object tree, a CMake `-B` directory outside the tree) go under it by preset or by the
   user's variables.
-- Fetch rules copy chosen files from scratch into the local tree after the build, before rbuild
+- Fetch rules copy chosen files from scratch into the local tree after the build, before acola
   exits, as other results are (native-protocol D13):
   `fetch = [{ from = "linux/arch/x86/boot/bzImage", to = "out/" }]`, paths relative to the
   scratch root. A fetched file that did not change since the last fetch is not sent again.
-- `rbuild --clean-scratch [HOST]` empties a tree's scratch root.
+- `acola --clean-scratch [HOST]` empties a tree's scratch root.
 
 ### T10. Where scratch is stored
 
@@ -129,7 +129,7 @@ setting `scratch_store` per host or tree picks the store:
   after its processes have ended; a persistent session lasts until its idle limit
   (persistent-mode D9), so an edit-build loop keeps the scratch cache warm. File
   contents and names are then ciphertext on disk. It needs the file system's `encrypt` feature,
-  which root turns on once (`tune2fs -O encrypt`); `rbuild --explain` names that step when it is
+  which root turns on once (`tune2fs -O encrypt`); `acola --explain` names that step when it is
   missing. XFS and btrfs have no fscrypt [?] task 5.4 (builder has only ext4 mounted).
 - [v] builder, 2026-12-04, read-only (task 1.3): the root file system, which holds `/home` and
   `/tmp`, is ext4 (`findmnt`); the kernel (Ubuntu 22.04's 6.8,
@@ -144,7 +144,7 @@ setting `scratch_store` per host or tree picks the store:
   attached by the user without root) with the key passed on standard input. On FreeBSD, a ZFS
   dataset with native encryption, if root has delegated `create`, `mount` and `load-key` to the
   user (`zfs allow`) [?] task 5.2.
-- No store that rbuild can make hides files from root on the same host: root can read the build's
+- No store that acola can make hides files from root on the same host: root can read the build's
   memory, enter its namespaces and read the key from the kernel's keyring while the session runs.
   Hiding a build from the host's root and hypervisor takes a confidential VM (AMD SEV-SNP, Intel
   TDX) as the build host, checked by remote attestation; that is a later option
@@ -155,10 +155,10 @@ setting `scratch_store` per host or tree picks the store:
 - tmpfs has no encryption of its own; at rest it is exposed only through swap, which the agent
   checks (project-requirements P4).
 - A work directory on a dm-crypt volume (LUKS, made and unlocked by root) is ciphertext only while
-  the volume is off; it stacks with `encrypted`. One probe, used by `rbuild --explain` and
-  `rbuild-server check`, reports fscrypt support on the work directory's file system and dm-crypt
+  the volume is off; it stacks with `encrypted`. One probe, used by `acola --explain` and
+  `acola-server check`, reports fscrypt support on the work directory's file system and dm-crypt
   under it (project-requirements P4's `CRYPT-` check).
-- Where `encrypted` cannot be set up, rbuild falls back to the store named in
+- Where `encrypted` cannot be set up, acola falls back to the store named in
   `scratch_store_fallback` (default `disk`) and prints one line saying so.
 
 ### T5. Paths in outputs
@@ -190,7 +190,7 @@ setting `scratch_store` per host or tree picks the store:
 - Case: the Linux kernel has names that differ only in case
   (`include/uapi/linux/netfilter/xt_CONNMARK.h` and `xt_connmark.h`), so on macOS its tree must be
   on a case-sensitive volume. With the Linux kernel or FreeBSD src preset on a case-insensitive
-  volume, rbuild stops before the build and says how to make a case-sensitive APFS volume.
+  volume, acola stops before the build and says how to make a case-sensitive APFS volume.
 - Linux kernel: `make` with `KBUILD_OUTPUT` in scratch, so the source tree stays clean (Kbuild
   refuses an out-of-tree build when the source tree has a `.config`). The configuration lives in
   the output directory: `make defconfig`, `make olddefconfig` with a `.config` copied there by a
@@ -205,11 +205,11 @@ setting `scratch_store` per host or tree picks the store:
   tens of thousands of headers. Metadata cache, kept outputs and predictive push
   (native-protocol M2–M4) carry these builds; symlinks and hard links in the trees pass as such.
 
-### T7. `rbuild init` and `--explain`
+### T7. `acola init` and `--explain`
 
-- `rbuild init` detects presets and writes a commented `.rbuild.toml` with the host, scratch,
+- `acola init` detects presets and writes a commented `.acola.toml` with the host, scratch,
   fetch and environment entries that apply, each commented out where the default is right.
-- `rbuild --explain [HOST]` prints, for the build it would run: the tree root and id, presets,
+- `acola --explain [HOST]` prints, for the build it would run: the tree root and id, presets,
   scratch and fetch rules, the environment (build-environments), and which shim or command runs.
 
 ### T8. Examples
@@ -222,7 +222,7 @@ setting `scratch_store` per host or tree picks the store:
 
 - Linters, type checkers and security scanners use CPU for every file they read and write little:
   text, an exit code, sometimes a report file. They move to a host as builds do, through the same
-  shims and `RBUILD_HOST` (T2), with no change to how they are called.
+  shims and `ACOLA_HOST` (T2), with no change to how they are called.
 
 | Tool | Reached through | Kept on the host | Comes back |
 |---|---|---|---|
@@ -238,14 +238,14 @@ setting `scratch_store` per host or tree picks the store:
 | Trivy, Grype, Semgrep, gitleaks, ShellCheck, hadolint | a shim each | vulnerability and rule databases in the host user's cache | output, SARIF and JSON reports |
 
 - A report file the tool writes into the tree (`-o report.sarif`) comes back as any output does;
-  paths inside it name the mount path unless `same_path` is on (T5), and rbuild rewrites the mount
+  paths inside it name the mount path unless `same_path` is on (T5), and acola rewrites the mount
   prefix in SARIF reports as it does in `compile_commands.json`.
 - Exit codes and both output streams pass through unchanged (native-protocol D21), so git hooks,
   `pre-commit`, Makefile targets and CI scripts that call these tools keep working; they inherit
   PATH and so the shims.
 - Scanners read every file of the tree. Without persistent mode each run reads the tree's content
   over the link again, since sources are not kept on the host's disk (native-protocol D25);
-  persistent mode keeps it in RAM between runs (persistent-mode D4). `rbuild --explain` says which
+  persistent mode keeps it in RAM between runs (persistent-mode D4). `acola --explain` says which
   applies.
 - Databases (Trivy's, Grype's, govulncheck's) are fetched by the host, so the local machine never
   downloads them.
@@ -259,12 +259,12 @@ setting `scratch_store` per host or tree picks the store:
 ## Risks / Trade-offs
 
 - [A preset guesses wrong (an artifact kept on the host, or a huge directory sent back)] →
-  `--explain` shows it, `.rbuild.toml` overrides it, and statistics name the largest results.
-- [Shims shadow local tools] → without `RBUILD_HOST` they run the local tool; `rbuild shims
+  `--explain` shows it, `.acola.toml` overrides it, and statistics name the largest results.
+- [Shims shadow local tools] → without `ACOLA_HOST` they run the local tool; `acola shims
   --remove` takes them out.
 - [`same_path` builds a private root on Linux only] → elsewhere paths differ; the examples show
   path-mapping flags.
-- [Kernel builds on a 2-CPU host are slow] → the gates measure rbuild against a direct build on the
+- [Kernel builds on a 2-CPU host are slow] → the gates measure acola against a direct build on the
   same host, not absolute time.
 
 ## Migration Plan
@@ -275,5 +275,5 @@ setting `scratch_store` per host or tree picks the store:
 
 ## Open Questions
 
-- Should `rbuild shims` also cover `bazel` and `bazelisk`, whose own remote execution users may
+- Should `acola shims` also cover `bazel` and `bazelisk`, whose own remote execution users may
   prefer?

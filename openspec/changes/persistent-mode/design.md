@@ -49,21 +49,21 @@ side; and tool daemons that may miss changes (D3).
 
 ### D1. Processes and sockets
 
-- Local: `rbuild --daemon`, one per user, started by the first client that needs it (a lock file
+- Local: `acola --daemon`, one per user, started by the first client that needs it (a lock file
   keeps it to one) or by a launchd or systemd user unit. Its socket is
-  `$TMPDIR/rbuild/daemon.sock` on macOS (a per-user directory) and
-  `$XDG_RUNTIME_DIR/rbuild/daemon.sock` on Linux, in a directory with mode 0700. The daemon checks
+  `$TMPDIR/acola/daemon.sock` on macOS (a per-user directory) and
+  `$XDG_RUNTIME_DIR/acola/daemon.sock` on Linux, in a directory with mode 0700. The daemon checks
   the peer's uid (`getpeereid` on macOS, `SO_PEERCRED` on Linux) and serves only its own user. On
   Windows (windows-client) the socket is a named pipe that only the user's SID may open, and the
   daemon starts on demand or from a logon task.
 - Client and daemon exchange versions first. An older daemon is replaced: it stops accepting,
   finishes its builds and exits, and the client starts a new one.
 - Remote: the agent's persistent mode, one process per user and host. It holds that user's
-  sessions and listens on `~/.rbuild/run/agent.sock` (directory mode 0700, peer uid checked). Not
+  sessions and listens on `~/.acola/run/agent.sock` (directory mode 0700, peer uid checked). Not
   `$XDG_RUNTIME_DIR`: logind removes it when the user's last login session ends, which is just when
   a connection drops [?] task 1.3.
 - Where logind kills a user's processes at logout (`KillUserProcesses=yes`), sessions die with the
-  connection; rbuild then says so and falls back to one-shot. Turning on linger is the host
+  connection; acola then says so and falls back to one-shot. Turning on linger is the host
   administrator's choice [?] builder's setting, task 1.3.
 
 ### D2. Sessions and builds
@@ -141,8 +141,8 @@ side; and tool daemons that may miss changes (D3).
 
 | Method | How | When |
 |---|---|---|
-| Persistent ssh connection (default) | the daemon keeps native-protocol's ssh master and a session running `rbuild-agent --attach`, which hands its stdin/stdout to the agent (SCM_RIGHTS, as lanes do) | works wherever one-shot works, builder included |
-| ssh forwarding | `ssh -N -o ExitOnForwardFailure=yes -L <local socket>:~/.rbuild/run/agent.sock`; the agent runs detached or as a systemd user unit | the agent should outlive rbuild's ssh sessions; each new connection is a new channel, no new ssh session |
+| Persistent ssh connection (default) | the daemon keeps native-protocol's ssh master and a session running `acola-agent --attach`, which hands its stdin/stdout to the agent (SCM_RIGHTS, as lanes do) | works wherever one-shot works, builder included |
+| ssh forwarding | `ssh -N -o ExitOnForwardFailure=yes -L <local socket>:~/.acola/run/agent.sock`; the agent runs detached or as a systemd user unit | the agent should outlive acola's ssh sessions; each new connection is a new channel, no new ssh session |
 | Direct socket | native-protocol D16–D19, no ssh: the persistent agent is the listener, with the keys added once (native-protocol D17) | a reconnect after a network change costs one TCP and TLS handshake |
 
 - ssh forwarding needs `AllowStreamLocalForwarding`, on by default in OpenSSH [?] builder, task
@@ -179,23 +179,23 @@ side; and tool daemons that may miss changes (D3).
 
 ### D10. Command forms
 
-- `rbuild [OPTIONS] HOST -- CMD…` runs CMD on HOST, in every mode.
-- `rbuild [OPTIONS] CMD…`: when the second argument is not `--` and a default host is configured
-  (`host` in the tree's `.rbuild.toml` or in `~/.config/rbuild/config.toml`), all arguments are the
+- `acola [OPTIONS] HOST -- CMD…` runs CMD on HOST, in every mode.
+- `acola [OPTIONS] CMD…`: when the second argument is not `--` and a default host is configured
+  (`host` in the tree's `.acola.toml` or in `~/.config/acola/config.toml`), all arguments are the
   command. Without a default host, the first argument is the host, as in the prototype's
-  `rbuild HOST CMD`. `-H HOST` overrides the default.
-- rbuild's options end at the first argument that is not one of them, so in
-  `rbuild cargo test -- --nocapture` the `--` belongs to cargo.
+  `acola HOST CMD`. `-H HOST` overrides the default.
+- acola's options end at the first argument that is not one of them, so in
+  `acola cargo test -- --nocapture` the `--` belongs to cargo.
 - `mode = "persistent"` per host or tree in the configuration, or `--mode` per run.
-- rbuild's own commands are options, as the prototype's `--install` and `--id` are:
-  `rbuild --daemon`, `rbuild --status`, `rbuild --end [DIR]`. A command named `status` never
+- acola's own commands are options, as the prototype's `--install` and `--id` are:
+  `acola --daemon`, `acola --status`, `acola --end [DIR]`. A command named `status` never
   clashes with them.
 
 ### D11. Security
 
 - Local socket: directory mode 0700 and the peer uid check. The daemon runs as the user and reads
   only what the user can read.
-- Remote socket: the same, under `~/.rbuild/run/`. Over ssh, reattaching rests on the user's ssh
+- Remote socket: the same, under `~/.acola/run/`. Over ssh, reattaching rests on the user's ssh
   authentication; direct sockets rest on the keys pinned at first contact (D6).
 - Tree content stays in RAM, within D4's limit, and leaves it when its session ends (D9).
 - Kept processes are the user's own build processes; they end with the session.
@@ -206,10 +206,10 @@ side; and tool daemons that may miss changes (D3).
 - `--stats` adds the session, whether it was warm, the time from RUN to the command's start, the
   bytes REF saved, the pushed-on-save files the build read, and reconnects.
 - With `metrics.listen` set, the daemon serves `/metrics` (project-requirements P5):
-  `rbuild_daemon_sessions{state}`, `rbuild_daemon_builds_total{result}`,
-  `rbuild_daemon_build_start_seconds` (histogram), `rbuild_daemon_link_bytes_total{host,direction,class}`,
-  `rbuild_daemon_saved_bytes_total`, `rbuild_daemon_push_on_save_total{outcome}` (read, unused),
-  `rbuild_daemon_reconnects_total{host}`.
+  `acola_daemon_sessions{state}`, `acola_daemon_builds_total{result}`,
+  `acola_daemon_build_start_seconds` (histogram), `acola_daemon_link_bytes_total{host,direction,class}`,
+  `acola_daemon_saved_bytes_total`, `acola_daemon_push_on_save_total{outcome}` (read, unused),
+  `acola_daemon_reconnects_total{host}`.
 
 ## Risks / Trade-offs
 
@@ -218,7 +218,7 @@ side; and tool daemons that may miss changes (D3).
 - [Tool daemons miss changes in the mount] → kept processes are off by default; task 1.2.
 - [Memory held on a small host (builder: 7 GiB)] → D4's limit, pressure-driven dropping, idle end.
 - [logind removes the runtime directory or kills processes at logout] → the socket lives under
-  `~/.rbuild/run/`; task 1.3 checks builder.
+  `~/.acola/run/`; task 1.3 checks builder.
 - [Version skew between client, daemon and agent] → a version check at each hop; an older daemon is
   replaced when the client starts, an older agent when it holds no session.
 - [Daemon crash] → sessions linger on the host, and the restarted daemon reattaches from its state

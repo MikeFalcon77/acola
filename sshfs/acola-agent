@@ -1,16 +1,16 @@
 #!/bin/sh
-# rbuild-agent ID CMD...: run CMD in the client's tree, which the client serves
+# acola-agent ID CMD...: run CMD in the client's tree, which the client serves
 # as SFTP on our stdin/stdout. Only CMD's private mount namespace sees the tree.
 set -eu
 
-base=${RBUILD_HOME:-$HOME/.rbuild}
+base=${ACOLA_HOME:-$HOME/.acola}
 
 if [ "${1-}" != --inner ]; then
 	[ $# -ge 2 ] || {
-		echo "usage: rbuild-agent ID CMD..." >&2
+		echo "usage: acola-agent ID CMD..." >&2
 		exit 2
 	}
-	case $1 in */* | .* | '') echo "rbuild-agent: bad id: $1" >&2 && exit 2 ;; esac
+	case $1 in */* | .* | '') echo "acola-agent: bad id: $1" >&2 && exit 2 ;; esac
 	work=$base/work/$1
 	shift
 	mkdir -p "$work/src" "$work/scratch" "$work/run"
@@ -40,7 +40,7 @@ work=$2
 shift 2
 src=$work/src
 run=$work/run
-mount -t tmpfs rbuild-run "$run"
+mount -t tmpfs acola-run "$run"
 # Tools that read the home dir from passwd (Java's user.home) must get ours, not /root.
 awk -F: -v OFS=: -v h="$HOME" '$3 == 0 { $6 = h } 1' /etc/passwd >"$run/passwd"
 mount --bind "$run/passwd" /etc/passwd
@@ -55,10 +55,10 @@ alive() {
 exec 3<&0
 (
 	sshfs -f -o passive,idmap=user,kernel_cache,attr_timeout=600,entry_timeout=600 \
-		-o negative_timeout=600,dcache_timeout=600 rbuild: "$src" <&3 || :
+		-o negative_timeout=600,dcache_timeout=600 acola: "$src" <&3 || :
 	# The connection dropped (client gone): kill everything else in the namespace.
 	[ -e "$run/done" ] || {
-		echo "rbuild-agent: SFTP connection closed, stopping the build" >&2
+		echo "acola-agent: SFTP connection closed, stopping the build" >&2
 		kill -KILL -1 2>/dev/null || :
 	}
 ) &
@@ -77,22 +77,22 @@ trap cleanup EXIT
 i=0
 until mountpoint -q "$src"; do
 	alive "$sshfs_pid" || {
-		echo "rbuild-agent: sshfs failed" >&2
+		echo "acola-agent: sshfs failed" >&2
 		exit 1
 	}
 	i=$((i + 1))
 	[ "$i" -le 100 ] || {
-		echo "rbuild-agent: sshfs mount timed out" >&2
+		echo "acola-agent: sshfs mount timed out" >&2
 		exit 1
 	}
 	sleep 0.1
 done
 
-# .rbuild-scratch: one relative path per line, kept on this host's disk.
-if [ -f "$src/.rbuild-scratch" ]; then
+# .acola-scratch: one relative path per line, kept on this host's disk.
+if [ -f "$src/.acola-scratch" ]; then
 	while IFS= read -r p || [ -n "$p" ]; do
 		case $p in '' | '#'*) continue ;; /* | *..*)
-			echo "rbuild-agent: skipping scratch path $p" >&2
+			echo "acola-agent: skipping scratch path $p" >&2
 			continue
 			;;
 		esac
@@ -100,7 +100,7 @@ if [ -f "$src/.rbuild-scratch" ]; then
 		mkdir -p "$work/scratch/$p"
 		[ -d "$src/$p" ] || mkdir -p "$src/$p"
 		mount --bind "$work/scratch/$p" "$src/$p"
-	done <"$src/.rbuild-scratch"
+	done <"$src/.acola-scratch"
 fi
 
 # Optional toolchain setup on this host (PATH, JAVA_HOME, CARGO_HOME…).

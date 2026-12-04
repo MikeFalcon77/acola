@@ -7,8 +7,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
 
 use arbitrary::{Arbitrary, Unstructured};
-use rbuild_proto::fuzz::{self, Counts, Rng};
-use rbuild_proto::{LocalMsg, Message, RemoteMsg};
+use acola_proto::fuzz::{self, Counts, Rng};
+use acola_proto::{LocalMsg, Message, RemoteMsg};
 
 /// A stream of 1–8 valid frames of one direction, after the direction byte.
 fn valid_stream(rng: &mut Rng) -> Vec<u8> {

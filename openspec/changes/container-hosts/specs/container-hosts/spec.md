@@ -7,17 +7,17 @@ install the agent in it and build there, with the same command, output and exit 
 host.
 
 #### Scenario: First build with Docker
-- **WHEN** no rbuild container exists and the user runs `rbuild dock -- cargo build`
+- **WHEN** no acola container exists and the user runs `acola dock -- cargo build`
 - **THEN** a container starts from the entry's image, the build runs in it, and the artifacts are
   in the local tree
 
 #### Scenario: Pod on Kubernetes
-- **WHEN** the user runs `rbuild k8s -- make` with a `kubernetes` entry and no pod running
+- **WHEN** the user runs `acola k8s -- make` with a `kubernetes` entry and no pod running
 - **THEN** a pod starts in the entry's namespace with the entry's limits, and the build runs in it
 
 #### Scenario: Own start command
 - **WHEN** a host entry sets `start` and `connect` and the host is not reachable
-- **THEN** rbuild runs `start`, waits until a connect succeeds, and runs the build there
+- **THEN** acola runs `start`, waits until a connect succeeds, and runs the build there
 
 ### Requirement: Reuse and removal
 A running builder SHALL be reused by later builds of the same host entry while its settings are
@@ -42,9 +42,9 @@ environments.
 - **THEN** the build is incremental: it does not rebuild what the previous build built
 
 ### Requirement: FUSE prerequisites named
-When a container cannot mount FUSE, rbuild SHALL fail before the build starts and SHALL name the
+When a container cannot mount FUSE, acola SHALL fail before the build starts and SHALL name the
 missing device, capability or policy, with the flag or manifest field that adds it.
 
 #### Scenario: Pod without /dev/fuse
 - **WHEN** a pod gets no `/dev/fuse`
-- **THEN** rbuild exits with an error naming the device and the two ways to provide it
+- **THEN** acola exits with an error naming the device and the two ways to provide it

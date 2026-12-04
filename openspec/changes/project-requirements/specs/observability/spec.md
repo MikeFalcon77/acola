@@ -6,14 +6,14 @@ daemon, the server and the session that served the build, whether the session wa
 time the build waited in a queue.
 
 #### Scenario: Build through the daemon
-- **WHEN** `rbuild --stats builder -- make` runs through a warm persistent session
+- **WHEN** `acola --stats builder -- make` runs through a warm persistent session
 - **THEN** the statistics say the session was warm, and show the bytes that the warm session did
   not need to send
 
 ### Requirement: Prometheus endpoint
 Servers and the coordinator SHALL serve metrics in the Prometheus text format at
 `/metrics`, on localhost by default. The local daemon SHALL serve them when configured. Every
-metric name SHALL start with `rbuild_`, and `promtool check metrics` SHALL report no problems.
+metric name SHALL start with `acola_`, and `promtool check metrics` SHALL report no problems.
 
 #### Scenario: Default listener
 - **WHEN** a server runs with the default settings

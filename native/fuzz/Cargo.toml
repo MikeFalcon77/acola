@@ -1,5 +1,5 @@
 [package]
-name = "rbuild-proto-fuzz"
+name = "acola-proto-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -10,7 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 arbitrary = "1.4"
-rbuild-proto = { path = "../crates/rbuild-proto", features = ["arbitrary"] }
+acola-proto = { path = "../crates/acola-proto", features = ["arbitrary"] }
 
 # Not part of the native workspace: cargo-fuzz builds it with its own flags.
 [workspace]

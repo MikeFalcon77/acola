@@ -3,6 +3,43 @@
 version = 4
 
 [[package]]
+name = "acola"
+version = "0.1.0"
+dependencies = [
+ "acola-proto",
+ "aws-lc-rs",
+]
+
+[[package]]
+name = "acola-link"
+version = "0.1.0"
+
+[[package]]
+name = "acola-local"
+version = "0.1.0"
+
+[[package]]
+name = "acola-proto"
+version = "0.1.0"
+dependencies = [
+ "arbitrary",
+]
+
+[[package]]
+name = "acola-remote"
+version = "0.1.0"
+
+[[package]]
+name = "acola-tools"
+version = "0.1.0"
+dependencies = [
+ "globset",
+ "serde",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -233,43 +270,6 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
-
-[[package]]
-name = "rbuild"
-version = "0.1.0"
-dependencies = [
- "aws-lc-rs",
- "rbuild-proto",
-]
-
-[[package]]
-name = "rbuild-link"
-version = "0.1.0"
-
-[[package]]
-name = "rbuild-local"
-version = "0.1.0"
-
-[[package]]
-name = "rbuild-proto"
-version = "0.1.0"
-dependencies = [
- "arbitrary",
-]
-
-[[package]]
-name = "rbuild-remote"
-version = "0.1.0"
-
-[[package]]
-name = "rbuild-tools"
-version = "0.1.0"
-dependencies = [
- "globset",
- "serde",
- "tempfile",
- "toml",
-]
 
 [[package]]
 name = "regex-automata"

@@ -466,7 +466,7 @@ fn main() {
         want,
     };
     let mut cfg = Config::default();
-    cfg.mount_options = vec![MountOption::FSName("rbuild-check".into())];
+    cfg.mount_options = vec![MountOption::FSName("acola-check".into())];
     cfg.n_threads = Some(threads);
     cfg.clone_fd = threads > 1;
     let t0 = Instant::now();
@@ -479,7 +479,7 @@ fn main() {
     );
     let n = session.notifier();
     let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
-    if let Some(l) = mountinfo.lines().find(|l| l.contains("rbuild-check")) {
+    if let Some(l) = mountinfo.lines().find(|l| l.contains("acola-check")) {
         println!("mountinfo: {l}");
     }
 

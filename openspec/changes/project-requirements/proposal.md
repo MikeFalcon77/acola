@@ -2,8 +2,8 @@
 
 ## Why
 
-rbuild has one change in flight (`native-protocol`) and three modes ahead: persistent, shared
-server and cluster. The requirements that hold across all of them, and the reasons rbuild exists
+acola has one change in flight (`native-protocol`) and three modes ahead: persistent, shared
+server and cluster. The requirements that hold across all of them, and the reasons acola exists
 next to existing tools, were only in conversation. They belong in specs that every change is
 checked against.
 
@@ -13,10 +13,10 @@ checked against.
   baseline, and observability.
 - Hardware profiles: modern machines (Apple Silicon Macs, modern Intel machines) set the
   performance targets. Older machines, like the 2020 Intel MacBook used for development, are
-  supported: every feature works, defaults follow measurements of that class, and rbuild is never
+  supported: every feature works, defaults follow measurements of that class, and acola is never
   slower there than the sshfs prototype.
 - `openspec/reference/project/requirements.md`, a living document outside the changes: the
-  requirements overview, and the comparison with existing projects and products, with what rbuild
+  requirements overview, and the comparison with existing projects and products, with what acola
   takes from them.
 - The roadmap: `native-protocol`, then `persistent-mode`, `server-mode` and `cluster-mode`,
   ordered step by step in `openspec/reference/project/execution-plan.md`.

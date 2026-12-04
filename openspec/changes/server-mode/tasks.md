@@ -9,8 +9,8 @@ development Mac; group 6 repeats them in other environments and blocks no step.
 
 ## 2. Server core
 
-- [ ] 2.1 `rbuild-server run`, `check` and `init`: refusal to run as root, the prerequisite list with commands, the fallback without cgroup delegation (design.md D9); verify the "Started as root" and "No delegated controllers" scenarios
-- [ ] 2.2 Session holders in their own user, mount, PID and cgroup namespaces, masked `~/.rbuild/`, per-client work directories, path sockets for lanes; verify both "Clients isolated" scenarios with two test clients
+- [ ] 2.1 `acola-server run`, `check` and `init`: refusal to run as root, the prerequisite list with commands, the fallback without cgroup delegation (design.md D9); verify the "Started as root" and "No delegated controllers" scenarios
+- [ ] 2.2 Session holders in their own user, mount, PID and cgroup namespaces, masked `~/.acola/`, per-client work directories, path sockets for lanes; verify both "Clients isolated" scenarios with two test clients
 - [ ] 2.3 cgroup tree, per-client and per-build limits, `cgroup.kill` at build end; verify the "Memory limit" and "Double-forked process" scenarios
 - [ ] 2.4 Admission, queue and clients served in turn, queue position on the client; verify the "Fair share" scenario
 - [ ] 2.5 Drain; verify the "Build during a drain" scenario
@@ -21,7 +21,7 @@ development Mac; group 6 repeats them in other environments and blocks no step.
 
 - [ ] 3.1 ssh bridge and ssh forwarding, client keys proved in the handshake, registration on first use over ssh; verify the "Bridge", "Forwarded socket" and "First use over ssh" scenarios, with `--ssh` and `--connect` commands as well as plain ssh
 - [ ] 3.2 Direct TLS with registered client keys; verify the "Unregistered TLS key" scenario, and that a registered key maps to its client
-- [ ] 3.3 `rbuild --key-gen`, `rbuild-server client add`, `disable` and `remove`; verify both "Revocation" scenarios
+- [ ] 3.3 `acola --key-gen`, `acola-server client add`, `disable` and `remove`; verify both "Revocation" scenarios
 
 ## 4. Metrics
 

@@ -1,4 +1,4 @@
-# rbuild's smoke workspace (native-protocol task 1.7): no crates.io
+# acola's smoke workspace (native-protocol task 1.7): no crates.io
 # dependencies, edition 2021, so cargo 1.75 builds it offline.
 [workspace]
 resolver = "2"

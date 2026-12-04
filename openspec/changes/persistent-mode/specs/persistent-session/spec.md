@@ -15,7 +15,7 @@ In a warm session, a build SHALL start without any round trip beyond the one tha
 start.
 
 #### Scenario: Trivial command
-- **WHEN** `rbuild true` runs in a warm session on builder
+- **WHEN** `acola true` runs in a warm session on builder
 - **THEN** it finishes within one round trip plus 100 ms
 
 ### Requirement: Builds see every earlier change
@@ -24,7 +24,7 @@ SHALL apply those changes, including to the kernel's caches, before the command 
 daemon cannot tell what changed, the session SHALL check the tree as one-shot mode does.
 
 #### Scenario: Save just before the build
-- **WHEN** a file is saved and `rbuild CMD` starts 1 ms later, 1000 times
+- **WHEN** a file is saved and `acola CMD` starts 1 ms later, 1000 times
 - **THEN** every build reads the saved content
 
 #### Scenario: Edits while the daemon was down
@@ -37,7 +37,7 @@ signals and exit code. They SHALL share the tree view as processes share a local
 
 #### Scenario: Two terminals
 - **WHEN** two terminals run different commands in the same tree at the same time
-- **THEN** each terminal shows only its own command's output, and each rbuild exits with its own
+- **THEN** each terminal shows only its own command's output, and each acola exits with its own
   command's code
 
 ### Requirement: Processes left by a build
@@ -79,7 +79,7 @@ and SHALL be dropped when the host is short of memory and when its sessions end.
 ### Requirement: Reconnect
 When the connection drops, the session SHALL keep its builds running, wait for the daemon for the
 linger time (default 10 minutes), and resume when the daemon reattaches with the session's token,
-losing no output or result. After the linger time it SHALL end, and rbuild SHALL exit with 255.
+losing no output or result. After the linger time it SHALL end, and acola SHALL exit with 255.
 
 #### Scenario: ssh killed during a build
 - **WHEN** the local ssh process is killed during a build
@@ -92,7 +92,7 @@ losing no output or result. After the linger time it SHALL end, and rbuild SHALL
 
 #### Scenario: Linger over
 - **WHEN** the daemon stays away longer than the linger time
-- **THEN** no process of the session runs on the build host, and rbuild exits with 255
+- **THEN** no process of the session runs on the build host, and acola exits with 255
 
 ### Requirement: Ways to reach the build host
 The daemon SHALL reach the build host over a persistent ssh connection by default, over ssh

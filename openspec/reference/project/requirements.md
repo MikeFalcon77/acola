@@ -1,6 +1,6 @@
-# rbuild — project requirements
+# acola — project requirements
 
-What rbuild must do in every change and mode, and why it exists next to existing tools. It is not
+What acola must do in every change and mode, and why it exists next to existing tools. It is not
 a spec: each requirement is stated in the spec its row names, in the change that adds it, and in
 `openspec/specs/` once that change is archived. Decisions are in the changes' `design.md`; the
 project-wide ones are project-requirements P1–P6.
@@ -9,7 +9,7 @@ Marks: **[v]** checked, with how and when; **[?]** still to check, with the task
 
 ## Purpose
 
-rbuild runs a build on a remote Unix host with FUSE (Linux first) against a source tree on the local machine. The tree
+acola runs a build on a remote Unix host with FUSE (Linux first) against a source tree on the local machine. The tree
 is not copied to the host's disk: the build sees it through a filesystem served over the
 connection, and its outputs come back into the local tree. Only the build sees the tree;
 temporary files and scratch directories such as `node_modules` stay on the host.
@@ -33,11 +33,11 @@ MacBook included, and teams that share build hosts.
 | R10 | Encrypted and authenticated by default; trusted mode explicit; private keys never leave their machine | security-baseline | every change, project-requirements task 1.2 |
 | R11 | Clients of one server isolated from each other; one user per server | security-baseline | server-mode |
 | R12 | Client statistics; Prometheus metrics for long-running components; no file names in metrics | observability | native-protocol D15, server-mode, cluster-mode, project-requirements task 1.3 |
-| R13 | Direct sockets without ssh: rbuild's listener on the build host, keys added once on both sides | tree-transport | native-protocol (M5) |
+| R13 | Direct sockets without ssh: acola's listener on the build host, keys added once on both sides | tree-transport | native-protocol (M5) |
 | R14 | The build's stdout and stderr reach the user as separate streams, complete before the exit code; Ctrl-C reaches the build | remote-build | native-protocol |
 | R15 | Local changes are detected on every client platform: the platform's change journal where it can be read, a bulk check where not; never stale | platform-support, remote-metadata-cache | native-protocol (D22), windows-client |
 | R16 | A tree is identified by a local id, not its path; its host state (mount path, a persistent scratch directory, caches, kept outputs) survives between sessions, so incremental builds stay incremental | remote-build, result-writeback, build-tool-integration | native-protocol (D24, D25), tool-integration (T4) |
-| R17 | Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET and Python projects build without changes (then Meson, Zig, SwiftPM, sbt and Mix), and one variable (`RBUILD_HOST` with rbuild's shims on PATH) switches between local and remote builds, as `CC=distcc` does | build-tool-integration | tool-integration |
+| R17 | Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET and Python projects build without changes (then Meson, Zig, SwiftPM, sbt and Mix), and one variable (`ACOLA_HOST` with acola's shims on PATH) switches between local and remote builds, as `CC=distcc` does | build-tool-integration | tool-integration |
 | R18 | Large trees build: the Linux kernel, FreeBSD's userland and kernel (natively, or cross-built from Linux) | build-tool-integration | tool-integration |
 | R19 | Build environments set up easily, without root, as the agent's user: OS packages in a unified environment, toolchains, cross-compilation for the supported tools, with examples that work as written | build-environments | build-environments |
 | R20 | Linters, type checkers and security scanners (golangci-lint, govulncheck, clippy, tsc, ESLint, Trivy, Semgrep and others) offload as transparently as builds, with examples | build-tool-integration | tool-integration (T9) |
@@ -55,19 +55,19 @@ Where the rest is:
 
 ## Existing projects
 
-None of these does what rbuild does: run the whole build on a remote host's own toolchain,
+None of these does what acola does: run the whole build on a remote host's own toolchain,
 against the local tree, without copying it, in a private namespace, from macOS, Linux or Windows, without root.
 Each gives up at least one of these. The table merges the research done for this project on
 2026-12-04 [v] (sources below).
 
-| Project | What runs remotely | How the remote gets the source | Scope | Transport, auth | Gap against rbuild |
+| Project | What runs remotely | How the remote gets the source | Scope | Transport, auth | Gap against acola |
 |---|---|---|---|---|---|
 | distcc, icecream (icecc) | single compile steps | preprocessed source, per job | C, C++ | own TCP protocol, no encryption or auth; icecream adds a LAN scheduler | build tool, preprocessing and linking stay local; a Linux cross toolchain is needed on a Mac |
 | sccache-dist | compile steps on cache misses | inputs and toolchain uploaded per job | Rust, C, C++ | HTTP, token or JWT auth; scheduler and build servers | build scripts, proc macros and linking stay local; one job per crate |
 | Bazel or Buck remote execution (BuildBuddy, Buildbarn, EngFlow) | build actions | inputs uploaded to a content-addressed store | any language, Bazel or Buck only | gRPC (REAPI) with TLS; multi-tenant services | needs Bazel or Buck; inputs are copied |
 | IncrediBuild (commercial) | build tasks in a virtualized copy of the initiator's environment | file reads routed back to the initiator, compressed and cached | mainly C++, Visual Studio | own agents | task level, not the whole build; commercial |
 | outrun | the whole command, with the local binaries | FUSE on the remote forwards each operation to the local machine; chroot | any | over ssh | Linux to Linux on one architecture; root or sudo on the remote; no Mac |
-| sshocker, Lima reverse-sshfs, rsshfs | nothing: a mount only | reverse sshfs, as in rbuild's prototype | any | ssh | the mount is visible to the whole host; no namespace, scratch directories or cleanup |
+| sshocker, Lima reverse-sshfs, rsshfs | nothing: a mount only | reverse sshfs, as in acola's prototype | any | ssh | the mount is visible to the whole host; no namespace, scratch directories or cleanup |
 | mainframer, Mirakle | the whole build | rsync there, results rsynced back | any (Mirakle: Gradle) | ssh | copies the tree; the sync grows with the tree |
 | Mutagen | nothing: sync only | continuous two-way sync | any | ssh or its agent | a full copy at rest on the remote |
 | Remote Docker builders (Depot, Earthly, `docker context`) | container builds | the build context, uploaded | Dockerfile builds | TLS, API keys | copies the context |
@@ -77,21 +77,21 @@ Each gives up at least one of these. The table merges the research done for this
 
 Analysis:
 
-- rbuild's place: the whole build, any toolchain, the tree read on demand and never stored. The
+- acola's place: the whole build, any toolchain, the tree read on demand and never stored. The
   prototype already works; its cost is latency (133 ms per lookup of a new name on builder [v]
   native-protocol design.md Context), which `native-protocol` removes with whole-directory replies,
   caching and prediction.
 - Closest ideas:
-  - IncrediBuild routes file reads back to the initiator and caches them. That is rbuild's model
+  - IncrediBuild routes file reads back to the initiator and caches them. That is acola's model
     at task level, and a commercial product built on it shows the approach carries real builds.
   - outrun is the closest open design (FUSE forwarding to the local machine), but it runs the
     local binaries, so it needs Linux on both ends, one architecture and root.
-- Copying tools (mainframer, Mutagen) win when the tree is small and rarely changes. rbuild wins
+- Copying tools (mainframer, Mutagen) win when the tree is small and rarely changes. acola wins
   when the tree is large, the build reads part of it, or the source must not be stored remotely.
 - Compile-step distributors (distcc, icecream, sccache-dist) are complementary: a build running
-  under rbuild can use them on the build host's side. rbuild does not split builds
+  under acola can use them on the build host's side. acola does not split builds
   (project-requirements P6).
-- What rbuild takes from them:
+- What acola takes from them:
   - icecream's scheduler (least busy node) and sccache-dist's scheduler with signed tokens: the
     coordinator and tickets of `cluster-mode`.
   - Bazel remote execution's content addressing: content ids in persistent mode's RAM store, so a

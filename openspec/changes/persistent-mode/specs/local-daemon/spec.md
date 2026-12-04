@@ -1,13 +1,13 @@
 ## ADDED Requirements
 
 ### Requirement: One daemon per user
-`rbuild --daemon` SHALL run at most one daemon per local user, listening on a Unix socket in a
+`acola --daemon` SHALL run at most one daemon per local user, listening on a Unix socket in a
 directory only that user can enter, and SHALL serve only clients with its own uid. In persistent
-mode, the first `rbuild` that finds no daemon SHALL start one.
+mode, the first `acola` that finds no daemon SHALL start one.
 
 #### Scenario: Started on demand
 - **WHEN** persistent mode is configured for builder, no daemon runs, and two terminals start
-  `rbuild builder -- make` at the same moment
+  `acola builder -- make` at the same moment
 - **THEN** one daemon starts, and both builds run through it
 
 #### Scenario: Another user
@@ -15,13 +15,13 @@ mode, the first `rbuild` that finds no daemon SHALL start one.
 - **THEN** the daemon closes the connection without reading a request
 
 ### Requirement: Thin client
-`rbuild` SHALL hand the command, its arguments, the environment, the working directory and its
+`acola` SHALL hand the command, its arguments, the environment, the working directory and its
 signals to the daemon, write the build's standard output and error to its own, and exit with the
 command's exit code, or with 128 plus the signal that ended it.
 
 #### Scenario: Exit code
 - **WHEN** CMD exits with code 7 in a persistent session
-- **THEN** rbuild exits with code 7
+- **THEN** acola exits with code 7
 
 #### Scenario: Ctrl-C
 - **WHEN** the user presses Ctrl-C during a build in a persistent session without kept processes
@@ -29,22 +29,22 @@ command's exit code, or with 128 plus the signal that ended it.
   stays open
 
 ### Requirement: Command forms
-`rbuild HOST -- CMD` SHALL run CMD on HOST. When the second argument is not `--` and a default
+`acola HOST -- CMD` SHALL run CMD on HOST. When the second argument is not `--` and a default
 host is configured for the tree or the user, all arguments SHALL form the command. Without a
-default host, the first argument SHALL be the host. rbuild's own commands SHALL be options, such as
+default host, the first argument SHALL be the host. acola's own commands SHALL be options, such as
 `--daemon`, `--status` and `--end`.
 
 #### Scenario: Default host
 - **WHEN** builder is the configured default host and the user runs
-  `rbuild cargo test -- --nocapture`
+  `acola cargo test -- --nocapture`
 - **THEN** `cargo test -- --nocapture` runs on builder
 
 #### Scenario: Prototype form
-- **WHEN** no default host is configured and the user runs `rbuild builder make`
+- **WHEN** no default host is configured and the user runs `acola builder make`
 - **THEN** `make` runs on builder
 
 #### Scenario: A command named status
-- **WHEN** builder is the default host and the user runs `rbuild status`
+- **WHEN** builder is the default host and the user runs `acola status`
 - **THEN** `status` runs on builder
 
 ### Requirement: Older daemon replaced
@@ -53,7 +53,7 @@ accepting builds, finish the builds it runs and exit, and a daemon of the client
 serve the client.
 
 #### Scenario: Upgrade while a build runs
-- **WHEN** rbuild is upgraded while a build runs through the old daemon, and a new build starts
+- **WHEN** acola is upgraded while a build runs through the old daemon, and a new build starts
 - **THEN** the running build finishes through the old daemon, and the new build runs through a new
   daemon
 
@@ -67,13 +67,13 @@ build runs or the link is idle.
 - **THEN** the build's statistics show no demand misses for those 10 files
 
 ### Requirement: Status and end
-`rbuild --status` SHALL list the daemon's sessions with their tree, host, state, idle time and the
-memory they hold on the build host. `rbuild --end` SHALL end the session of the current tree, and
-`rbuild --end --all` every session.
+`acola --status` SHALL list the daemon's sessions with their tree, host, state, idle time and the
+memory they hold on the build host. `acola --end` SHALL end the session of the current tree, and
+`acola --end --all` every session.
 
 #### Scenario: End a session
-- **WHEN** the user runs `rbuild --end` in a tree with an open session
-- **THEN** the session's processes on the build host end, and `rbuild --status` no longer lists it
+- **WHEN** the user runs `acola --end` in a tree with an open session
+- **THEN** the session's processes on the build host end, and `acola --status` no longer lists it
 
 ### Requirement: One connection per host
 The daemon SHALL carry all sessions to one host over one connection and its lanes. Demand traffic

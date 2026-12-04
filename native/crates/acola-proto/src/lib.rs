@@ -1,4 +1,4 @@
-//! Wire format of the rbuild protocol: frames and messages, no I/O (design.md D5).
+//! Wire format of the acola protocol: frames and messages, no I/O (design.md D5).
 //!
 //! One table (`messages.rs`) defines every message of both directions; [`LocalMsg`] and
 //! [`RemoteMsg`] encode and decode them, report their priority class (D7), and

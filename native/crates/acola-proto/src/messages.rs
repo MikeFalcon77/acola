@@ -434,7 +434,7 @@ protocol! {
         }
     }
 
-    /// Messages from the local side (rbuild) to the remote side (the agent).
+    /// Messages from the local side (acola) to the remote side (the agent).
     messages LocalMsg("local → remote") {
         0x01 HELLO Hello(LocalHello<'a>) [C0];
         0x02 ACK Ack(Ack) [C0];
@@ -459,7 +459,7 @@ protocol! {
         0x20 PLAN Plan(Plan) [C3];
     }
 
-    /// Messages from the remote side (the agent) to the local side (rbuild).
+    /// Messages from the remote side (the agent) to the local side (acola).
     messages RemoteMsg("remote → local") {
         0x01 HELLO Hello(RemoteHello<'a>) [U0];
         0x02 ACK Ack(Ack) [U0];

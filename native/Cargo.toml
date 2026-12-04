@@ -7,10 +7,10 @@ exclude = ["tests", "checks"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/soylent-io/rbuild"
+repository = "https://github.com/soylent-io/acola"
 
 [workspace.dependencies]
-rbuild-proto = { path = "crates/rbuild-proto" }
+acola-proto = { path = "crates/acola-proto" }
 aws-lc-rs = "1.19"
 arbitrary = "1.4"
 

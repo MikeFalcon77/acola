@@ -1,6 +1,10 @@
 [package]
-name = "rbuild-link"
+name = "acola"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+
+[dependencies]
+acola-proto.workspace = true
+aws-lc-rs.workspace = true

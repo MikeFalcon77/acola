@@ -1,38 +1,38 @@
 ## ADDED Requirements
 
 ### Requirement: Build runs remotely against the local tree
-`rbuild HOST -- CMD` SHALL run CMD on the Linux build host HOST, in the current local directory
+`acola HOST -- CMD` SHALL run CMD on the Linux build host HOST, in the current local directory
 as its working tree, over ssh to HOST or over a direct connection (tree-transport), without
-copying the tree to the build host's disk. rbuild SHALL exit with CMD's exit code.
+copying the tree to the build host's disk. acola SHALL exit with CMD's exit code.
 
 #### Scenario: Output appears locally
-- **WHEN** `rbuild builder -- make` builds `hello` from `hello.c`
-- **THEN** `hello` is in the local tree when rbuild exits, and rbuild exits 0
+- **WHEN** `acola builder -- make` builds `hello` from `hello.c`
+- **THEN** `hello` is in the local tree when acola exits, and acola exits 0
 
 #### Scenario: Failing command
 - **WHEN** CMD exits with code 7
-- **THEN** rbuild exits with code 7
+- **THEN** acola exits with code 7
 
 ### Requirement: Output streams
 The protocol SHALL carry CMD's standard output and standard error over every transport: CMD's
-stdout SHALL reach rbuild's stdout and its stderr rbuild's stderr, each in order, before rbuild
+stdout SHALL reach acola's stdout and its stderr acola's stderr, each in order, before acola
 exits. CMD's standard input SHALL be empty.
 
 #### Scenario: Separate streams
 - **WHEN** CMD writes `out` to its standard output and `err` to its standard error
-- **THEN** rbuild's standard output holds `out`, and its standard error holds `err`
+- **THEN** acola's standard output holds `out`, and its standard error holds `err`
 
 #### Scenario: Output before the exit code
 - **WHEN** CMD writes 10 MB to its standard output and exits with code 3
-- **THEN** all 10 MB reach rbuild's standard output, then rbuild exits with code 3
+- **THEN** all 10 MB reach acola's standard output, then acola exits with code 3
 
 #### Scenario: Output during uploads
 - **WHEN** result data fills the link from the build host and CMD writes a line
-- **THEN** the line reaches rbuild's output within the idle round-trip time plus 20 ms
+- **THEN** the line reaches acola's output within the idle round-trip time plus 20 ms
 
 #### Scenario: Socket transport
 - **WHEN** the same build runs with `--transport tcp`
-- **THEN** its output on rbuild's standard output and standard error is the same as over ssh
+- **THEN** its output on acola's standard output and standard error is the same as over ssh
 
 ### Requirement: Start without bulk transfer
 CMD SHALL start without waiting for any directory listing other than the root's, and without
@@ -43,11 +43,11 @@ waiting for any file content. Transfers SHALL continue while CMD runs.
 - **THEN** CMD starts within the session setup time plus one round trip
 
 ### Requirement: Session reuse
-rbuild SHALL keep its ssh connection to a host open between runs for a persist period (default 10
+acola SHALL keep its ssh connection to a host open between runs for a persist period (default 10
 minutes), and a run within that period SHALL open its session on that connection.
 
 #### Scenario: Second run
-- **WHEN** a second rbuild to the same host starts 1 minute after the first ended
+- **WHEN** a second acola to the same host starts 1 minute after the first ended
 - **THEN** it opens no new TCP connection and performs no ssh key exchange
 
 ### Requirement: Only the build sees the tree
@@ -61,11 +61,11 @@ ends.
 - **THEN** it sees an empty directory
 
 ### Requirement: Scratch directories stay on the build host
-Directories listed in `.rbuild-scratch` (one relative path per line) SHALL be kept on the build
+Directories listed in `.acola-scratch` (one relative path per line) SHALL be kept on the build
 host's disk per tree. Nothing under them SHALL be transferred in either direction.
 
 #### Scenario: Cargo target directory
-- **WHEN** `.rbuild-scratch` lists `target` and the build writes 500 MB under `target`
+- **WHEN** `.acola-scratch` lists `target` and the build writes 500 MB under `target`
 - **THEN** the session's statistics show no bytes for paths under `target`, and the local
   `target` stays empty
 
@@ -74,7 +74,7 @@ host's disk per tree. Nothing under them SHALL be transferred in either directio
 - **THEN** the second run finds the first run's scratch outputs up to date
 
 ### Requirement: Tree identity
-rbuild SHALL identify a tree by an id kept on the local machine, not by its path, and SHALL mount
+acola SHALL identify a tree by an id kept on the local machine, not by its path, and SHALL mount
 it at the same path on the build host in every session. A tree moved within its volume SHALL keep
 its id, and two different trees SHALL NOT share state on a host, even at the same path.
 
@@ -91,7 +91,7 @@ its id, and two different trees SHALL NOT share state on a host, even at the sam
 - **THEN** it runs in `src/lib` of the same tree on builder, with that tree's scratch directories
 
 ### Requirement: The build ends with the client
-When rbuild is interrupted, or its connection to the build host is lost, every process of the
+When acola is interrupted, or its connection to the build host is lost, every process of the
 session on the build host SHALL be killed.
 
 #### Scenario: Ctrl-C
@@ -111,7 +111,7 @@ With `-R`, the build SHALL see the tree read-only, and nothing SHALL be written 
 - **THEN** `touch` fails with a read-only file system error, and no `x` appears locally
 
 ### Requirement: Session statistics
-With `--stats`, rbuild SHALL print at exit:
+With `--stats`, acola SHALL print at exit:
 - the time processes waited on the network, in total and per priority class;
 - the misses by kind;
 - the messages and bytes per priority class and channel;
@@ -120,5 +120,5 @@ With `--stats`, rbuild SHALL print at exit:
 - the round-trip time and rate.
 
 #### Scenario: Statistics after a build
-- **WHEN** `rbuild --stats builder -- make` finishes
+- **WHEN** `acola --stats builder -- make` finishes
 - **THEN** the statistics above are printed after the build's own output

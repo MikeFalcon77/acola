@@ -1,10 +1,6 @@
 [package]
-name = "rbuild"
+name = "acola-remote"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-
-[dependencies]
-rbuild-proto.workspace = true
-aws-lc-rs.workspace = true

@@ -8,9 +8,9 @@ fn version() -> Option<String> {
         return None;
     }
     Some(format!(
-        "rbuild {} (protocol {}, {}-{}, aws-lc-rs)",
+        "acola {} (protocol {}, {}-{}, aws-lc-rs)",
         env!("CARGO_PKG_VERSION"),
-        rbuild_proto::PROTOCOL_VERSION,
+        acola_proto::PROTOCOL_VERSION,
         std::env::consts::OS,
         std::env::consts::ARCH,
     ))
@@ -24,12 +24,12 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
             None => {
-                eprintln!("rbuild: crypto self-test failed (aws-lc-rs)");
+                eprintln!("acola: crypto self-test failed (aws-lc-rs)");
                 ExitCode::FAILURE
             }
         },
         _ => {
-            eprintln!("usage: rbuild --version");
+            eprintln!("usage: acola --version");
             ExitCode::from(64)
         }
     }

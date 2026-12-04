@@ -1,6 +1,6 @@
 [package]
-name = "rbuild-tools"
-description = "Tool presets and the .rbuild.toml model"
+name = "acola-tools"
+description = "Tool presets and the .acola.toml model"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

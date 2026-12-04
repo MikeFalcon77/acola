@@ -1,5 +1,5 @@
-//! Tool knowledge for rbuild (openspec change tool-integration): presets (design.md T3) and the
-//! `.rbuild.toml` model for scratch, fetch and push rules and the scratch store (T4, T10).
+//! Tool knowledge for acola (openspec change tool-integration): presets (design.md T3) and the
+//! `.acola.toml` model for scratch, fetch and push rules and the scratch store (T4, T10).
 //! Not yet wired into the binary.
 
 pub mod config;

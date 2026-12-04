@@ -24,7 +24,7 @@ fn plan(t: &TempDir) -> Plan {
 }
 
 fn plan_with(t: &TempDir, toml: &str) -> Plan {
-    std::fs::write(t.path().join(".rbuild.toml"), toml).unwrap();
+    std::fs::write(t.path().join(".acola.toml"), toml).unwrap();
     plan(t)
 }
 
@@ -230,12 +230,12 @@ fn python_with_extension() {
         p.out_of_tree,
         [("pycache".to_string(), "PYTHONPYCACHEPREFIX".to_string())]
     );
-    let vars = p.vars(Mode::OneShot, "/h/.rbuild/work/t/scratch", "/m", "/l");
+    let vars = p.vars(Mode::OneShot, "/h/.acola/work/t/scratch", "/m", "/l");
     assert_eq!(
         vars,
         [(
             "PYTHONPYCACHEPREFIX".to_string(),
-            "/h/.rbuild/work/t/scratch/pycache".to_string()
+            "/h/.acola/work/t/scratch/pycache".to_string()
         )]
     );
     assert!(back(&p, "dist/pkg-0.1-cp312-cp312-linux_x86_64.whl", false));
@@ -490,10 +490,10 @@ enabled = true
 }
 
 #[test]
-fn rbuild_scratch_file_never_comes_back() {
+fn acola_scratch_file_never_comes_back() {
     let t = tree(&["Cargo.toml"]);
     std::fs::write(
-        t.path().join(".rbuild-scratch"),
+        t.path().join(".acola-scratch"),
         "# kept\ntarget/\n\nvendor/cache\n",
     )
     .unwrap();
@@ -583,10 +583,10 @@ fn scan_skips_scratch_and_vcs() {
 }
 
 #[test]
-fn bad_rbuild_scratch_lines() {
+fn bad_acola_scratch_lines() {
     for bad in ["../up\n", "/abs\n"] {
         let t = tree(&[]);
-        std::fs::write(t.path().join(".rbuild-scratch"), bad).unwrap();
+        std::fs::write(t.path().join(".acola-scratch"), bad).unwrap();
         assert!(Plan::load(t.path(), None).is_err(), "accepted {bad:?}");
     }
 }
@@ -594,7 +594,7 @@ fn bad_rbuild_scratch_lines() {
 #[test]
 fn sealed_inside_preset_scratch() {
     let t = tree(&["Cargo.toml"]);
-    std::fs::write(t.path().join(".rbuild-scratch"), "target/release/private\n").unwrap();
+    std::fs::write(t.path().join(".acola-scratch"), "target/release/private\n").unwrap();
     let p = plan(&t);
     assert_eq!(p.scratch, paths(&["target"]));
     assert!(!back(&p, "target/release/private/tool", true));

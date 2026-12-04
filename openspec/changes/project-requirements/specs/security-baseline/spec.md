@@ -31,7 +31,7 @@ the client holds.
   scratch directories
 
 ### Requirement: Swap is reported
-The agent SHALL detect swap on the build host that is neither encrypted nor in RAM, and rbuild
+The agent SHALL detect swap on the build host that is neither encrypted nor in RAM, and acola
 SHALL then print a warning, once per host, that tree content held in RAM can reach that swap.
 
 #### Scenario: Plain swap file
@@ -62,5 +62,5 @@ One-shot and persistent modes and servers SHALL run without root on the build ho
 user's own account; a server SHALL refuse to start as root.
 
 #### Scenario: User without sudo
-- **WHEN** a user without sudo rights on the build host runs rbuild one-shot or persistent
+- **WHEN** a user without sudo rights on the build host runs acola one-shot or persistent
 - **THEN** the build runs

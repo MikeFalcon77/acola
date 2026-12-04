@@ -1,11 +1,11 @@
 #!/bin/sh
-# smoke.sh RBUILD HOST: rbuild's smoke suite (native-protocol design D27).
-# Runs the smoke workspace and the prototype's 14 checks through RBUILD
-# (sshfs/rbuild or native rbuild) against HOST. Works on copies in a temp dir.
+# smoke.sh ACOLA HOST: acola's smoke suite (native-protocol design D27).
+# Runs the smoke workspace and the prototype's 14 checks through ACOLA
+# (sshfs/acola or native acola) against HOST. Works on copies in a temp dir.
 # Needs timeout(1) and perl locally. HOST needs cargo; gcc, make and go for the prototype's checks; mvn optional.
 set -u
 [ $# -eq 2 ] || {
-	echo "usage: smoke.sh RBUILD HOST" >&2
+	echo "usage: smoke.sh ACOLA HOST" >&2
 	exit 2
 }
 case $1 in
@@ -21,12 +21,12 @@ for c in timeout perl; do
 done
 here=$(cd "$(dirname "$0")" && pwd)
 top=$(cd "$here/../.." && pwd)
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/rbuild-smoke.XXXXXX") || exit 1
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/acola-smoke.XXXXXX") || exit 1
 tmp=$(cd "$tmp" && pwd -P)
 t0=$(date +%s)
 tag=$$ # makes remote command lines unique, for runs side by side
 
-# The prototype is a shell script; native rbuild is not.
+# The prototype is a shell script; native acola is not.
 proto=false
 if [ "$(head -c 2 "$rb")" = '#!' ] && grep -q sftp-server "$rb"; then proto=true; fi
 
@@ -60,11 +60,11 @@ cleanup() {
 	# timeout(1) runs in its own process group: kill by tree, not by group.
 	pids=$(descendants $$)
 	[ -z "$pids" ] || kill $pids 2>/dev/null
-	# Remote scratch dirs: the prototype keeps them in ~/.rbuild/work/<id>.
+	# Remote scratch dirs: the prototype keeps them in ~/.acola/work/<id>.
 	if $proto; then
 		ids=
 		for d in $trees; do ids="$ids $(proto_id "$d")"; done
-		remote "cd ~/.rbuild/work && rm -rf$ids" 2>/dev/null
+		remote "cd ~/.acola/work && rm -rf$ids" 2>/dev/null
 	fi
 	rm -rf "$tmp"
 }
@@ -180,7 +180,7 @@ hello_c_checks() {
 
 	# While a build runs: no mount or directory outside it shows the tree.
 	# Then the connection drops: only the local ssh dies.
-	marker=rbuild-smoke-marker-$$
+	marker=acola-smoke-marker-$$
 	: >"$tmp/hello-c/$marker"
 	set -m
 	(cd "$tmp/hello-c" && exec "$rb" "$host" sleep 31.$tag) 2>/dev/null &
@@ -189,7 +189,7 @@ hello_c_checks() {
 	seen=$(remote "$(waitfor "sleep 31.$tag")"'
 		{ awk "/ - fuse/ { print \$5 }" /proc/self/mountinfo |
 			while read -r m; do [ ! -e "$m/'"$marker"'" ] || echo "$m"; done
-		  find ~/.rbuild -maxdepth 5 -name '"$marker"' 2>/dev/null; } | wc -l')
+		  find ~/.acola -maxdepth 5 -name '"$marker"' 2>/dev/null; } | wc -l')
 	check "mount invisible outside the namespace" test "$(echo "$seen" | tr -d " ")" = 0
 	kill -KILL $(pgrep -P "$pid" ssh) 2>/dev/null
 	wait "$pid"
@@ -234,10 +234,10 @@ for i in $(seq 0 "$n"); do
 	[ -e "$tmp/group$i.end" ] || fail "check group $i ended early" | tee -a "$tmp/group$i.out"
 done
 
-if ! $proto; then # clear the remote scratch dirs named in .rbuild-scratch
+if ! $proto; then # clear the remote scratch dirs named in .acola-scratch
 	for d in $trees; do
-		[ ! -f "$tmp/$d/.rbuild-scratch" ] ||
-			run "$d" "$host" sh -c 'grep -v "^#" .rbuild-scratch | while read -r p; do
+		[ ! -f "$tmp/$d/.acola-scratch" ] ||
+			run "$d" "$host" sh -c 'grep -v "^#" .acola-scratch | while read -r p; do
 				[ -z "$p" ] || [ ! -d "$p" ] || find "$p" -mindepth 1 -delete; done' 2>/dev/null &
 	done
 	wait

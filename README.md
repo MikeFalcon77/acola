@@ -1,12 +1,12 @@
-# rbuild
+# acola
 
 Run a build on a faster remote machine against the source tree on your own machine, without
 copying the tree there. The build sees your tree through a file system served over the
-connection; its outputs come back into your tree before `rbuild` exits with the build's exit code.
+connection; its outputs come back into your tree before `acola` exits with the build's exit code.
 
 ```sh
 cd my-project
-rbuild builder -- make          # or cargo build, mvn package, npm run build, ./build.sh …
+acola builder -- make          # or cargo build, mvn package, npm run build, ./build.sh …
 ```
 
 ## Status
@@ -23,7 +23,7 @@ Prototype (now):
 
 - One ssh connection; nothing to install on the host but the agent script and `sshfs`.
 - The tree is mounted only inside the build's private namespace and disappears afterwards.
-- `.rbuild-scratch` keeps listed directories (`node_modules`, `target`) on the host's disk.
+- `.acola-scratch` keeps listed directories (`node_modules`, `target`) on the host's disk.
 - Ctrl-C or a dropped connection kills the whole remote build.
 
 Native version (designed):
@@ -34,7 +34,7 @@ Native version (designed):
 - **Prediction**: metadata and files the build will read are pushed ahead, from traces of earlier
   runs and from what changed locally.
 - **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (C#, F#) and Python
-  projects build without changes; Meson, Zig, SwiftPM, sbt and Mix follow. With rbuild's shims on PATH, `RBUILD_HOST=builder cargo build` builds remotely and plain
+  projects build without changes; Meson, Zig, SwiftPM, sbt and Mix follow. With acola's shims on PATH, `ACOLA_HOST=builder cargo build` builds remotely and plain
   `cargo build` locally, as `CC=distcc` switches distcc. Presets keep bulky outputs (`target/`,
   `node_modules/`) on the host and bring artifacts back.
 - **Checks and scans**: linters, type checkers and security scanners (golangci-lint, govulncheck,
@@ -43,13 +43,13 @@ Native version (designed):
 - **Large trees**: the Linux kernel, FreeBSD's userland and kernel (on a FreeBSD host, or
   cross-built from Linux).
 - **Build environments**: a project declares its base image, OS packages, toolchains and cross
-  targets in `.rbuild.toml`; rbuild installs them on the host without root, as the agent's user,
+  targets in `.acola.toml`; acola installs them on the host without root, as the agent's user,
   and reuses them. Cross builds for Rust, Go, C/C++, the kernel and FreeBSD, with examples.
 - **Incremental builds**: a tree keeps its mount path, a persistent scratch directory, an
   encrypted metadata cache and its kept outputs on the host between sessions, identified by a
   local id, not its path.
 - **Results**: outputs are written on the host at disk speed, sent back in the background, and
-  applied whole before `rbuild` exits; stdout and stderr stay separate.
+  applied whole before `acola` exits; stdout and stderr stay separate.
 - **Transports**: ssh first, with your own ssh configuration and the cheapest cipher for your
   machine; direct TLS sockets without ssh (keys added once on both sides); an explicit trusted mode
   and a LAN profile. Any way in: a custom ssh command, a connect command such as
@@ -66,7 +66,7 @@ Native version (designed):
 - Your machine: macOS (Apple Silicon and Intel), Linux and Windows 10/11.
 - Build hosts: Unix with FUSE. Linux first; FreeBSD and macOS later. No root on the host for
   one-shot and persistent modes.
-- Older machines, like a 2020 Intel MacBook, are supported, and rbuild is never slower on them than
+- Older machines, like a 2020 Intel MacBook, are supported, and acola is never slower on them than
   the prototype.
 
 ## Security
@@ -82,7 +82,7 @@ Native version (designed):
 
 Distributed compilers (distcc, icecream, sccache-dist) send single compile steps; remote-execution
 systems (Bazel, Buildbarn, BuildBuddy) need the build declared in their terms; sync tools (mutagen,
-rsync) copy the tree to the host. rbuild runs the whole, unchanged build on the host's toolchain
+rsync) copy the tree to the host. acola runs the whole, unchanged build on the host's toolchain
 against the live local tree. The full comparison is in
 [openspec/reference/project/requirements.md](openspec/reference/project/requirements.md).
 

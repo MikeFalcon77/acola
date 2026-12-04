@@ -8,7 +8,7 @@ knows the fleet can pick the server for each session.
 
 ## What Changes
 
-- `rbuild-coordinator`: keeps the fleet's registry (servers, their keys, labels and load) and the
+- `acola-coordinator`: keeps the fleet's registry (servers, their keys, labels and load) and the
   client list, and picks a server for each session. It is never on the data path.
 - Secure registration, by key: each server makes its own key; an operator adds the public key on
   the coordinator; the server joins with the coordinator's public key. Both sides check each
@@ -41,7 +41,7 @@ None.
 
 ## Impact
 
-- Code: the `rbuild-coordinator` binary; `rbuild-server join`; `@fleet` hosts and the cached fleet
+- Code: the `acola-coordinator` binary; `acola-server join`; `@fleet` hosts and the cached fleet
   list in the client and daemon.
 - Servers: an outbound connection to the coordinator; clients come from the coordinator.
 - Operations: one coordinator per fleet, with its key protected like a CA's; standby coordinators

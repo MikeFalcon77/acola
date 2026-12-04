@@ -1,17 +1,17 @@
 ## ADDED Requirements
 
 ### Requirement: Native Windows client
-rbuild and its local daemon SHALL run natively on Windows 10 (1809 or later) and Windows 11, on
+acola and its local daemon SHALL run natively on Windows 10 (1809 or later) and Windows 11, on
 x86-64 and arm64, against trees on NTFS and ReFS volumes, with Windows' OpenSSH client and without
 WSL or administrator rights. A build SHALL give the same results as from a Mac.
 
 #### Scenario: Build from Windows
-- **WHEN** `rbuild builder -- make` runs on Windows 11 in a tree on an NTFS volume
-- **THEN** the build runs on builder, its outputs land in the local tree, and rbuild exits with
+- **WHEN** `acola builder -- make` runs on Windows 11 in a tree on an NTFS volume
+- **THEN** the build runs on builder, its outputs land in the local tree, and acola exits with
   the build's exit code
 
 #### Scenario: No administrator rights
-- **WHEN** rbuild runs as a standard Windows user
+- **WHEN** acola runs as a standard Windows user
 - **THEN** every one-shot and persistent-mode feature works
 
 ### Requirement: The tree stays inside
@@ -25,7 +25,7 @@ directories.
 
 ### Requirement: Executable files
 A file SHALL be executable on the build host when git's index records it as executable or its path
-matches the `exec` patterns in rbuild's configuration, and SHALL NOT be executable otherwise.
+matches the `exec` patterns in acola's configuration, and SHALL NOT be executable otherwise.
 
 #### Scenario: Wrapper script from git
 - **WHEN** the tree is a git checkout whose index records `gradlew` with mode 100755, and the build
@@ -34,12 +34,12 @@ matches the `exec` patterns in rbuild's configuration, and SHALL NOT be executab
 
 ### Requirement: Results Windows cannot hold
 When the build creates a name Windows cannot hold, such as a reserved device name, a forbidden
-character, a trailing dot or space, or two names that differ only in case, rbuild SHALL exit 70 and
+character, a trailing dot or space, or two names that differ only in case, acola SHALL exit 70 and
 list the paths, even if the build succeeded. It SHALL apply every other result.
 
 #### Scenario: Reserved name
 - **WHEN** the build creates `aux.txt` and `out.txt` in the tree
-- **THEN** `out.txt` lands in the local tree, and rbuild exits 70 naming `aux.txt`
+- **THEN** `out.txt` lands in the local tree, and acola exits 70 naming `aux.txt`
 
 ### Requirement: Changes detected on Windows
 The client SHALL detect changes between runs through the volume's USN journal, read without
@@ -62,10 +62,10 @@ build's bytes unchanged.
 
 #### Scenario: Ctrl-C on Windows
 - **WHEN** the user presses Ctrl-C during a build started from Windows Terminal
-- **THEN** the build's processes receive SIGINT, and within 2 seconds rbuild exits with no
+- **THEN** the build's processes receive SIGINT, and within 2 seconds acola exits with no
   process left on the build host
 
 #### Scenario: UTF-8 output
-- **WHEN** the build prints `größe ✓` and rbuild runs in a console with code page 437
+- **WHEN** the build prints `größe ✓` and acola runs in a console with code page 437
 - **THEN** the console shows `größe ✓`, and with output redirected to a file the file holds the
   build's UTF-8 bytes

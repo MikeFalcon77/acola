@@ -1,13 +1,13 @@
 #!/bin/sh
-# rbuild: run a build on a remote host against this tree, served over ssh stdin/stdout.
-# Usage: rbuild [-R] HOST [--] CMD...   |   rbuild --install HOST   |   rbuild --id
+# acola: run a build on a remote host against this tree, served over ssh stdin/stdout.
+# Usage: acola [-R] HOST [--] CMD...   |   acola --install HOST   |   acola --id
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-sftp_server=${RBUILD_SFTP_SERVER:-/usr/libexec/sftp-server}
+sftp_server=${ACOLA_SFTP_SERVER:-/usr/libexec/sftp-server}
 
 usage() {
-	echo "usage: rbuild [-R] HOST [--] CMD...  |  rbuild --install HOST  |  rbuild --id" >&2
+	echo "usage: acola [-R] HOST [--] CMD...  |  acola --install HOST  |  acola --id" >&2
 	exit 2
 }
 
@@ -22,9 +22,9 @@ fi
 
 if [ "${1-}" = --install ]; then
 	[ $# -eq 2 ] || usage
-	ssh "$2" 'mkdir -p ~/.rbuild/bin && cat >~/.rbuild/bin/rbuild-agent && chmod 755 ~/.rbuild/bin/rbuild-agent' \
-		<"$here/rbuild-agent"
-	echo "installed rbuild-agent on $2" >&2
+	ssh "$2" 'mkdir -p ~/.acola/bin && cat >~/.acola/bin/acola-agent && chmod 755 ~/.acola/bin/acola-agent' \
+		<"$here/acola-agent"
+	echo "installed acola-agent on $2" >&2
 	exit 0
 fi
 
@@ -52,4 +52,4 @@ mkfifo "$tmp/f"
 # sftp-server reads from ssh's stdout (fifo) and writes to ssh's stdin (pipe).
 # The pipeline's status is ssh's, i.e. the build's.
 "$sftp_server" $ro -d "$root" <"$tmp/f" |
-	ssh -T -e none -o BatchMode=yes "$host" ".rbuild/bin/rbuild-agent '$id'$q" >"$tmp/f"
+	ssh -T -e none -o BatchMode=yes "$host" ".acola/bin/acola-agent '$id'$q" >"$tmp/f"

@@ -1,17 +1,17 @@
 ## ADDED Requirements
 
 ### Requirement: The user's own account
-`rbuild-server` SHALL run under the account of the user it serves, without root, and SHALL refuse
-to start as root. `rbuild-server check` SHALL list every missing prerequisite with the command that
+`acola-server` SHALL run under the account of the user it serves, without root, and SHALL refuse
+to start as root. `acola-server check` SHALL list every missing prerequisite with the command that
 adds it, naming the steps that need an administrator.
 
 #### Scenario: Started as root
-- **WHEN** root runs `rbuild-server run`
+- **WHEN** root runs `acola-server run`
 - **THEN** it exits with an error saying the server runs under the user's own account
 
 #### Scenario: No delegated controllers
 - **WHEN** systemd does not delegate the `memory` controller to the user's services
-- **THEN** `rbuild-server check` names the administrator's step, the server starts with
+- **THEN** `acola-server check` names the administrator's step, the server starts with
   `RLIMIT_*` limits, and `/readyz` reports weak limits
 
 ### Requirement: Clients isolated
@@ -60,7 +60,7 @@ in the build's cgroup. Processes kept by a persistent session SHALL end with the
 - **THEN** within 2 seconds that process no longer runs
 
 ### Requirement: Drain
-`rbuild-server drain` SHALL stop the server from starting new builds and let running builds finish,
+`acola-server drain` SHALL stop the server from starting new builds and let running builds finish,
 up to a timeout after which it SHALL end them. While draining, `/readyz` SHALL fail.
 
 #### Scenario: Build during a drain
