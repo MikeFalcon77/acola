@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -40,7 +40,8 @@ pub fn open_tree(work_root: &Path, id: &[u8; 16]) -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// Removes the trees last used before `now - max_age`; returns their ids.
+/// Removes the trees last used before `now - max_age`; returns their ids. A tree that cannot be
+/// removed, a session's mount still inside, stays for the next run.
 pub fn expire(work_root: &Path, now: SystemTime, max_age: Duration) -> io::Result<Vec<String>> {
     let mut removed = Vec::new();
     let entries = match fs::read_dir(work_root) {
@@ -56,10 +57,10 @@ pub fn expire(work_root: &Path, now: SystemTime, max_age: Duration) -> io::Resul
         }
         let dir = entry.path();
         let used = fs::metadata(dir.join(USED))
-            .or_else(|_| fs::metadata(&dir))?
-            .modified()?;
-        if now.duration_since(used).is_ok_and(|age| age > max_age) {
-            remove_tree(&dir)?;
+            .or_else(|_| fs::metadata(&dir))
+            .and_then(|m| m.modified());
+        let expired = used.is_ok_and(|u| now.duration_since(u).is_ok_and(|age| age > max_age));
+        if expired && remove_tree(&dir).is_ok() {
             removed.push(name);
         }
     }
@@ -94,6 +95,11 @@ fn remove_tree(dir: &Path) -> io::Result<()> {
 
 /// Removes what is below `dir` on device `dev`; true if a mount was left in place.
 fn remove_below(dir: &Path, dev: u64) -> io::Result<bool> {
+    // Builds leave read-only directories (Go's module cache).
+    let mode = fs::symlink_metadata(dir)?.mode();
+    if mode & 0o700 != 0o700 {
+        fs::set_permissions(dir, fs::Permissions::from_mode(mode | 0o700))?;
+    }
     let mut busy = false;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -126,6 +132,12 @@ mod tests {
         fs::create_dir_all(old_dir.join("scratch/target")).unwrap();
         fs::write(old_dir.join("scratch/target/x.o"), "obj").unwrap();
         std::os::unix::fs::symlink(outside.path(), old_dir.join("scratch/link")).unwrap();
+        // A read-only directory, as Go's module cache leaves them.
+        fs::set_permissions(
+            old_dir.join("scratch/target"),
+            fs::Permissions::from_mode(0o555),
+        )
+        .unwrap();
         fs::create_dir(root.join("not-a-tree")).unwrap();
 
         let now = SystemTime::now();

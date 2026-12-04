@@ -340,6 +340,22 @@ pub fn list_portable(dir: BorrowedFd, mount: u64) -> io::Result<Vec<RawEntry>> {
 }
 
 /// Reads random bytes from the system.
+/// `f_fsid` of the volume holding `fd`, or its mount where that is zero.
+pub(crate) fn fsid(fd: BorrowedFd) -> io::Result<[u8; 16]> {
+    let mut st = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: valid fd and buffer.
+    cvt(unsafe { libc::fstatfs(fd.as_raw_fd(), st.as_mut_ptr()) })?;
+    // SAFETY: fstatfs succeeded; fsid_t is 8 bytes of plain data.
+    let fsid: [u8; 8] = unsafe { std::mem::transmute(st.assume_init().f_fsid) };
+    let mut id = [0u8; 16];
+    if fsid != [0; 8] {
+        id[..8].copy_from_slice(&fsid);
+    } else {
+        id[8..].copy_from_slice(&fstat(fd)?.mount.to_ne_bytes());
+    }
+    Ok(id)
+}
+
 pub fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
     use std::io::Read;
     File::open("/dev/urandom")?.read_exact(buf)

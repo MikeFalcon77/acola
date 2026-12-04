@@ -200,7 +200,8 @@ impl Tree {
         while cur != self.root() {
             let n = nodes.map.get(&cur).ok_or_else(|| err(libc::ESTALE))?;
             let link = n.links.first().ok_or_else(|| err(libc::ENOENT))?;
-            if n.mount.is_some() || path.len() >= MAX_DEPTH {
+            // A mount point has a path but nothing below it does.
+            if (n.mount.is_some() && cur != node) || path.len() >= MAX_DEPTH {
                 return Err(err(libc::ENOENT));
             }
             path.push(link.name.clone());

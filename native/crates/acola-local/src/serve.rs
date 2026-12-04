@@ -13,6 +13,7 @@ use acola_proto::{
     RemoteMsg,
 };
 
+use crate::apply::is_temp;
 use crate::node::{Opened, Resolved, Tree, mount_shown};
 use crate::platform::{self, Stat, err};
 
@@ -193,7 +194,8 @@ fn get_dir(
             return send(out, LocalMsg::Dir(msg));
         }
     };
-    let (st, raw) = consistent(fd.as_fd(), |st| platform::list(fd.as_fd(), st.mount))?;
+    let (st, mut raw) = consistent(fd.as_fd(), |st| platform::list(fd.as_fd(), st.mount))?;
+    raw.retain(|e| !is_temp(&e.name));
     let nodes = tree.learn_all(dir, &raw)?;
     let entries: Vec<Listed> = raw
         .into_iter()
@@ -257,6 +259,7 @@ fn lookup(
     }
     let found = match tree.open_dir(dir)? {
         Opened::MountPoint(_) => None,
+        Opened::Dir(..) if is_temp(name) => None,
         Opened::Dir(fd, st) => match platform::entry_at(fd.as_fd(), name, st.mount)? {
             None => None,
             Some(e) => {

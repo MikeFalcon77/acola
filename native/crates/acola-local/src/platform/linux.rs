@@ -145,18 +145,7 @@ pub fn set_mode_at(dir: BorrowedFd, name: &[u8], mode: u32) -> io::Result<()> {
 /// The file system id of the volume holding `fd` (derived from its UUID on ext4, XFS and Btrfs),
 /// or its device where the file system gives none.
 pub fn volume_id(fd: BorrowedFd) -> io::Result<[u8; 16]> {
-    let mut st = MaybeUninit::<libc::statfs>::uninit();
-    // SAFETY: valid fd and buffer.
-    cvt(unsafe { libc::fstatfs(fd.as_raw_fd(), st.as_mut_ptr()) })?;
-    // SAFETY: fstatfs succeeded; fsid_t is 8 bytes of plain data.
-    let fsid: [u8; 8] = unsafe { std::mem::transmute(st.assume_init().f_fsid) };
-    let mut id = [0u8; 16];
-    if fsid != [0; 8] {
-        id[..8].copy_from_slice(&fsid);
-    } else {
-        id[8..].copy_from_slice(&fstat(fd)?.mount.to_ne_bytes());
-    }
-    Ok(id)
+    super::fsid(fd)
 }
 
 /// Whether names in `dir` differ by case. Linux file systems are taken to be case-sensitive.

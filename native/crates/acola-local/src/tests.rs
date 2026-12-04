@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use acola_proto::{Frame, Kind, LocalMsg, Message, NodeRef};
 
-use crate::apply::{Applier, Op, OpKind};
+use crate::apply::{Applier, Op, OpKind, is_temp};
 use crate::identity::{Registry, tree_root};
 use crate::node::Tree;
 use crate::platform;
@@ -1096,6 +1096,87 @@ fn failed_objects_do_not_cascade() {
     let failures = a.finish().to_vec();
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert_eq!((failures[0].seq, failures[0].errno), (1, 17));
+}
+
+#[test]
+fn upload_follows_its_file_and_is_never_listed() {
+    let t = TempDir::new();
+    fs::create_dir(t.path().join("tmp")).unwrap();
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let tmp = node(&tree, root, "tmp");
+    a.journal(create(1, tmp, "x.o", 1));
+    a.journal(close(2, NodeRef(R | 1), 4, 6));
+    a.data(4, 0, b"abc");
+    assert_eq!(fs::read_dir(t.path().join("tmp")).unwrap().count(), 1);
+    assert!(getdir(&tree, tmp).is_empty(), "temporary file listed");
+    a.journal(Op {
+        seq: 3,
+        kind: OpKind::Rename {
+            parent: tmp,
+            name: b"x.o".to_vec(),
+            new_parent: root,
+            new_name: b"x.o".to_vec(),
+            flags: 0,
+        },
+    });
+    a.journal(Op {
+        seq: 4,
+        kind: OpKind::Rmdir {
+            parent: root,
+            name: b"tmp".to_vec(),
+        },
+    });
+    assert!(a.failures().is_empty(), "{:?}", a.failures());
+    a.data(4, 3, b"def");
+    assert_eq!(fs::read(t.path().join("x.o")).unwrap(), b"abcdef");
+    assert!(a.finish().is_empty());
+    assert_eq!(names(t.path()), ["x.o"]);
+}
+
+#[test]
+fn failed_upload_is_reported_with_its_close_write() {
+    let t = TempDir::new();
+    let ro = |mode| fs::set_permissions(t.path(), fs::Permissions::from_mode(mode)).unwrap();
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    // No temporary file can be made: before the CLOSE_WRITE, then after it.
+    ro(0o555);
+    a.data(5, 0, b"abc");
+    a.journal(create(1, root, "early", 1));
+    a.journal(close(2, NodeRef(R | 1), 5, 3));
+    a.journal(create(3, root, "late", 2));
+    a.journal(close(4, NodeRef(R | 2), 6, 3));
+    a.data(6, 0, b"abc");
+    ro(0o755);
+    let seqs: Vec<u64> = a.failures().iter().map(|f| f.seq).collect();
+    assert_eq!(seqs, [2, 4]);
+    assert_eq!(a.report().seq, 4);
+    assert_eq!(a.finish().len(), 2);
+    assert!(names(t.path()).is_empty());
+}
+
+#[test]
+fn created_file_never_closed_is_a_failure() {
+    let t = TempDir::new();
+    let (tree, mut a) = applier(&t);
+    a.journal(create(1, tree.root(), "f", 1));
+    let failures = a.finish().to_vec();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(failures[0].seq, 1);
+}
+
+#[test]
+fn temporary_names() {
+    assert!(is_temp(b".acola-1f-0123456789ab.tmp"));
+    for n in [
+        ".acola-1f.tmp",
+        ".acola--0123456789ab.tmp",
+        ".acola-1f-0123456789ab",
+        "a.tmp",
+    ] {
+        assert!(!is_temp(n.as_bytes()), "{n}");
+    }
 }
 
 // ---- 4.5 tree identity ----

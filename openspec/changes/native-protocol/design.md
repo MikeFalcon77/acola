@@ -466,11 +466,15 @@ Scheduling:
 - Applier (`acola-local`): journal operations apply in sequence order from 1. A file does not
   hold up the journal while its content arrives: the applier keeps its names, mode and times as
   later operations change them, writes WDATA to `.acola-<content id>-<random>.tmp` in the target
-  directory (in the root while the CLOSE_WRITE naming it has not arrived), and renames it into
+  directory (in the root while the CLOSE_WRITE naming it has not arrived; it moves along when the
+  file is renamed to another directory, so an RMDIR of the old one succeeds), and renames it into
   place when the last byte is there: with `RENAME_NOREPLACE` (`RENAME_EXCL` on macOS) for a new
   name, over the old file when the build rewrote one. An unlink or a rename over the file before
   then drops it, and later WDATA for it is ignored. APPLIED's sequence is the last operation
-  applied with no earlier file still waiting for content.
+  applied with no earlier file still waiting for content. Listings and lookups leave the
+  temporary files out. An upload that fails, and a file still waiting at the end, fail with the
+  CLOSE_WRITE (or the CREATE) that made them wait. A rewritten file is a new object: its other
+  hard links keep the old content.
 - A case collision is found when a create or rename meets EEXIST, or a rename's target exists:
   another entry of the directory with the same file id under another name. Only a volume that
   ignores case is checked (`_PC_CASE_SENSITIVE` on macOS); Linux file systems are taken to be
@@ -835,8 +839,9 @@ has is a fast path behind this layer, never something the protocol depends on.
   `acola --forget [HOST]` removes it at once.
 - The registry is the file `trees` in the client's data directory (`~/Library/Application
   Support/acola` on macOS, `$XDG_DATA_HOME/acola` elsewhere), mode 0600, under a lock. The volume
-  id is the APFS volume UUID on macOS and `f_fsid` on Linux (the device where it is 0); whether
-  Linux's stays the same across reboots [?] task 10.2.
+  id is the volume UUID on macOS and `f_fsid` on Linux and on macOS volumes without a UUID (FAT,
+  network volumes), the device where that is 0; whether Linux's stays the same across reboots
+  [?] task 10.2.
 - A moved root cannot be found by file id without privileges (`open_by_handle_at`), so an entry's
   root counts as gone when its path holds another directory or nothing: a new tree at the path of
   a tree moved away takes the entry over, and the moved tree gets a new id when it next builds.

@@ -223,6 +223,8 @@ struct Pending {
     names: Vec<Name>,
     /// The first name holds an object on disk that the content replaces.
     replaces: bool,
+    /// The operation that made it pending: CREATE, or CLOSE_WRITE of a file on disk.
+    seq: u64,
     mode: Option<u32>,
     content: Option<Content>,
     truncate: Option<u64>,
@@ -233,6 +235,7 @@ struct Pending {
 /// Content arriving in WDATA, in a temporary file.
 struct Upload {
     file: File,
+    parent: NodeRef,
     dir: OwnedFd,
     name: Box<[u8]>,
     received: u64,
@@ -291,6 +294,8 @@ pub struct Applier {
     uploads: HashMap<u64, Upload>,
     /// Content of files removed before it arrived: its WDATA is dropped.
     dropped: HashSet<u64>,
+    /// Content whose upload failed before its CLOSE_WRITE: the failure, reported with it.
+    broken: HashMap<u64, Fail>,
     failures: Vec<Failure>,
     /// Failures already in a report.
     reported: usize,
@@ -311,6 +316,7 @@ impl Applier {
             owners: HashMap::new(),
             uploads: HashMap::new(),
             dropped: HashSet::new(),
+            broken: HashMap::new(),
             failures: Vec::new(),
             reported: 0,
             outputs: Vec::new(),
@@ -349,7 +355,7 @@ impl Applier {
                 Ok(up) => {
                     self.uploads.insert(content, up);
                 }
-                Err(f) => return self.drop_content(content, Err(f)),
+                Err(f) => return self.drop_content(content, f),
             }
         }
         let up = self.uploads.get_mut(&content).unwrap();
@@ -358,7 +364,7 @@ impl Applier {
             .write_all_at(bytes, offset)
             .at(|| "writing an upload".into())
         {
-            return self.drop_content(content, Err(f));
+            return self.drop_content(content, f);
         }
         up.received += bytes.len() as u64;
         if let Some(obj) = owner {
@@ -366,16 +372,27 @@ impl Applier {
         }
     }
 
-    /// Gives up on a content after an error: reported with its CLOSE_WRITE.
-    fn drop_content(&mut self, content: u64, result: Step) {
-        let seq = self
-            .owners
-            .get(&content)
-            .and_then(|o| self.pending[o].content)
-            .map_or(0, |c| c.seq);
+    /// Gives up on a content after an error: its file fails, reported with its CLOSE_WRITE.
+    fn drop_content(&mut self, content: u64, f: Fail) {
         self.discard(content);
         self.dropped.insert(content);
-        self.report_fail(seq, result);
+        match self.owners.get(&content).copied() {
+            Some(obj) => self.fail_pending(obj, f),
+            None => {
+                self.broken.insert(content, f);
+            }
+        }
+    }
+
+    /// A pending file that cannot be put in place: reported, and later operations on it skipped.
+    fn fail_pending(&mut self, obj: NodeRef, f: Fail) {
+        let Some(p) = self.pending.get(&obj) else {
+            return;
+        };
+        let seq = p.content.map_or(p.seq, |c| c.seq);
+        self.drop_file(obj);
+        self.mark_failed(obj);
+        self.report_fail(seq, Err(f));
     }
 
     /// What APPLIED should say now; errors and outputs are reported once.
@@ -401,18 +418,13 @@ impl Applier {
         &self.failures
     }
 
-    /// Ends the session: content that never arrived is a failure; temporary files go.
+    /// Ends the session: a file still waiting for its content is a failure; temporary files go.
     pub fn finish(&mut self) -> &[Failure] {
-        let waiting: Vec<_> = self
-            .pending
-            .iter()
-            .filter_map(|(&o, p)| p.content.map(|c| (o, c.seq)))
-            .collect();
-        for (obj, seq) in waiting {
+        let waiting: Vec<NodeRef> = self.pending.keys().copied().collect();
+        for obj in waiting {
             let (d, n) = self.pending[&obj].names[0].clone();
             let detail = format!("{}: content never arrived", self.tree.display_in(d, &n));
-            self.report_fail(seq, Err(Fail::Err(err(libc::EIO), detail)));
-            self.drop_file(obj);
+            self.fail_pending(obj, Fail::Err(err(libc::EIO), detail));
         }
         self.discard_all();
         &self.failures
@@ -428,9 +440,9 @@ impl Applier {
         }
     }
 
-    /// A temporary file in directory `dir`.
-    fn temp(&self, dir: NodeRef, content: u64) -> io::Result<Upload> {
-        let dir = self.tree.dir_fd(dir)?;
+    /// A temporary file in directory `parent`.
+    fn temp(&self, parent: NodeRef, content: u64) -> io::Result<Upload> {
+        let dir = self.tree.dir_fd(parent)?;
         loop {
             let mut r = [0u8; 6];
             platform::random_bytes(&mut r)?;
@@ -441,6 +453,7 @@ impl Applier {
                 Ok(file) => {
                     return Ok(Upload {
                         file,
+                        parent,
                         dir,
                         name,
                         received: 0,
@@ -523,6 +536,7 @@ impl Applier {
                     object,
                     Pending {
                         names: vec![key],
+                        seq,
                         mode: Some(mode),
                         ..Pending::default()
                     },
@@ -691,6 +705,8 @@ impl Applier {
         }
         if p.names.is_empty() {
             self.drop_file(obj);
+        } else if first {
+            self.follow(obj);
         }
         Some(on_disk)
     }
@@ -768,9 +784,6 @@ impl Applier {
                 self.tree.display_in(new_parent, &other),
             ));
         }
-        if !exchange && from != to {
-            self.drop_name(&to);
-        }
         if let Some(ino) = source_ino {
             platform::rename_at(from_dir.as_fd(), name, to_dir.as_fd(), new_name, flags)
                 .at(to_path)?;
@@ -780,6 +793,10 @@ impl Applier {
                 self.tree.unlearn(NodeRef(t.ino), new_parent, new_name);
                 let _ = self.learn_at(parent, from_dir.as_fd(), name);
             }
+        }
+        // Only now: a failed rename leaves a pending file at the target as it was.
+        if !exchange && from != to {
+            self.drop_name(&to);
         }
         if let Some(obj) = source {
             self.by_name.remove(&from);
@@ -791,8 +808,41 @@ impl Applier {
                 *n = to.clone();
             }
             self.by_name.insert(to, obj);
+            self.follow(obj);
         }
         Ok(())
+    }
+
+    /// Moves a pending file's upload into the directory of its first name, so it never holds
+    /// up an RMDIR of the directory the file left. A failure leaves it for the final rename.
+    fn follow(&mut self, obj: NodeRef) {
+        let Some(p) = self.pending.get(&obj) else {
+            return;
+        };
+        let (Some(c), Some((parent, _))) = (p.content, p.names.first()) else {
+            return;
+        };
+        let parent = *parent;
+        let Some(up) = self.uploads.get(&c.id) else {
+            return;
+        };
+        if up.parent == parent {
+            return;
+        }
+        let Ok(dir) = self.tree.dir_fd(parent) else {
+            return;
+        };
+        let moved = platform::rename_at(
+            up.dir.as_fd(),
+            &up.name,
+            dir.as_fd(),
+            &up.name,
+            rename_flags::NOREPLACE,
+        );
+        if moved.is_ok() {
+            let up = self.uploads.get_mut(&c.id).unwrap();
+            (up.parent, up.dir) = (parent, dir);
+        }
     }
 
     fn set_attr(
@@ -828,12 +878,18 @@ impl Applier {
     }
 
     fn close_write(&mut self, object: NodeRef, content: Content) -> Step {
+        if let Some(f) = self.broken.remove(&content.id) {
+            self.drop_file(object);
+            self.mark_failed(object);
+            return Err(f);
+        }
         if !self.pending.contains_key(&object) {
             // A file already on disk: its content replaces what is there.
             let l = self.locate(self.local(object)?)?;
             let p = Pending {
                 names: vec![(l.parent, l.name)],
                 replaces: true,
+                seq: content.seq,
                 mode: Some(l.stat.mode),
                 ..Pending::default()
             };
@@ -850,6 +906,7 @@ impl Applier {
             self.discard(old.id);
             self.dropped.insert(old.id);
         }
+        self.follow(object);
         self.try_place(object);
         Ok(())
     }
@@ -957,6 +1014,16 @@ impl Drop for Applier {
     fn drop(&mut self) {
         self.discard_all();
     }
+}
+
+/// Whether `name` is an upload's temporary file, `.acola-<content id>-<12 hex>.tmp`: never
+/// listed to the remote.
+pub(crate) fn is_temp(name: &[u8]) -> bool {
+    let hex = |b: &[u8]| !b.is_empty() && b.iter().all(u8::is_ascii_hexdigit);
+    name.strip_prefix(b".acola-")
+        .and_then(|n| n.strip_suffix(b".tmp"))
+        .and_then(|n| n.split_last_chunk::<13>())
+        .is_some_and(|(id, r)| r[0] == b'-' && hex(id) && hex(&r[1..]))
 }
 
 fn system_time(ns: i64) -> SystemTime {

@@ -114,6 +114,14 @@ pub fn set_mode_at(dir: BorrowedFd, name: &[u8], mode: u32) -> io::Result<()> {
 
 /// The UUID of the volume holding `fd`.
 pub fn volume_id(fd: BorrowedFd) -> io::Result<[u8; 16]> {
+    match volume_uuid(fd) {
+        Ok(id) if id != [0; 16] => Ok(id),
+        // FAT, exFAT and network volumes have none.
+        _ => super::fsid(fd),
+    }
+}
+
+fn volume_uuid(fd: BorrowedFd) -> io::Result<[u8; 16]> {
     let mut al = attrlist();
     al.volattr = libc::ATTR_VOL_INFO | libc::ATTR_VOL_UUID;
     let mut buf = [0u8; 64];
