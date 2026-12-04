@@ -1,7 +1,8 @@
 # Benchmarks
 
-Measured build times. Every row is a clean, cold build with dependency caches warm, using every
-CPU of the builder. The method and the corpus are in
+Measured build times. Every row is a clean, cold build using every CPU of the builder. npm and
+Bun builds start with an empty package cache; the other dependency caches (cargo, Go, Maven,
+Gradle, NuGet) stay warm. The method and the corpus are in
 [native-protocol design.md D27](openspec/changes/native-protocol/design.md#d27-benchmark-corpus-and-smoke-suite);
 the project pins are in [native/bench/corpus.toml](native/bench/corpus.toml). "…" is queued, "—" is not
 run. Percentages compare with the Local column, the baseline (for a range, its midpoint). ✅ marks an acola PoC time faster than reverse sshfs over the same link, or a pass where sshfs failed; ❓ marks a slower one. Measurements from 2026-12-04.
@@ -65,8 +66,12 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 `kernel-toolchain` (in `obj-GENERIC`) each include that bootstrap; `buildkernel` reuses
 `obj-GENERIC`'s.
 
-In the remote columns, the TypeScript rows keep `node_modules/` and `built/` in `.acola-scratch`
-on the builder's disk.
+In the remote columns, `.acola-scratch` keeps build outputs and installed packages on the
+builder's disk: `node_modules/` and `built/` for TypeScript; for Mattermost, `node_modules/` in
+`webapp/`, `channels/`, `platform/components/` and `platform/shared/`, `.parcel-cache/`,
+`channels/dist/`, `dist/` in `platform/components/` and `platform/shared/`, `lib/` in
+`platform/client/`, `platform/mattermost-redux/` and `platform/types/`, and
+`platform/components/.rollup.cache/` (all under `webapp/`).
 
 1. rustc could not write a `.d` file into `target/` over sshfs ("Operation not permitted") and
    then read corrupt metadata; `target/` was on the mount, not in `.acola-scratch`.

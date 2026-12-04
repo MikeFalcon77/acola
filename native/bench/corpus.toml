@@ -4,7 +4,8 @@
 # can go outside the tree go to `$obj` on the build host, which every run starts empty.
 # `scratch` lists paths that a remote build keeps on the build host's disk (`.acola-scratch`);
 # the clean step empties them without removing them, since they are mount points there.
-# `warm` fills the dependency caches once. Every build uses all CPUs: `$jobs` is their count,
+# `warm` fills the dependency caches once; npm and Bun rows have none and empty their package
+# cache in `clean`, so every install downloads. Every build uses all CPUs: `$jobs` is their count,
 # and Maven (-T 1C) and Gradle (--parallel) are told to.
 
 [curl]
@@ -64,10 +65,9 @@ build = "./gradlew --parallel --no-build-cache --no-configuration-cache assemble
 repo = "https://github.com/microsoft/TypeScript"
 tag = "v6.0.3"
 commit = "050880ce59e30b356b686bd3144efe24f875ebc8"
-warm = "npm ci"
-clean = "git clean -fdxq -e /node_modules -e /built && for d in node_modules built; do [ ! -d $d ] || find $d -mindepth 1 -delete; done"
+clean = "git clean -fdxq -e /node_modules -e /built && for d in node_modules built; do [ ! -d $d ] || find $d -mindepth 1 -delete; done && npm cache clean --force"
 scratch = "node_modules built"
-build = "npm ci --prefer-offline && npx hereby local"
+build = "npm ci && npx hereby local"
 
 # TypeScript with Bun: the npm row's checkout; Bun's cache is emptied for every run.
 [typescript-bun]
@@ -108,16 +108,16 @@ clean = "git clean -fdxq && cd native && CARGO_TARGET_DIR=$c/target/acola cargo 
 build = "cd native && CARGO_TARGET_DIR=$c/target/acola cargo build --release --workspace"
 
 # Mattermost's webapp (npm workspaces; postinstall builds the platform packages, then webpack),
-# built two ways in one shallow checkout. npm installs from its warmed cache; Bun's cache is
-# emptied for every run, so Bun's install downloads every package. Wants Node 24 and npm 11.
+# built two ways in one shallow checkout. Both empty their package cache for every run, so
+# each install downloads every package. Wants Node 24 and npm 11.
 [mattermost-npm]
 repo = "https://github.com/mattermost/mattermost"
 src = "mattermost"
 tag = "v12.1.1"
 commit = "e3b9a7f69af5aab484992cbec2f3f98bba40e597"
 shallow = "true"
-warm = "cd webapp && npm ci"
-clean = "git clean -fdxq"
+clean = "s='webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib' && git clean -fdxq $(printf -- '-e /%s ' $s) && for d in $s; do [ ! -d $d ] || find $d -mindepth 1 -delete; done && npm cache clean --force"
+scratch = "webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib"
 build = "cd webapp && npm ci && npm run build"
 
 [mattermost-bun]
@@ -126,7 +126,8 @@ src = "mattermost"
 tag = "v12.1.1"
 commit = "e3b9a7f69af5aab484992cbec2f3f98bba40e597"
 shallow = "true"
-clean = "git clean -fdxq && bun pm cache rm"
+clean = "s='webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib' && git clean -fdxq $(printf -- '-e /%s ' $s) && for d in $s; do [ ! -d $d ] || find $d -mindepth 1 -delete; done && bun pm cache rm"
+scratch = "webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib"
 build = "cd webapp && bun install && bun run build"
 
 # Kernels. Linux is the release tarball, checked against kernel.org's signed sha256sums.asc.
