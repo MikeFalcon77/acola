@@ -7,12 +7,14 @@ to builder; group 5 repeats them elsewhere and blocks no step.
 ## 1. Groundwork
 
 - [ ] 1.1 Example projects in `native/examples/` for Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (a C# solution) and Python (a package with a Rust or C extension), each with its usual command and the artifacts it should leave locally; verify each builds directly on builder
-- [ ] 1.2 On builder: a private root of bind mounts plus a tmpfs, pivoted into inside user and mount namespaces, with a macOS-style path such as `/Users/<user>/work/x`; record whether it works without root in design.md T5
-- [ ] 1.3 On builder, without changing anything: the root file system's type and whether its `encrypt` feature is on (`/sys/fs/ext4/features/encryption`, `tune2fs -l` if readable), whether the user can add a v2 fscrypt key, and the cost of encrypted against plain scratch on a Cargo build if it can; record in design.md T10 with [v], and tell the user what root would have to turn on
+- [x] 1.2 On builder: a private root of bind mounts plus a tmpfs, pivoted into inside user and mount namespaces, with a macOS-style path such as `/Users/<user>/work/x`; record whether it works without root in design.md T5
+- [x] 1.3 On builder, without changing anything: the root file system's type and whether its `encrypt` feature is on (`/sys/fs/ext4/features/encryption`, `tune2fs -l` if readable), whether the user can add a v2 fscrypt key, and the cost of encrypted against plain scratch on a Cargo build if it can; record in design.md T10 with [v], and tell the user what root would have to turn on
+  - ext4 with `encrypt` off, so no v2 key and no cost measurement on builder; root would run `tune2fs -O encrypt` (design.md T10)
 
 ## 2. Presets, scratch and fetch
 
 - [ ] 2.1 Presets (design.md T3) and `.rbuild.toml` overrides; verify the "Cargo target directory" scenario and that each example's artifacts, and only those, come back
+  - The model exists in `native/crates/rbuild-tools` (detection, rules, `.rbuild.toml`, unit tests); not wired into the binary
 - [ ] 2.2 The scratch root and `RBUILD_SCRATCH` (T4), in-tree scratch paths from presets and `.rbuild-scratch`, fetch and push rules, `--clean-scratch`, and the scratch stores of T10; verify the "Out-of-tree output kept" and "Encrypted scratch at rest" scenarios
 - [ ] 2.3 Paths (T5): `compile_commands.json` rewriting, and `same_path` on Linux if task 1.2 worked; verify the "clangd after a remote CMake build" scenario
 
