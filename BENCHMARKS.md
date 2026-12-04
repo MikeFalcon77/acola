@@ -4,7 +4,7 @@ Measured build times. Every row is a clean, cold build with dependency caches wa
 CPU of the builder. The method and the corpus are in
 [native-protocol design.md D27](openspec/changes/native-protocol/design.md#d27-benchmark-corpus-and-smoke-suite);
 the project pins are in [native/bench/corpus.toml](native/bench/corpus.toml). "…" is queued, "—" is not
-run. Measurements from 2026-12-04.
+run. Percentages compare with the Local column, the baseline (for a range, its midpoint). Measurements from 2026-12-04.
 
 ## Machines and links
 
@@ -39,22 +39,22 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 
 | Project | Build | Mac | Local | LAN reverse sshfs | LAN acola PoC | WAN reverse sshfs | WAN acola PoC |
 |---|---|---|---|---|---|---|---|
-| acola PoC (`native/`) | `cargo build --release` | 96.8 s | 33.2 s | 34.1 s | 33.3 s | … | 38.0 s |
-| curl | configure, make | — | 23.4 s | 31.5 s | … | … | … |
-| git | make | — | 12.4 s | 21.9 s | … | … | … |
-| Protocol Buffers | CMake | — | 56.0 s | 78.6 s | … | … | … |
+| acola PoC (`native/`) | `cargo build --release` | 96.8 s (+192%) | 33.2 s | 34.1 s (+3%) | 33.3 s (+0%) | … | 38.0 s (+14%) |
+| curl | configure, make | — | 23.4 s | 31.5 s (+35%) | … | … | … |
+| git | make | — | 12.4 s | 21.9 s (+77%) | … | … | … |
+| Protocol Buffers | CMake | — | 56.0 s | 78.6 s (+40%) | … | … | … |
 | Nushell | Cargo | — | 183.4 s | ❌ failed¹ | … | … | … |
-| Prometheus | `go build` | — | 52.0 s | 55.3 s | … | … | … |
+| Prometheus | `go build` | — | 52.0 s | 55.3 s (+6%) | … | … | … |
 | Apache Maven | Maven, `-T 1C` | — | 23.4 s | ❌ failed² | … | … | … |
-| JUnit 5 | Gradle, `--parallel` | — | 59.2 s | ⚠️ 74.4 s³ | … | … | … |
-| TypeScript | npm, hereby | — | 21.7 s | 25.4 s | … | … | … |
+| JUnit 5 | Gradle, `--parallel` | — | 59.2 s | ⚠️ 74.4 s (+26%)³ | … | … | … |
+| TypeScript | npm, hereby | — | 21.7 s | 25.4 s (+17%) | … | … | … |
 | TypeScript | Bun, hereby | — | … | … | … | … | … |
 | Mattermost webapp (v12.1.1) | Bun | — | … | … | … | … | … |
 | Mattermost webapp (v12.1.1) | npm | — | … | … | … | … | … |
-| pydantic-core | maturin wheel | — | 104.8 s | 115.7 s | … | … | … |
-| Jellyfin | .NET SDK 11 | — | 9.1–9.8 s | 39.8 s | … | … | … |
+| pydantic-core | maturin wheel | — | 104.8 s | 115.7 s (+10%) | … | … | … |
+| Jellyfin | .NET SDK 11 | — | 9.1–9.8 s | 39.8 s (+321%) | … | … | … |
 | Linux 7.3.7 | `defconfig` | — | 105.2 s | … | … | … | … |
-| Linux 7.3.7 | `allmodconfig` | — | … | — | — | — | — |
+| Linux 7.3.7 | `allmodconfig` | — | 1299.5 s | — | — | — | — |
 | FreeBSD CURRENT | `buildworld` through `make.py`, objdir `obj-world` | — | … | … | … | … | … |
 | FreeBSD CURRENT | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … | … |
 | FreeBSD CURRENT | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … | … |
