@@ -10,9 +10,27 @@ client" below). Performance
 targets come from modern machines (Apple Silicon Macs, modern Intel machines); older machines are
 supported, and acola must never be slower on them than the prototype (project-requirements P1).
 Its link measurements describe the network path; its CPU numbers describe the older profile.
-Build hosts measured so far: a 2-CPU Ubuntu 22.04 build host (kernel 6.8, a WAN link at 121 ms
-and ~6 MB/s; "the 2-CPU host" below) and a many-core RHEL CoreOS 9 build host (kernel 5.14,
-2 × 24 cores, 2 NUMA nodes, ~110 ms; "the many-core host" below).
+Build hosts and test machines (2026-12-04 [v]: `lscpu`, `/proc/meminfo`, `/etc/os-release`):
+
+- "The many-core host": the development build host for native builds and the smoke suite. RHEL
+  CoreOS 9.8, kernel 5.14; 2 × Xeon Gold 6248R (24 cores each, 96 threads), 2 NUMA nodes; ~110 ms
+  from the Intel Mac client over a WAN link.
+- "The builder VM": the build host for the corpus, the sshfs comparisons and the gates. A KubeVirt
+  VM (OpenShift Virtualization 4.22) on a second many-core host (2 × Xeon Silver 4516Y+, 48 cores,
+  96 threads, 256 GiB, RHEL CoreOS 9.8):
+  - 16 cores × 2 threads = 32 vCPUs, pinned to whole host cores on one NUMA node (static CPU
+    manager, `full-pcpus-only`, `single-numa-node`); the guest sees one socket and its SMT pairs;
+  - 64 GiB of 1 GiB hugepages on the same NUMA node; C6 off on that node's CPUs;
+  - Ubuntu 26.04.1, kernel 7.0, OpenSSH 10.2p1 with OpenSSL 3.5.5; AES-NI, VAES, AVX-512;
+  - a 1 TB virtio-blk root disk (own I/O thread, one queue per vCPU) on an LVM thin pool on NVMe:
+    fio 4 KiB random 223K read / 234K write IOPS at depth 4 × 32, 68 / 15 µs at depth 1,
+    sequential 1.9 GB/s read and 3.3 GB/s write;
+  - an SR-IOV VF (mlx5) besides the pod network.
+- "The client VM": the local side for those runs, on the same host and NUMA node: 2 cores × 2
+  threads = 4 vCPUs, 8 GiB, the same OS. It reaches the builder VM through VFs on one NIC port:
+  ping 0.077 ms idle, 0.022 ms under load.
+- "The 2-CPU host": an earlier cloud build host, kept as the WAN reference for the measurements
+  below; no longer used. Ubuntu 22.04, kernel 6.8, a WAN link at 121 ms and ~6 MB/s.
 
 Prototype `sshfs/` on the 2-CPU host (2026-12-04, timed through `sshfs/acola`):
 
