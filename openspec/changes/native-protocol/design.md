@@ -441,7 +441,8 @@ Remote → local:
 - `acola-remote` (tasks 5.2, 5.3): entries and attributes have a 1-hour timeout; a negative entry
   is node id 0 with that entry timeout and attribute timeout 0. `FUSE_ATOMIC_O_TRUNC` too: without
   it the kernel opened a file for rewrite without O_TRUNC and truncated it after, so the agent
-  fetched the old content first (3 MB for a 140 KB `cp` onto it) [v]. Content is fetched whole up
+  fetched the old content first (3 MB for a 140 KB `cp` onto it) [v]. With it the kernel sends
+  no SETATTR after such an open, so the open itself empties the staged file [v]. Content is fetched whole up
   to 256 KiB, else in 256 KiB chunks with a readahead window from 1 to 32 chunks that doubles on
   sequential reads. Inodes are never forgotten within a session.
 - [v] (`acola-remote` unit tests with a fake upstream, 2026-12-04): 50 lookups (40 missing) in a
@@ -863,10 +864,11 @@ older Intel Mac client.
   of a 1.3 MB output [v]. ssh starts with SIGINT and SIGQUIT ignored, which OpenSSH keeps, so
   Ctrl-C reaches acola only and goes to the build as SIGNAL; a second Ctrl-C ends the session
   without waiting (exit 255).
-- The build starts through `acola-agent --exec`, which resets SIGHUP, SIGINT, SIGQUIT, SIGTERM
-  and SIGPIPE to their defaults and unblocks all signals: util-linux `unshare --fork` on the
-  many-core host (RHEL 9) left SIGINT and SIGTERM ignored in the namespace, and a shell cannot trap
-  a signal ignored when it started, so a CMD trapping SIGINT was killed after 1 s instead [v].
+- The build starts through `acola agent --exec` (the subcommand form, so the agent binary's name
+  does not matter), which resets SIGHUP, SIGINT, SIGQUIT, SIGTERM and SIGPIPE to their defaults
+  and unblocks all signals: util-linux `unshare --fork` on the many-core host (RHEL 9) left SIGINT
+  and SIGTERM ignored in the namespace, and a shell cannot trap a signal ignored when it started,
+  so a CMD trapping SIGINT was killed after 1 s instead [v].
   A command not found exits 127, one that cannot run 126.
 - [v] (the Intel Mac client to the many-core host over the internet, about 115 ms RTT,
   2026-12-04): `out` and `err` arrive on acola's stdout and stderr; 10 MiB of stdout arrive whole
@@ -961,7 +963,7 @@ has is a fast path behind this layer, never something the protocol depends on.
 - Linux column as built (task 5.1): the agent runs `unshare --user --map-root-user --mount
   --propagation private --pid --fork --kill-child --mount-proc` with the namespace script, in a
   process group of its own and with `PR_SET_PDEATHSIG` SIGKILL. The kernel lets only a descriptor
-  opened in the mount's user namespace mount FUSE there, so `acola-agent --mount SRC` opens
+  opened in the mount's user namespace mount FUSE there, so `acola agent --mount SRC` opens
   `/dev/fuse` inside, mounts `fuse.acola` (`MS_NOSUID|MS_NODEV`) and hands the descriptor to the
   agent over a socket (SCM_RIGHTS); the agent serves it with `fuser`, accepting requests from the
   namespace's uid 0. A signal goes to every process of `unshare`'s group but `unshare`; killing
@@ -1121,6 +1123,12 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   had stopped sending, and the agent's stdout stayed open in a child, so ssh never saw EOF. The
   client now stops answering at EXIT and drops what is queued, and the agent's link owns its
   stdout, so closing the link ends the stream.
+- Over an ssh control master the mux client keeps its own copy of its stdin and stdout until the
+  remote command exits, so neither side sees EOF while the other waits [v]: an agent that fails
+  before EXIT reports the error and exits without waiting for the client, which then sees the
+  connection end (exit 255, the agent's message on stderr, 0.5 s) [v]. After EXIT a signal stops
+  the client waiting for the agent's end. A hashed CLOSE_WRITE that cannot be applied is answered
+  "have", since the agent waits for every answer before EXIT.
 
 - Projects that take 5 to 10 minutes to build cold on an older Intel Mac client itself, one or more per
   supported tool, pinned by commit in `native/bench/corpus.toml`, plus acola building itself.
