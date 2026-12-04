@@ -56,15 +56,14 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | Linux 7.3.7 | `defconfig` | — | 105.2 s | … | … | … | … |
 | Linux 7.3.7 | `allmodconfig` | — | … | — | — | — | — |
 | FreeBSD CURRENT | `buildworld` through `make.py`, objdir `obj-world` | — | 1420.1 s | — | — | — | — |
-| FreeBSD CURRENT | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | … | — | … | — | … |
-| FreeBSD CURRENT | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | … | — | … | — | … |
+| FreeBSD CURRENT | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … | … |
+| FreeBSD CURRENT | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … | … |
 
 `make.py` builds its own bmake in each objdir, so `buildworld` (in `obj-world`) and
 `kernel-toolchain` (in `obj-GENERIC`) each include that bootstrap; `buildkernel` reuses
 `obj-GENERIC`'s.
 
-Of the Linux and FreeBSD rows, only Linux `defconfig` runs through reverse sshfs; `allmodconfig`
-and `buildworld` run only locally.
+`allmodconfig` and `buildworld` run only locally.
 
 1. rustc could not write a `.d` file into `target/` over sshfs ("Operation not permitted") and
    then read corrupt metadata; `target/` was on the mount, not in `.acola-scratch`.
