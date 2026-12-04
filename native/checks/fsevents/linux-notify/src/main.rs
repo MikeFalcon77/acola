@@ -70,12 +70,22 @@ fn check(phase: &str, seen: &Seen, want: &[(&str, &str)]) -> usize {
     missing.len()
 }
 
+/// Removes the check's directory however main ends.
+struct Cleanup(PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 fn main() {
     let base = std::env::args().nth(1).unwrap_or_else(|| "/tmp".into());
     let root = PathBuf::from(base).join(format!("notify-check-{}", std::process::id()));
     fs::create_dir_all(root.join("a/b")).unwrap();
-    fs::write(root.join("a/b/old.c"), "1").unwrap();
     let root = root.canonicalize().unwrap();
+    let cleanup = Cleanup(root.clone());
+    fs::write(root.join("a/b/old.c"), "1").unwrap();
     let r = |p: &str| root.join(p);
     let quiet = Duration::from_millis(500);
 
@@ -199,6 +209,6 @@ fn main() {
          {events} events, {rescan} with Rescan"
     );
     drop(w);
-    fs::remove_dir_all(&root).unwrap();
+    drop(cleanup);
     std::process::exit(if missing == 0 { 0 } else { 1 });
 }
