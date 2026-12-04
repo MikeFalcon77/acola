@@ -33,7 +33,8 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 
 |  | Version |
 |---|---|
-| sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.2p1 `sftp-server` |
+| LAN sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.2p1 `sftp-server` |
+| WAN sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.5p1 `sftp-server` (macOS) |
 | acola PoC | @ 7cbc3a2, 2026-12-04 |
 
 | Project | Build | Mac | Local | LAN reverse sshfs | LAN acola PoC | WAN reverse sshfs | WAN acola PoC |
