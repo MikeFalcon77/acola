@@ -40,6 +40,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | Apache Maven | Maven, `-T 1C` | 23.4 s | — | — | — |
 | JUnit 5 | Gradle, `--parallel` | 59.2 s | — | — | — |
 | TypeScript | npm, hereby | 21.7 s | — | — | — |
+| TypeScript | Bun, hereby | — | — | — | — |
 | Node.js project | Bun | — | — | — | — |
 | Node.js project | npm | — | — | — | — |
 | pydantic-core | maturin wheel | 104.8 s | — | — | — |
