@@ -27,8 +27,8 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 - **Local**: the tree on the builder's own disk, built there directly.
 - **LAN reverse sshfs**: the tree on the client VM, built on the builder through the prototype
   (`sshfs/acola`).
-- **LAN acola PoC**: the tree on the client VM, built on the builder through native acola.
 - **WAN reverse sshfs**: the tree on the Mac, built on the builder through the prototype.
+- **LAN acola PoC**: the tree on the client VM, built on the builder through native acola.
 - **WAN acola PoC**: the tree on the Mac, built on the builder through native acola.
 
 |  | Version |
@@ -37,9 +37,9 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | WAN sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.5p1 `sftp-server` |
 | acola PoC | @ 7cbc3a2, 2026-12-04 |
 
-| Project | Build | Mac | Local | LAN reverse sshfs | LAN acola PoC | WAN reverse sshfs | WAN acola PoC |
+| Project | Build | Mac | Local | LAN reverse sshfs | WAN reverse sshfs | LAN acola PoC | WAN acola PoC |
 |---|---|---|---|---|---|---|---|
-| acola PoC (`native/`) | `cargo build --release` | 96.8 s (+192%) | 33.2 s | 34.1 s (+3%) | 33.3 s (+0%) | … | 38.0 s (+14%) |
+| acola PoC (`native/`) | `cargo build --release` | 96.8 s (+192%) | 33.2 s | 34.1 s (+3%) | … | 33.3 s (+0%) | 38.0 s (+14%) |
 | curl | configure, make | — | 23.4 s | 31.5 s (+35%) | … | … | … |
 | git | make | — | 12.4 s | 21.9 s (+77%) | … | … | … |
 | Protocol Buffers | CMake | — | 56.0 s | 78.6 s (+40%) | … | … | … |
