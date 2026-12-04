@@ -24,7 +24,7 @@ When this change is archived, its open group-11 tasks move to
 ## 2. Wire format (`rbuild-proto`)
 
 - [x] 2.1 Frame header, varints, and encode/decode for every message in design.md "Messages"; verify with property tests for round trips (`cargo test -p rbuild-proto`)
-- [ ] 2.2 Decoder fuzz target; verify 10 minutes of `cargo fuzz run` without a crash, and that malformed frames give errors, not panics
+- [ ] 2.2 Decoder fuzz target; verify 10 minutes of `cargo fuzz run` without a crash, and that malformed frames give errors, not panics (2026-12-04: target `native/fuzz` builds; its stable harness, `cargo run --release --bin stable -- 600`, ran 10 minutes on the development Mac: 29.1M inputs, 60.8M frames decoded, 4.5M refused, no panic. `cargo fuzz run` waits for nightly Rust)
 - [x] 2.3 Version and capability negotiation in HELLO; verify with a test that incompatible versions end with an error naming both
 - [x] 2.4 `native/docs/protocol.md`: frame layout, messages and priority classes; verify with a test that fails when a message type is missing from it
 
