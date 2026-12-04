@@ -312,10 +312,12 @@ Remote → local:
   from before a reset), FSEvents returns the history it has with no `MustScanSubDirs` or other
   flag. Hence:
   - A changed volume UUID drops the cache: a reset of the volume's history gives a new UUID [v].
-  - Coverage marker: when the local side records a token, it creates a file named after that token
-    in its data directory; a delta counts only if the history read returns that file's record,
-    which proves the history reaches back to the token. Otherwise the cache is checked with
-    VALIDATE. This also covers history that fseventsd ages out while the UUID stays.
+  - Coverage marker: to record a token, the local side first creates a new file in its data
+    directory, flushes the stream, and takes the token's event id after it. The start reads
+    history for the tree's root and the marker's directory from just before the marker's id; a
+    delta counts only if that read returns the marker's record. Otherwise the cache is checked
+    with VALIDATE. This also covers history that fseventsd ages out while the UUID stays,
+    assuming it drops the oldest history first [?] task 6.2.
   - The journal is used only for trees on the startup disk's volumes, where the data directory
     (and its marker) lives, and which are mounted and logged whenever the system runs. A volume
     mounted with `nobrowse` is not logged at all [v], and changes made then, or on another
@@ -338,8 +340,8 @@ Remote → local:
   and confirms in EXIT; only then does the local side record the token. After a crash the old
   token stays, and the next start sends a longer delta.
 - Where the local side has no usable journal (Linux; a volume other than the startup disk's; a
-  missing marker), cached entries start as suspect and are checked in bulk: the remote sends (NodeRef, version) pairs in trace order (VALIDATE, batches of 4096), the local
-  side `lstat`s them and returns the changed ones. That costs one round trip per batch, pipelined.
+  missing marker), cached entries start as suspect and are checked in bulk: the remote sends
+  (NodeRef, version) pairs in trace order (VALIDATE, batches of 4096), the local side `lstat`s them and returns the changed ones. That costs one round trip per batch, pipelined.
 - Size caps: 64 MiB per tree and 512 MiB in total, LRU by tree. With concurrent sessions of one
   tree the first holds the write lock and the others use the cache read-only.
 - Rejected: a plain-text cache (the tree's names and sizes at rest on the build host); a RAM-only
@@ -641,12 +643,13 @@ predictor and applier are the same code everywhere:
 | Listing in bulk | `getattrlistbulk` | `getdents64` + `statx` | `FileIdExtdDirectoryInfo` |
 | Open without following links | `openat`, `O_NOFOLLOW` | `openat2`, `RESOLVE_BENEATH`, or `openat`, `O_NOFOLLOW` | `NtCreateFile` relative to the parent, `FILE_OPEN_REPARSE_POINT` |
 | Persistent journal (D11) | FSEvents history since an event id, startup disk's volumes only | none: VALIDATE | NTFS/ReFS USN journal |
-| Live watcher | FSEvents stream | `notify` (inotify) | `notify` (ReadDirectoryChangesW) |
+| Live watcher | FSEvents stream | inotify, watch added before listing | `notify` (ReadDirectoryChangesW) |
 | Flush at a barrier (persistent-mode D3) | `FSEventStreamFlushSync` | drain inotify | read the USN journal to its end |
 
-- Live watching uses the `notify` crate, which covers inotify, ReadDirectoryChangesW, kqueue and
-  FSEvents behind one API. It has no history and no flush, so on macOS rbuild keeps its own
-  FSEvents stream, which gives history, live events and flush from one source.
+- The `notify` crate covers inotify, ReadDirectoryChangesW, kqueue and FSEvents behind one API,
+  and is the live watcher on Windows. It has no history and no flush, so on macOS rbuild keeps its
+  own FSEvents stream, which gives history, live events and flush from one source; on Linux it
+  adds new directories' watches too late (below).
 - No portable library gives changes since the last run; that needs each platform's journal. Where
   there is none, VALIDATE is the portable path: a bulk `stat` check driven by the remote, one round
   trip per batch (D11). Persistent mode avoids it by watching between builds.
@@ -654,7 +657,8 @@ predictor and applier are the same code everywhere:
   event id it handled, the same code as the start (D11) from another id. inotify's `Rescan` and a
   full ReadDirectoryChangesW buffer name no subtree, so the whole tree is checked with VALIDATE.
 - A volume with no FSEvents UUID (mounted `nobrowse`) gets no events, live or history [v]; rbuild
-  runs a tree there without the remote cache, with short kernel timeouts (D10), and says so.
+  runs a tree there without the remote cache, with kernel timeouts of 1 s instead of D10's hour,
+  and says so.
 - macOS overflow [v] (`native/checks/fsevents/macos`, 2026-12-04): a live stream whose callback
   sleeps 2 s while 100,000 files are created gets `MustScanSubDirs,UserDropped` on the root;
   history from before the burst then gives every event, without drop flags.
@@ -663,9 +667,13 @@ predictor and applier are the same code everywhere:
   create, data modify, rename (From, To and Both) and remove in nested directories, plus `Access`
   events, which the watcher ignores. What is made in a new directory before notify has added its
   watch there is missed (`mkdir -p n1/n2` and a file in `n2` right away: no event for `n2` or the
-  file); later changes there are seen. So a directory create or rename-in event makes the watcher
-  list that directory's subtree once and send what it finds as changed. With notify's thread
-  stalled, inotify's queue (`max_queued_events` 16,384) overflows and notify sends one `Rescan`.
+  file); later changes there are seen. notify hands a batch's events to the handler before it adds
+  the new directories' watches (its `inotify.rs`), so listing on the create event can still miss a
+  file. With notify's thread stalled, inotify's queue (`max_queued_events` 16,384) overflows and
+  notify sends one `Rescan`.
+- Hence the Linux watcher uses inotify directly (the `inotify` crate notify wraps): for a created or
+  renamed-in directory it adds the watch first, then lists the directory and sends what it finds
+  as changed, recursively. notify stays the watcher on Windows.
 - Names travel as UTF-8. The layer converts Windows' UTF-16 names and reports names it cannot
   convert (windows-client).
 - No Watchman: rbuild does not depend on an external watcher daemon, even where one runs.

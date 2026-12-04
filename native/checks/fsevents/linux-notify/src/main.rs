@@ -2,6 +2,8 @@
 //!
 //! notify-check [BASE]   runs in a fresh directory under BASE (default /tmp) and removes it
 //!
+//! Exits 1 if an expected event is missing, except those of the race in phase 1.
+//!
 //! Phase 1: create, modify, rename and delete files and directories in nested directories,
 //! including directories made right after their parent; checks that every path shows up with the
 //! expected kind.
@@ -111,13 +113,20 @@ fn main() {
             ("a/b/new.c", "rename-from"),
             ("a/renamed.c", "rename-to"),
             ("a/n1", "create"),
-            ("a/n1/n2", "create"),
-            ("a/n1/n2/deep.c", "create"),
             ("a/n1", "rename-from"),
             ("a/m1", "rename-to"),
-            ("a/m1/n2/deep.c", "modify-data"),
             ("a/b/old.c", "remove"),
             ("k1", "create"),
+        ],
+    );
+    // Made before notify watches their directory: missing here is the race, not a failure.
+    check(
+        "phase 1 race",
+        &seen,
+        &[
+            ("a/n1/n2", "create"),
+            ("a/n1/n2/deep.c", "create"),
+            ("a/m1/n2/deep.c", "modify-data"),
             ("k1/k2", "create"),
             ("k1/k2/f.c", "create"),
         ],
@@ -139,7 +148,7 @@ fn main() {
     std::thread::sleep(pause);
     fs::write(r("p/q/g.c"), "x").unwrap();
     let seen = drain(&rx, quiet, &root, false);
-    check("phase 2 (100 ms pauses)", &seen, &[("p/f.c", "create"), ("p/q/g.c", "create")]);
+    missing += check("phase 2 (100 ms pauses)", &seen, &[("p/f.c", "create"), ("p/q/g.c", "create")]);
 
     // Phase 3: the racing directories, well after their creation
     fs::write(r("k1/k2/f.c"), "kk").unwrap();
@@ -148,7 +157,7 @@ fn main() {
     std::thread::sleep(pause);
     fs::write(r("k1/k2/k3/h.c"), "h").unwrap();
     let seen = drain(&rx, quiet, &root, false);
-    check(
+    missing += check(
         "phase 3 (later changes in raced dirs)",
         &seen,
         &[

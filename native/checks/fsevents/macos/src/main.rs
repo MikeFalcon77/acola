@@ -161,15 +161,17 @@ fn uuid(path: &str) -> String {
 fn history(path: &str, since: Id, secs: f64) {
     let live = std::env::var_os("LIVE").is_some();
     let limit = Duration::from_secs_f64(secs);
-    let mut st = State {
-        start: Instant::now(),
+    let start = Instant::now();
+    // Owned by the raw pointer while the stream runs; the callback and this function use only it.
+    let p = Box::into_raw(Box::new(State {
+        start,
         done_at: None,
         events: 0,
         slow: std::env::var("SLOW_MS").ok().map(|ms| Duration::from_millis(ms.parse().unwrap())),
-    };
+    }));
     let ctx = Context {
         version: 0,
-        info: &mut st as *mut State as *mut c_void,
+        info: p.cast(),
         retain: std::ptr::null(),
         release: std::ptr::null(),
         copy_description: std::ptr::null(),
@@ -184,8 +186,7 @@ fn history(path: &str, since: Id, secs: f64) {
         assert!(FSEventStreamStart(stream) != 0, "FSEventStreamStart failed");
         (s, arr, stream)
     };
-    // The callback runs inside CFRunLoopRunInMode; st is only read between runs.
-    while (live || st.done_at.is_none()) && st.start.elapsed() < limit {
+    while (live || unsafe { (*p).done_at.is_none() }) && start.elapsed() < limit {
         unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, 0) };
     }
     unsafe {
@@ -195,6 +196,7 @@ fn history(path: &str, since: Id, secs: f64) {
         CFRelease(arr);
         CFRelease(s);
     }
+    let st = unsafe { Box::from_raw(p) };
     match st.done_at {
         Some(t) => eprintln!("history: {} events, HistoryDone after {t:?}", st.events),
         None => eprintln!("history: {} events, no HistoryDone within {limit:?}", st.events),
@@ -220,8 +222,8 @@ fn inodes(dir: &str, rounds: usize) {
         names.iter().for_each(|p| create(p));
         names.iter().for_each(|p| std::fs::remove_file(p).unwrap());
     }
-    let (lo, hi) = (seen.iter().min().unwrap(), seen.iter().max().unwrap());
-    println!("inodes: {made} files, {} distinct, range {lo}..{hi}", seen.len());
+    let range = seen.iter().min().zip(seen.iter().max());
+    println!("inodes: {made} files, {} distinct, range {range:?}", seen.len());
 }
 
 fn main() {
