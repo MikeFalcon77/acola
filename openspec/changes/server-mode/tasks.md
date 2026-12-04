@@ -15,6 +15,7 @@ development Mac; group 6 repeats them in other environments and blocks no step.
 - [ ] 2.4 Admission, queue and clients served in turn, queue position on the client; verify the "Fair share" scenario
 - [ ] 2.5 Drain; verify the "Build during a drain" scenario
 - [ ] 2.6 One-shot and persistent sessions of several clients; verify the "Four clients" scenario on builder
+- [ ] 2.7 Scratch stores per client (design.md D10): fscrypt keys per client and tree, added and removed with that tree's sessions; dm-crypt detection in `check`; verify on builder that one client's scratch is ciphertext while only another client builds, or, where fscrypt is unavailable, that the fallback notice shows
 
 ## 3. Access
 

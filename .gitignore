@@ -4,3 +4,5 @@ sshfs/examples/*/target/
 sshfs/examples/*/dist/
 sshfs/examples/*/bin/
 sshfs/examples/hello-c/hello
+# Private, never committed: manifests copied from other projects
+/local/
