@@ -1,0 +1,15 @@
+[package]
+name = "rbuild-tools"
+description = "Tool presets and the .rbuild.toml model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+globset = "0.4"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+[dev-dependencies]
+tempfile = "3"
