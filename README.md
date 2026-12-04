@@ -88,8 +88,8 @@ against the live local tree. The full comparison is in
 
 ## Benchmarks
 
-Measured build times, locally, through the prototype and through native acola, with the machines
-and links they ran on: [BENCHMARKS.md](BENCHMARKS.md).
+Measured build times on the builder: locally, through the prototype and through native acola,
+from a LAN and a WAN client: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Layout
 
