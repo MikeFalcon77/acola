@@ -68,8 +68,8 @@ fn remote() {
                 thread::sleep(GAP);
                 send(&mut out, &small);
             }
-            b'U' => {
-                read_frame(&mut input).unwrap();
+            // the first frame of an up test is its request, so no small frame goes ahead of it
+            b'B' => {
                 let t = Instant::now();
                 read_frame(&mut input).unwrap();
                 send(
@@ -154,11 +154,10 @@ fn local(reps: usize, cmd: &[String]) {
             down.push(ms(t.elapsed()));
         }
         println!("down: 64 B {gap} ms after {what:>8}: {}", stats(down));
-        let (up_req, bulk) = (frame(b'U', &[]), frame(b'B', &vec![b'b'; first]));
+        let bulk = frame(b'B', &vec![b'b'; first]);
         let mut up = Vec::new();
         for _ in 0..reps {
             pause();
-            send(&mut w, &up_req);
             send(&mut w, &bulk);
             thread::sleep(GAP);
             send(&mut w, &small);

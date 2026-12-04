@@ -10,10 +10,11 @@ bin=$(sed -n 's/^name = "\(.*\)"/\1/p' "$dir/Cargo.toml" | head -n 1)
 exec docker run --rm --platform linux/amd64 \
   -v "$dir:/src" -w /src \
   -v rbuild-cargo-registry:/usr/local/cargo/registry \
-  -v "rbuild-target-check-$name:/src/target-linux" \
-  -e CARGO_TARGET_DIR=/src/target-linux \
+  -v "rbuild-target-check-$name:/target" -e CARGO_TARGET_DIR=/target \
+  -e owner="$(id -u):$(id -g)" \
   rust:1-alpine sh -c '
     apk add --no-cache musl-dev >/dev/null &&
     cargo test --release --locked -q &&
     cargo build --release --locked &&
-    mkdir -p dist && cp "target-linux/release/$1" "dist/$1-linux-x86_64"' sh "$bin"
+    mkdir -p dist && cp "/target/release/$1" "dist/$1-linux-x86_64" &&
+    chown "$owner" dist "dist/$1-linux-x86_64"' sh "$bin"

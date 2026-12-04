@@ -83,6 +83,11 @@ fn request(want: InitFlags, offered: InitFlags) -> InitFlags {
     }
 }
 
+/// What fuser always requests (MAX_PAGES where offered); `add_capabilities` cannot drop them.
+const FUSER_DEFAULTS: InitFlags = InitFlags::FUSE_ASYNC_READ
+    .union(InitFlags::FUSE_BIG_WRITES)
+    .union(InitFlags::FUSE_MAX_PAGES);
+
 /// D10's options changed by `+FLAG` and `-FLAG` arguments.
 fn parse_flags(args: &[String]) -> Result<InitFlags, String> {
     let mut want = D10_OPTIONS;
@@ -93,6 +98,9 @@ fn parse_flags(args: &[String]) -> Result<InitFlags, String> {
             _ => return Err(format!("{a:?}: expected +FLAG or -FLAG")),
         };
         let flag = InitFlags::from_name(name).ok_or(format!("{a:?}: unknown flag"))?;
+        if !on && FUSER_DEFAULTS.contains(flag) {
+            return Err(format!("{a:?}: fuser always requests it"));
+        }
         want.set(flag, on);
     }
     Ok(want)
@@ -176,7 +184,8 @@ impl Filesystem for Fs {
                 cfg.set_max_stack_depth(1)
             );
         }
-        println!("init: requested and accepted: {}", names(ask));
+        let defaults = FUSER_DEFAULTS & offered;
+        println!("init: requested and accepted: {}", names(ask | defaults));
         println!("init: offered but refused by fuser: {}", names(refused));
         println!("init: not offered, skipped: {}", names(self.want - offered));
         // max_pages = max(max_write, max_readahead) / page size: 1 MiB gives 256
@@ -434,12 +443,18 @@ fn main() {
         args.get(1)
             .expect("usage: fuse-check MOUNTPOINT [THREADS [SECS [+FLAG|-FLAG...]]]"),
     );
-    let threads: usize = args.get(2).map_or(1, |s| s.parse().unwrap());
-    let secs: u64 = args.get(3).map_or(3, |s| s.parse().unwrap());
-    let want = parse_flags(args.get(4..).unwrap_or(&[])).unwrap_or_else(|e| {
+    let fail = |e: String| -> ! {
         eprintln!("fuse-check: {e}");
         std::process::exit(2)
-    });
+    };
+    let positive = |i: usize, default: u64| match args.get(i).map(|s| s.parse::<u64>()) {
+        None => default,
+        Some(Ok(n)) if n > 0 => n,
+        _ => fail(format!("{:?}: expected a number above 0", args[i])),
+    };
+    let threads = positive(2, 1) as usize;
+    let secs = positive(3, 3);
+    let want = parse_flags(args.get(4..).unwrap_or(&[])).unwrap_or_else(|e| fail(e));
     fs::create_dir_all(&mnt).unwrap();
 
     let c = Arc::new(Counters::default());
@@ -619,6 +634,7 @@ mod tests {
         assert!(parse_flags(&args(&[""])).is_err());
         assert!(parse_flags(&args(&["+NOPE"])).is_err());
         assert_eq!(parse_flags(&[]).unwrap(), D10_OPTIONS);
+        assert!(parse_flags(&args(&["-FUSE_ASYNC_READ"])).is_err());
     }
 
     #[test]

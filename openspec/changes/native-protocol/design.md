@@ -151,9 +151,9 @@ background and in predicted order (D12).
   2026-12-04, `native/checks/ssh-nagle` over `ssh -T` from the development Mac's OpenSSH 10.5p1,
   medians of 5–7). A 64-byte frame sent 5 ms after another, while the first is unacknowledged,
   arrives 5–6 ms after it in both directions on builder and on the many-core test host; idle round
-  trips are 105–121 ms and 112 ms. Through a `ProxyCommand` relay without TCP_NODELAY the same
-  frame waited 97 ms (control, builder), so a socket rbuild owns, or a relay in between, needs
-  TCP_NODELAY. TCP_NODELAY holds for the whole socket, so frames after bulk data are not delayed
+  trips are 105–121 ms and 111–112 ms. Through a `ProxyCommand` relay without TCP_NODELAY the same
+  frame sent upstream waited 170 ms, a round trip plus a delayed ACK (control, builder), so a socket
+  rbuild owns, or a relay in between, needs TCP_NODELAY. TCP_NODELAY holds for the whole socket, so frames after bulk data are not delayed
   either; sent after 64 KiB or 1 MiB, a small frame arrived with the bulk data's tail both with and
   without Nagle, so that variant cannot tell them apart.
 - Direct sockets (TCP with or without TLS) are D16–D19. They use no ssh at all.
@@ -291,7 +291,8 @@ Remote → local:
   `HAS_INODE_DAX`; neither offers `HAS_RESEND`, `ALLOW_IDMAP` or `REQUEST_TIMEOUT` [v].
 - READDIRPLUS always, not `READDIRPLUS_AUTO`: with AUTO the kernel went back to READDIR after the
   first batch when no lookups followed, and 975 of 1000 later `stat`s went upstream [v].
-- `MAX_PAGES` gives 256 pages (from `max_write` 1 MiB). Both hosts cap `max_readahead` at 128 KiB,
+- `MAX_PAGES` reaches the kernel's limit of 256 pages, so 1 MiB is the largest useful `max_write`
+  (`fuser` sizes `max_pages` from it) [v]. Both hosts cap `max_readahead` at 128 KiB,
   so buffered reads come as 128 KiB READs, 256 KiB after `POSIX_FADV_SEQUENTIAL`; more needs the
   mount's `read_ahead_kb`, which needs root [v].
 - Options that change behaviour are decided where that behaviour is, each with its fallback:
