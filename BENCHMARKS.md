@@ -3,8 +3,8 @@
 Measured build times. Every row is a clean, cold build with dependency caches warm, using every
 CPU of the builder. The method and the corpus are in
 [native-protocol design.md D27](openspec/changes/native-protocol/design.md#d27-benchmark-corpus-and-smoke-suite);
-the project pins are in [native/bench/corpus.toml](native/bench/corpus.toml). "—" is not measured
-yet. Measurements from 2026-12-04.
+the project pins are in [native/bench/corpus.toml](native/bench/corpus.toml). "…" is not measured yet, "—" is
+not run. Measurements from 2026-12-04.
 
 ## Machines and links
 
@@ -18,8 +18,8 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 
 | Link | Path | Round trip | Throughput |
 |---|---|---|---|
-| WAN: Mac → builder | ssh through the cluster's API server (`virtctl ssh`) | 113 ms (median of 20 one-byte echoes) | — |
-| LAN: client VM → builder | an SR-IOV VF on each VM, one port of a Mellanox (mlx5) NIC | 0.077 ms idle, 0.022 ms under load (ping) | — |
+| WAN: Mac → builder | ssh through the cluster's API server (`virtctl ssh`) | 113 ms (median of 20 one-byte echoes) | … |
+| LAN: client VM → builder | an SR-IOV VF on each VM, one port of a Mellanox (mlx5) NIC | 0.077 ms idle, 0.022 ms under load (ping) | … |
 
 ## Build times
 
@@ -31,24 +31,24 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 
 | Project | Build | Local | LAN sshfs | LAN acola | WAN acola |
 |---|---|---|---|---|---|
-| acola PoC (`native/`) | `cargo build --release` | — | — | — | — |
-| curl | configure, make | 23.4 s | 31.5 s | — | — |
-| git | make | 12.4 s | 21.9 s | — | — |
-| Protocol Buffers | CMake | 56.0 s | 78.6 s | — | — |
-| Nushell | Cargo | 183.4 s | failed¹ | — | — |
-| Prometheus | `go build` | 52.0 s | 55.3 s | — | — |
-| Apache Maven | Maven, `-T 1C` | 23.4 s | failed² | — | — |
-| JUnit 5 | Gradle, `--parallel` | 59.2 s | 74.4 s³ | — | — |
-| TypeScript | npm, hereby | 21.7 s | 25.4 s | — | — |
-| TypeScript | Bun, hereby | — | — | — | — |
-| Mattermost webapp (v12.1.1) | Bun | — | — | — | — |
-| Mattermost webapp (v12.1.1) | npm | — | — | — | — |
-| pydantic-core | maturin wheel | 104.8 s | 115.7 s | — | — |
-| Jellyfin | .NET SDK 11 | 9.1–9.8 s | 39.8 s | — | — |
-| Linux 7.3.7 | `defconfig` | 105.2 s | — | — | — |
-| FreeBSD CURRENT | `buildworld` through `make.py`, objdir `obj-world` | 1420.1 s | skipped | skipped | skipped |
-| FreeBSD CURRENT | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | — | — | — |
-| FreeBSD CURRENT | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | — | — | — |
+| acola PoC (`native/`) | `cargo build --release` | … | … | … | … |
+| curl | configure, make | 23.4 s | 31.5 s | … | … |
+| git | make | 12.4 s | 21.9 s | … | … |
+| Protocol Buffers | CMake | 56.0 s | 78.6 s | … | … |
+| Nushell | Cargo | 183.4 s | failed¹ | … | … |
+| Prometheus | `go build` | 52.0 s | 55.3 s | … | … |
+| Apache Maven | Maven, `-T 1C` | 23.4 s | failed² | … | … |
+| JUnit 5 | Gradle, `--parallel` | 59.2 s | 74.4 s³ | … | … |
+| TypeScript | npm, hereby | 21.7 s | 25.4 s | … | … |
+| TypeScript | Bun, hereby | … | … | … | … |
+| Mattermost webapp (v12.1.1) | Bun | … | … | … | … |
+| Mattermost webapp (v12.1.1) | npm | … | … | … | … |
+| pydantic-core | maturin wheel | 104.8 s | 115.7 s | … | … |
+| Jellyfin | .NET SDK 11 | 9.1–9.8 s | 39.8 s | … | … |
+| Linux 7.3.7 | `defconfig` | 105.2 s | … | … | … |
+| FreeBSD CURRENT | `buildworld` through `make.py`, objdir `obj-world` | 1420.1 s | — | — | — |
+| FreeBSD CURRENT | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | … | … | … | … |
+| FreeBSD CURRENT | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | … | … | … | … |
 
 `buildworld` includes `make.py` bootstrapping its own bmake. An earlier `buildkernel` in
 `buildworld`'s objdir, with its toolchain already built, took 96.6 s.
