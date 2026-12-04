@@ -192,6 +192,11 @@ background and in predicted order (D12).
   bodies are zero-copy slices of the receive buffer; names in DIR entries are slices too, not
   `String`s. The same table generates the codecs, the property tests, the fuzz targets and the
   message list in `native/docs/protocol.md` (tasks 2.1–2.4).
+- The decoder fuzz target (`native/fuzz`, task 2.2) [v] (2026-12-04, `cargo fuzz run decode`
+  for 600 s on the many-core host, nightly Rust, one process): 68.8M inputs, coverage 2,085,
+  a corpus of 4,510 inputs, no crash. It ran with `-s none`: `acola-proto` has no `unsafe`, so
+  AddressSanitizer would add little, and the host's Zig linker refuses its runtime. Its stable
+  harness ran 10 minutes on the Intel Mac client too: 29.1M inputs, no panic.
 - Evolution: a message may gain fields only at its end, each behind a capability agreed in HELLO
   (task 2.3); a decoder skips trailing bytes it does not know. Both peers are acola of nearby
   releases (`acola --install HOST` copies the agent of the same release, D14), so this is enough; a version gap beyond it
