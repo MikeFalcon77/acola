@@ -7,12 +7,13 @@
 //! scratch_store_fallback = "disk"
 //! presets = ["cargo"]                  # replaces detection
 //! scratch = ["out", { dir = "obj", var = "OBJDIR" }]
-//! returns = ["out/*.bin", { pattern = "out/bin/*", kind = "executable" }]
+//! returns = ["*.bin", { pattern = "bin/*", kind = "executable" }]  # relative to `out/`
+//! keep = ["tmp/**"]
 //! fetch = [{ from = "linux/arch/x86/boot/bzImage", to = "out/" }]
 //! push = [{ from = "kernel.config", to = "linux/.config" }]
 //! vars = { CFLAGS = "-O2" }
 //!
-//! [preset.cargo]                       # each key replaces the preset's own
+//! [preset.cargo]                       # each key replaces the preset's own; vars merge
 //! scratch = ["target", "target-alt"]
 //!
 //! [preset.make]
@@ -25,7 +26,7 @@ use std::path::{Component, Path};
 
 use serde::Deserialize;
 
-use crate::preset::{Preset, Return, Scratch, Transfer};
+use crate::preset::{Preset, Return, Rules, Scratch, Transfer, Var};
 
 /// Where the scratch root is stored (T10).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -47,17 +48,18 @@ pub struct Config {
     pub scratch_store_fallback: Option<Store>,
     /// When set, these presets apply instead of the detected ones.
     pub presets: Option<Vec<String>>,
-    /// Added to the presets' scratch directories.
+    /// Added to the presets' scratch directories; `returns` and `keep` apply to these.
     #[serde(default)]
     pub scratch: Vec<Scratch>,
-    /// Added to the presets' return rules.
     #[serde(default)]
     pub returns: Vec<Return>,
+    #[serde(default)]
+    pub keep: Vec<String>,
     #[serde(default)]
     pub fetch: Vec<Transfer>,
     #[serde(default)]
     pub push: Vec<Transfer>,
-    /// Variables for the build, added to and overriding the presets'.
+    /// Variables for the build, overriding the presets'.
     #[serde(default)]
     pub vars: BTreeMap<String, String>,
     /// Per-preset overrides, by preset name.
@@ -67,7 +69,8 @@ pub struct Config {
     pub env: Option<toml::Table>,
 }
 
-/// Replaces items of one preset's rules; an absent key keeps the preset's default.
+/// Replaces items of one preset's rules; an absent key keeps the preset's default. `vars`
+/// merge by name.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PresetOverride {
@@ -79,7 +82,17 @@ pub struct PresetOverride {
     pub keep: Option<Vec<String>>,
     pub fetch: Option<Vec<Transfer>>,
     pub host_caches: Option<Vec<String>>,
-    pub vars: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    pub vars: BTreeMap<String, String>,
+}
+
+/// Settings a tree takes from its `.rbuild.toml`, else from the host's configuration, else the
+/// defaults.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub store: Store,
+    pub store_fallback: Store,
+    pub same_path: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,6 +106,49 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Reads `root/name`; `None` when there is no such file.
+pub(crate) fn read_optional(root: &Path, name: &str) -> Result<Option<String>, Error> {
+    match std::fs::read_to_string(root.join(name)) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Error(format!("{name}: {e}"))),
+    }
+}
+
+fn user_vars(vars: &BTreeMap<String, String>) -> impl Iterator<Item = (String, Var)> + '_ {
+    vars.iter().map(|(k, v)| {
+        (
+            k.clone(),
+            Var {
+                value: v.clone(),
+                one_shot: false,
+            },
+        )
+    })
+}
+
+/// Sets values by name; a variable already there keeps whether it is one-shot only.
+pub(crate) fn merge_vars(
+    into: &mut BTreeMap<String, Var>,
+    vars: impl IntoIterator<Item = (String, Var)>,
+) {
+    for (k, v) in vars {
+        into.entry(k)
+            .and_modify(|x| x.value.clone_from(&v.value))
+            .or_insert(v);
+    }
+}
+
+impl PresetOverride {
+    pub fn apply(&self, r: &mut Rules) {
+        macro_rules! replace {
+            ($($f:ident),*) => { $(if let Some(v) = &self.$f { r.$f = v.clone(); })* };
+        }
+        replace!(tools, scratch, returns, keep, fetch, host_caches);
+        merge_vars(&mut r.vars, user_vars(&self.vars));
+    }
+}
+
 impl Config {
     /// Parses and checks a `.rbuild.toml`.
     pub fn parse(text: &str) -> Result<Config, Error> {
@@ -103,14 +159,25 @@ impl Config {
 
     /// Reads `root/.rbuild.toml`; `None` when there is none.
     pub fn load(root: &Path) -> Result<Option<Config>, Error> {
-        match std::fs::read_to_string(root.join(".rbuild.toml")) {
-            Ok(text) => Config::parse(&text).map(Some),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(Error(format!(".rbuild.toml: {e}"))),
+        read_optional(root, ".rbuild.toml")?
+            .map(|t| Config::parse(&t))
+            .transpose()
+    }
+
+    /// The tree's own rules: added to the presets'.
+    pub fn rules(&self) -> Rules {
+        Rules {
+            scratch: self.scratch.clone(),
+            returns: self.returns.clone(),
+            keep: self.keep.clone(),
+            fetch: self.fetch.clone(),
+            vars: user_vars(&self.vars).collect(),
+            ..Rules::default()
         }
     }
 
-    fn check(&self) -> Result<(), Error> {
+    /// Checks names and paths; [`Config::parse`] and [`crate::Plan::new`] call it.
+    pub fn check(&self) -> Result<(), Error> {
         for name in self.presets.iter().flatten().chain(self.preset.keys()) {
             if Preset::from_name(name).is_none() {
                 return Err(Error(format!("unknown preset `{name}`")));
@@ -119,58 +186,67 @@ impl Config {
         if self.scratch_store_fallback == Some(Store::Encrypted) {
             return Err(Error("scratch_store_fallback cannot be `encrypted`".into()));
         }
-        let overrides = self.preset.values();
-        let scratch = self
-            .scratch
-            .iter()
-            .chain(overrides.clone().flat_map(|o| o.scratch.iter().flatten()));
-        for s in scratch {
-            match s {
-                Scratch::InTree(p) => relative("scratch", p)?,
-                Scratch::InEachDirWith { marker, dir } => {
-                    relative("scratch marker", marker)?;
-                    relative("scratch", dir)?;
-                }
-                Scratch::OutOfTree { dir, var } => {
-                    relative("scratch", dir)?;
-                    if var.is_empty() || var.contains('=') {
-                        return Err(Error(format!("scratch `{dir}`: bad variable name `{var}`")));
-                    }
-                }
-            }
-        }
-        let fetch = self
-            .fetch
-            .iter()
-            .chain(overrides.clone().flat_map(|o| o.fetch.iter().flatten()));
-        for t in fetch.chain(&self.push) {
-            relative("from", &t.from)?;
-            if !t.to.is_empty() {
-                relative("to", &t.to)?;
-            }
-        }
-        let returns = self
-            .returns
-            .iter()
-            .chain(overrides.flat_map(|o| o.returns.iter().flatten()));
-        for r in returns {
-            relative("returns", r.pattern())?;
+        check_rules(&self.scratch, &self.returns, &self.keep, &self.fetch)?;
+        check_rules(&[], &[], &[], &self.push)?;
+        for o in self.preset.values() {
+            check_rules(
+                o.scratch.as_deref().unwrap_or_default(),
+                o.returns.as_deref().unwrap_or_default(),
+                o.keep.as_deref().unwrap_or_default(),
+                o.fetch.as_deref().unwrap_or_default(),
+            )?;
         }
         Ok(())
     }
 
-    /// The store to use and its fallback: the tree's setting, else the host's, else `disk`.
-    pub fn store(&self, host: Option<&Config>) -> (Store, Store) {
-        let pick = |f: fn(&Config) -> Option<Store>| f(self).or_else(|| host.and_then(f));
-        (
-            pick(|c| c.scratch_store).unwrap_or_default(),
-            pick(|c| c.scratch_store_fallback).unwrap_or_default(),
-        )
+    /// The tree's settings over the host's.
+    pub fn settings(&self, host: Option<&Config>) -> Settings {
+        fn pick<T>(tree: &Config, host: Option<&Config>, f: fn(&Config) -> Option<T>) -> Option<T> {
+            f(tree).or_else(|| host.and_then(f))
+        }
+        Settings {
+            store: pick(self, host, |c| c.scratch_store).unwrap_or_default(),
+            store_fallback: pick(self, host, |c| c.scratch_store_fallback).unwrap_or_default(),
+            same_path: pick(self, host, |c| c.same_path).unwrap_or_default(),
+        }
     }
 }
 
+fn check_rules(
+    scratch: &[Scratch],
+    returns: &[Return],
+    keep: &[String],
+    transfers: &[Transfer],
+) -> Result<(), Error> {
+    for s in scratch {
+        match s {
+            Scratch::InTree(p) => relative("scratch", p)?,
+            Scratch::InEachDirWith { marker, dir } => {
+                relative("scratch marker", marker)?;
+                relative("scratch", dir)?;
+            }
+            Scratch::OutOfTree { dir, var } => {
+                relative("scratch", dir)?;
+                if var.is_empty() || var.contains('=') {
+                    return Err(Error(format!("scratch `{dir}`: bad variable name `{var}`")));
+                }
+            }
+        }
+    }
+    for p in returns.iter().map(|r| &r.pattern).chain(keep) {
+        relative("pattern", p)?;
+    }
+    for t in transfers {
+        relative("from", &t.from)?;
+        if !t.to.is_empty() {
+            relative("to", &t.to)?;
+        }
+    }
+    Ok(())
+}
+
 /// A path that stays inside its root: relative, not empty, no `..`.
-fn relative(what: &str, p: &str) -> Result<(), Error> {
+pub(crate) fn relative(what: &str, p: &str) -> Result<(), Error> {
     let path = Path::new(p);
     let ok = !p.is_empty()
         && path

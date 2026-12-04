@@ -1,6 +1,7 @@
 //! Presets (tool-integration design.md T3): detection from files in the tree root, and the
 //! defaults each preset gives.
 
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use serde::Deserialize;
@@ -60,10 +61,19 @@ pub enum Kind {
 }
 
 /// Files under a scratch directory that come back to the local tree. The pattern is a glob
-/// relative to the tree root; `*` does not cross `/`.
+/// relative to each scratch directory of the same rules (a preset's, or the top level of
+/// `.rbuild.toml`); `*` does not cross `/`. In `.rbuild.toml` either `"glob"` or
+/// `{ pattern = "glob", kind = "executable" }`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "ReturnToml")]
+pub struct Return {
+    pub pattern: String,
+    pub kind: Kind,
+}
+
+#[derive(Deserialize)]
 #[serde(untagged)]
-pub enum Return {
+enum ReturnToml {
     Pattern(String),
     WithKind {
         pattern: String,
@@ -72,36 +82,25 @@ pub enum Return {
     },
 }
 
-impl Return {
-    pub fn pattern(&self) -> &str {
-        match self {
-            Return::Pattern(p) | Return::WithKind { pattern: p, .. } => p,
+impl From<ReturnToml> for Return {
+    fn from(r: ReturnToml) -> Return {
+        match r {
+            ReturnToml::Pattern(pattern) => Return {
+                pattern,
+                kind: Kind::Any,
+            },
+            ReturnToml::WithKind { pattern, kind } => Return { pattern, kind },
         }
     }
-
-    pub fn kind(&self) -> Kind {
-        match self {
-            Return::Pattern(_) => Kind::Any,
-            Return::WithKind { kind, .. } => *kind,
-        }
-    }
-}
-
-/// When a preset's variable is set.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum When {
-    Always,
-    /// Only in one-shot mode; persistent mode keeps the processes it would stop.
-    OneShot,
 }
 
 /// A variable a preset sets for the build. `{scratch}`, `{mount}` and `{local}` in the value
 /// stand for the scratch root, the tree's mount path on the host and the local tree root.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Var {
-    pub name: String,
     pub value: String,
-    pub when: When,
+    /// Set only in one-shot mode; persistent mode keeps the processes it would stop.
+    pub one_shot: bool,
 }
 
 /// A copy between the scratch root and the local tree. For fetch, `from` is relative to the
@@ -121,14 +120,17 @@ pub struct Rules {
     /// Commands the preset expects on the host, named before the build when missing (T1).
     pub tools: Vec<String>,
     pub scratch: Vec<Scratch>,
-    /// What comes back from scratch directories. Outside them, everything the build writes does.
+    /// What comes back from the scratch directories. Outside them, everything the build writes
+    /// does.
     pub returns: Vec<Return>,
-    /// Globs that stay on the host although a return rule matches.
+    /// Globs, relative to each scratch directory, that stay on the host although a return rule
+    /// matches.
     pub keep: Vec<String>,
     pub fetch: Vec<Transfer>,
     /// The host user's caches the tool uses; not tree content.
     pub host_caches: Vec<String>,
-    pub vars: Vec<Var>,
+    /// By name.
+    pub vars: BTreeMap<String, Var>,
 }
 
 fn s(v: &[&str]) -> Vec<String> {
@@ -154,97 +156,133 @@ fn out_of_tree(dir: &str, var: &str) -> Scratch {
 }
 
 fn ret(pattern: &str, kind: Kind) -> Return {
-    Return::WithKind {
+    Return {
         pattern: pattern.into(),
         kind,
     }
 }
 
-fn var(name: &str, value: &str, when: When) -> Var {
-    Var {
-        name: name.into(),
-        value: value.into(),
-        when,
-    }
+fn one_shot(vars: &[(&str, &str, bool)]) -> BTreeMap<String, Var> {
+    vars.iter()
+        .map(|(n, v, one_shot)| {
+            (
+                n.to_string(),
+                Var {
+                    value: v.to_string(),
+                    one_shot: *one_shot,
+                },
+            )
+        })
+        .collect()
 }
 
 /// Cargo's own directories inside `target/<profile>/`; they stay on the host.
 const CARGO_INTERNAL: &str = "{deps,build,incremental,.fingerprint,examples}";
 
-impl Preset {
-    pub const ALL: [Preset; 17] = [
-        Preset::Cargo,
-        Preset::Go,
-        Preset::Make,
-        Preset::CMake,
-        Preset::Maven,
-        Preset::Gradle,
-        Preset::Node,
-        Preset::Bun,
-        Preset::DotNet,
-        Preset::Python,
-        Preset::Meson,
-        Preset::Zig,
-        Preset::SwiftPm,
-        Preset::Sbt,
-        Preset::Mix,
-        Preset::LinuxKernel,
-        Preset::FreeBsdSrc,
-    ];
+/// The presets with their names in `.rbuild.toml` (`presets = [...]`, `[preset.<name>]`).
+const NAMES: [(Preset, &str); 17] = [
+    (Preset::Cargo, "cargo"),
+    (Preset::Go, "go"),
+    (Preset::Make, "make"),
+    (Preset::CMake, "cmake"),
+    (Preset::Maven, "maven"),
+    (Preset::Gradle, "gradle"),
+    (Preset::Node, "node"),
+    (Preset::Bun, "bun"),
+    (Preset::DotNet, "dotnet"),
+    (Preset::Python, "python"),
+    (Preset::Meson, "meson"),
+    (Preset::Zig, "zig"),
+    (Preset::SwiftPm, "swiftpm"),
+    (Preset::Sbt, "sbt"),
+    (Preset::Mix, "mix"),
+    (Preset::LinuxKernel, "linux"),
+    (Preset::FreeBsdSrc, "freebsd"),
+];
 
-    /// The name used in `.rbuild.toml` (`presets = [...]`, `[preset.<name>]`).
-    pub fn name(self) -> &'static str {
-        match self {
-            Preset::Cargo => "cargo",
-            Preset::Go => "go",
-            Preset::Make => "make",
-            Preset::CMake => "cmake",
-            Preset::Maven => "maven",
-            Preset::Gradle => "gradle",
-            Preset::Node => "node",
-            Preset::Bun => "bun",
-            Preset::DotNet => "dotnet",
-            Preset::Python => "python",
-            Preset::Meson => "meson",
-            Preset::Zig => "zig",
-            Preset::SwiftPm => "swiftpm",
-            Preset::Sbt => "sbt",
-            Preset::Mix => "mix",
-            Preset::LinuxKernel => "linux",
-            Preset::FreeBsdSrc => "freebsd",
+/// A preset that takes the files of others: Bun's lock file takes `package.json` from npm.
+const SUPERSEDES: &[(Preset, Preset)] = &[(Preset::Bun, Preset::Node)];
+
+/// The file names in a tree root, read once for detection.
+pub struct RootFiles<'a> {
+    root: &'a Path,
+    files: HashSet<String>,
+}
+
+impl<'a> RootFiles<'a> {
+    pub fn read(root: &'a Path) -> RootFiles<'a> {
+        let files = std::fs::read_dir(root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| !e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        RootFiles { root, files }
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.files.contains(name)
+    }
+
+    fn any(&self, names: &[&str]) -> bool {
+        names.iter().any(|n| self.has(n))
+    }
+
+    fn any_extension(&self, exts: &[&str]) -> bool {
+        self.files
+            .iter()
+            .any(|f| f.rsplit_once('.').is_some_and(|(_, x)| exts.contains(&x)))
+    }
+}
+
+impl Preset {
+    pub const ALL: [Preset; 17] = {
+        let mut all = [Preset::Cargo; 17];
+        let mut i = 0;
+        while i < NAMES.len() {
+            all[i] = NAMES[i].0;
+            i += 1;
         }
+        all
+    };
+
+    /// The name used in `.rbuild.toml`.
+    pub fn name(self) -> &'static str {
+        NAMES
+            .iter()
+            .find(|(p, _)| *p == self)
+            .map(|(_, n)| *n)
+            .unwrap_or_default()
     }
 
     pub fn from_name(name: &str) -> Option<Preset> {
-        Preset::ALL.into_iter().find(|p| p.name() == name)
+        NAMES.iter().find(|(_, n)| *n == name).map(|(p, _)| *p)
     }
 
-    /// Whether the preset's files are in `root`. Bun's lock file takes `package.json` from
-    /// the npm preset; see [`detect`].
-    pub fn detected_in(self, root: &Path) -> bool {
-        let file = |n: &str| root.join(n).is_file();
-        let any = |names: &[&str]| names.iter().any(|n| file(n));
+    /// Whether the preset's own files are in the root; [`detect`] also applies precedence.
+    pub fn detected_in(self, root: &RootFiles) -> bool {
         match self {
-            Preset::Cargo => file("Cargo.toml"),
-            Preset::Go => file("go.mod"),
-            // GNU make reads all three; on a case-insensitive volume they are one name.
-            Preset::Make => any(&["Makefile", "makefile", "GNUmakefile"]),
-            Preset::CMake => file("CMakeLists.txt"),
-            Preset::Maven => file("pom.xml"),
-            Preset::Gradle => any(&["build.gradle", "build.gradle.kts"]),
-            Preset::Node => file("package.json") && !Preset::Bun.detected_in(root),
-            Preset::Bun => any(&["bun.lock", "bun.lockb"]),
+            Preset::Cargo => root.has("Cargo.toml"),
+            Preset::Go => root.has("go.mod"),
+            // GNU make reads all three.
+            Preset::Make => root.any(&["Makefile", "makefile", "GNUmakefile"]),
+            Preset::CMake => root.has("CMakeLists.txt"),
+            Preset::Maven => root.has("pom.xml"),
+            Preset::Gradle => root.any(&["build.gradle", "build.gradle.kts"]),
+            Preset::Node => root.has("package.json"),
+            Preset::Bun => root.any(&["bun.lock", "bun.lockb"]),
             Preset::DotNet => {
-                file("global.json") || has_extension(root, &["sln", "slnx", "csproj", "fsproj"])
+                root.has("global.json") || root.any_extension(&["sln", "slnx", "csproj", "fsproj"])
             }
-            Preset::Python => any(&["pyproject.toml", "setup.py"]),
-            Preset::Meson => file("meson.build"),
-            Preset::Zig => file("build.zig"),
-            Preset::SwiftPm => file("Package.swift"),
-            Preset::Sbt => file("build.sbt"),
-            Preset::Mix => any(&["mix.exs", "rebar.config"]),
-            Preset::LinuxKernel => file("Kbuild") && file("MAINTAINERS"),
-            Preset::FreeBsdSrc => file("Makefile.inc1") && root.join("sys/conf").is_dir(),
+            Preset::Python => root.any(&["pyproject.toml", "setup.py"]),
+            Preset::Meson => root.has("meson.build"),
+            Preset::Zig => root.has("build.zig"),
+            Preset::SwiftPm => root.has("Package.swift"),
+            Preset::Sbt => root.has("build.sbt"),
+            Preset::Mix => root.any(&["mix.exs", "rebar.config"]),
+            Preset::LinuxKernel => root.has("Kbuild") && root.has("MAINTAINERS"),
+            Preset::FreeBsdSrc => root.has("Makefile.inc1") && root.root.join("sys/conf").is_dir(),
         }
     }
 
@@ -255,10 +293,11 @@ impl Preset {
             Preset::Cargo => {
                 r.tools = s(&["cargo"]);
                 r.scratch = in_tree(&["target"]);
-                r.returns = vec![ret("target/*/*", Artifact), ret("target/*/*/*", Artifact)];
+                // Directly in `<profile>/` and `<triple>/<profile>/`.
+                r.returns = vec![ret("*/*", Artifact), ret("*/*/*", Artifact)];
                 r.keep = vec![
-                    format!("target/*/{CARGO_INTERNAL}/**"),
-                    format!("target/*/*/{CARGO_INTERNAL}/**"),
+                    format!("*/{CARGO_INTERNAL}/**"),
+                    format!("*/*/{CARGO_INTERNAL}/**"),
                 ];
                 r.host_caches = s(&["~/.cargo"]);
             }
@@ -270,22 +309,13 @@ impl Preset {
             Preset::CMake => {
                 r.tools = s(&["cmake"]);
                 r.scratch = in_tree(&["build", "cmake-build-*"]);
-                r.returns = vec![
-                    ret("build/**", Artifact),
-                    ret("cmake-build-*/**", Artifact),
-                    ret("build/compile_commands.json", Any),
-                    ret("cmake-build-*/compile_commands.json", Any),
-                ];
+                r.returns = vec![ret("**", Artifact), ret("compile_commands.json", Any)];
                 r.keep = s(&["**/CMakeFiles/**"]);
             }
             Preset::Maven => {
                 r.tools = s(&["mvn", "java"]);
                 r.scratch = vec![each("pom.xml", "target")];
-                r.returns = vec![
-                    ret("**/target/*.jar", Any),
-                    ret("**/target/*.war", Any),
-                    ret("**/target/*.ear", Any),
-                ];
+                r.returns = vec![ret("*.{jar,war,ear}", Any)];
                 r.host_caches = s(&["~/.m2"]);
             }
             Preset::Gradle => {
@@ -294,10 +324,7 @@ impl Preset {
                     Scratch::InTree(".gradle".into()),
                     each("build.gradle{,.kts}", "build"),
                 ];
-                r.returns = vec![
-                    ret("**/build/libs/**", Any),
-                    ret("**/build/distributions/**", Any),
-                ];
+                r.returns = vec![ret("{libs,distributions}/**", Any)];
                 r.host_caches = s(&["~/.gradle"]);
             }
             Preset::Node => {
@@ -314,11 +341,11 @@ impl Preset {
                 r.tools = s(&["dotnet"]);
                 r.scratch = vec![each("*.{csproj,fsproj,vbproj}", "obj")];
                 r.host_caches = s(&["~/.nuget/packages"]);
-                r.vars = vec![
-                    var("MSBUILDDISABLENODEREUSE", "1", When::OneShot),
-                    var("UseSharedCompilation", "false", When::OneShot),
-                    var("PathMap", "{mount}={local}", When::Always),
-                ];
+                r.vars = one_shot(&[
+                    ("MSBUILDDISABLENODEREUSE", "1", true),
+                    ("UseSharedCompilation", "false", true),
+                    ("PathMap", "{mount}={local}", false),
+                ]);
             }
             Preset::Python => {
                 r.tools = s(&["python3"]);
@@ -330,12 +357,7 @@ impl Preset {
             Preset::Meson => {
                 r.tools = s(&["meson", "ninja"]);
                 r.scratch = in_tree(&["build", "builddir", "subprojects/packagecache"]);
-                r.returns = vec![
-                    ret("build/**", Artifact),
-                    ret("builddir/**", Artifact),
-                    ret("build/compile_commands.json", Any),
-                    ret("builddir/compile_commands.json", Any),
-                ];
+                r.returns = vec![ret("**", Artifact), ret("compile_commands.json", Any)];
                 r.keep = s(&["**/meson-private/**", "**/meson-logs/**", "**/*.p/**"]);
             }
             Preset::Zig => {
@@ -346,10 +368,7 @@ impl Preset {
             Preset::SwiftPm => {
                 r.tools = s(&["swift"]);
                 r.scratch = in_tree(&[".build"]);
-                r.returns = vec![
-                    ret(".build/release/*", Executable),
-                    ret(".build/debug/*", Executable),
-                ];
+                r.returns = vec![ret("{release,debug}/*", Executable)];
                 r.host_caches = s(&["~/.cache/org.swift.swiftpm"]);
             }
             Preset::Sbt => {
@@ -358,13 +377,13 @@ impl Preset {
                     each("build.sbt", "target"),
                     each("build.sbt", "project/target"),
                 ];
-                r.returns = vec![ret("**/target/scala-*/*.jar", Any)];
+                r.returns = vec![ret("scala-*/*.jar", Any)];
                 r.host_caches = s(&["~/.ivy2", "~/.cache/coursier", "~/.sbt"]);
             }
             Preset::Mix => {
                 r.tools = s(&["erl"]);
                 r.scratch = in_tree(&["_build", "deps"]);
-                r.returns = vec![ret("_build/*/rel/**", Any)];
+                r.returns = vec![ret("*/rel/**", Any)];
                 r.host_caches = s(&["~/.hex", "~/.mix", "~/.cache/rebar3"]);
             }
             Preset::LinuxKernel => {
@@ -383,24 +402,18 @@ impl Preset {
     }
 }
 
-fn has_extension(root: &Path, exts: &[&str]) -> bool {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return false;
-    };
-    entries.flatten().any(|e| {
-        let p = e.path();
-        p.is_file()
-            && p.extension()
-                .and_then(|x| x.to_str())
-                .is_some_and(|x| exts.contains(&x))
-    })
-}
-
 /// The presets whose files are in `root`, in [`Preset::ALL`] order. Several can apply; their
 /// rules add up.
 pub fn detect(root: &Path) -> Vec<Preset> {
-    Preset::ALL
+    let files = RootFiles::read(root);
+    let mut found: Vec<Preset> = Preset::ALL
         .into_iter()
-        .filter(|p| p.detected_in(root))
-        .collect()
+        .filter(|p| p.detected_in(&files))
+        .collect();
+    for (winner, loser) in SUPERSEDES {
+        if found.contains(winner) {
+            found.retain(|p| p != loser);
+        }
+    }
+    found
 }

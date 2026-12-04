@@ -82,7 +82,7 @@ fn detects_every_row() {
 }
 
 #[test]
-fn every_preset_has_valid_rules() {
+fn every_preset_has_valid_rules_and_a_name() {
     let names: Vec<String> = Preset::ALL
         .iter()
         .map(|p| format!("\"{}\"", p.name()))
@@ -351,7 +351,8 @@ scratch_store = "encrypted"
 scratch_store_fallback = "tmpfs"
 presets = ["cargo", "make"]
 scratch = ["out", { dir = "obj", var = "OBJDIR" }, { marker = "Cargo.toml", dir = "gen" }]
-returns = ["out/*.bin", { pattern = "out/bin/*", kind = "executable" }]
+returns = ["*.bin", { pattern = "bin/*", kind = "executable" }]
+keep = ["bin/tmp*"]
 fetch = [{ from = "obj/kernel", to = "out/" }]
 push = [{ from = "kernel.config", to = "linux/.config" }]
 vars = { CFLAGS = "-O2" }
@@ -387,7 +388,14 @@ fn config_parses() {
             dir: "gen".into()
         }
     );
-    assert_eq!(c.returns[1].kind(), Kind::Executable);
+    assert_eq!(c.returns[1].kind, Kind::Executable);
+    assert_eq!(
+        c.returns[0],
+        Return {
+            pattern: "*.bin".into(),
+            kind: Kind::Any
+        }
+    );
     assert_eq!(c.push[0].to, "linux/.config");
     assert!(c.env.is_some());
 
@@ -399,14 +407,20 @@ fn config_parses() {
         paths(&["crates/a/gen", "gen", "out", "target", "target-alt"])
     );
     assert!(p.host_caches.is_empty());
-    assert!(p.same_path);
     assert_eq!(
-        (p.store, p.store_fallback),
-        (Store::Encrypted, Store::Tmpfs)
+        p.settings,
+        Settings {
+            store: Store::Encrypted,
+            store_fallback: Store::Tmpfs,
+            same_path: true
+        }
     );
     assert!(back(&p, "out/fw.bin", false));
     assert!(back(&p, "out/bin/tool", true));
     assert!(!back(&p, "out/bin/readme", false));
+    assert!(!back(&p, "out/bin/tmp1", true));
+    // Top-level returns apply to the top-level scratch only.
+    assert!(!back(&p, "target/x.bin", false));
     assert!(!back(&p, "out/o/x.o", false));
     let vars = p.vars(Mode::OneShot, "/s", "/m", "/l");
     assert!(vars.contains(&("OBJDIR".into(), "/s/obj".into())));
@@ -450,7 +464,7 @@ fn overrides() {
         &t,
         r#"
 [preset.cargo]
-returns = [{ pattern = "target/*/app", kind = "executable" }]
+returns = [{ pattern = "*/app", kind = "executable" }]
 keep = []
 vars = { CARGO_INCREMENTAL = "0" }
 tools = ["cargo", "rustc"]
@@ -487,16 +501,20 @@ fn rbuild_scratch_file_never_comes_back() {
 #[test]
 fn store_resolution() {
     let host = Config::parse("scratch_store = \"tmpfs\"\nsame_path = true").unwrap();
-    let tree_cfg = Config::parse("scratch_store = \"encrypted\"").unwrap();
-    assert_eq!(tree_cfg.store(Some(&host)), (Store::Encrypted, Store::Disk));
+    let tree_cfg = Config::parse("scratch_store = \"encrypted\"\nsame_path = false").unwrap();
+    let s = |store, same_path| Settings {
+        store,
+        store_fallback: Store::Disk,
+        same_path,
+    };
+    assert_eq!(tree_cfg.settings(Some(&host)), s(Store::Encrypted, false));
     assert_eq!(
-        Config::default().store(Some(&host)),
-        (Store::Tmpfs, Store::Disk)
+        Config::default().settings(Some(&host)),
+        s(Store::Tmpfs, true)
     );
-    assert_eq!(Config::default().store(None), (Store::Disk, Store::Disk));
+    assert_eq!(Config::default().settings(None), Settings::default());
     let p = Plan::new(tree(&[]).path(), &Config::default(), Some(&host), &[]).unwrap();
-    assert!(p.same_path);
-    assert_eq!(p.store, Store::Tmpfs);
+    assert_eq!(p.settings, s(Store::Tmpfs, true));
 }
 
 #[test]
@@ -519,5 +537,50 @@ fn examples_detected() {
         let root = dir.join(name);
         assert_eq!(detect(&root), *want, "{name}");
         assert!(root.join("command").is_file() && root.join("expected-artifacts").is_file());
+    }
+}
+
+#[test]
+fn returns_follow_overridden_scratch() {
+    let t = tree(&["CMakeLists.txt"]);
+    let p = plan_with(&t, "[preset.cmake]\nscratch = [\"out\"]");
+    assert_eq!(p.scratch, paths(&["out"]));
+    assert!(back(&p, "out/hello", true));
+    assert!(back(&p, "out/compile_commands.json", false));
+    assert!(!back(&p, "out/CMakeFiles/x.o", false));
+}
+
+#[test]
+fn override_vars_keep_one_shot() {
+    let t = tree(&["App.csproj"]);
+    let p = plan_with(
+        &t,
+        "[preset.dotnet]\nvars = { UseSharedCompilation = \"true\" }",
+    );
+    let kept = p.vars(Mode::Persistent, "/s", "/m", "/l");
+    assert_eq!(kept, [("PathMap".to_string(), "/m=/l".to_string())]);
+    let one = p.vars(Mode::OneShot, "/s", "/m", "/l");
+    assert!(one.contains(&("UseSharedCompilation".into(), "true".into())));
+}
+
+#[test]
+fn scan_skips_scratch_and_vcs() {
+    let t = tree(&[
+        "package.json",
+        "node_modules/dep/package.json",
+        ".git/x/package.json",
+        "pkgs/a/package.json",
+        "pkgs/a/node_modules/b/package.json",
+    ]);
+    let p = plan(&t);
+    assert_eq!(p.scratch, paths(&["node_modules", "pkgs/a/node_modules"]));
+}
+
+#[test]
+fn bad_rbuild_scratch_lines() {
+    for bad in ["../up\n", "/abs\n"] {
+        let t = tree(&[]);
+        std::fs::write(t.path().join(".rbuild-scratch"), bad).unwrap();
+        assert!(Plan::load(t.path(), None).is_err(), "accepted {bad:?}");
     }
 }

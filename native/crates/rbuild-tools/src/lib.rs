@@ -6,9 +6,9 @@ pub mod config;
 pub mod plan;
 pub mod preset;
 
-pub use config::{Config, Error, PresetOverride, Store};
+pub use config::{Config, Error, PresetOverride, Settings, Store};
 pub use plan::{Mode, Plan};
-pub use preset::{Kind, Preset, Return, Rules, Scratch, Transfer, detect};
+pub use preset::{Kind, Preset, Return, RootFiles, Rules, Scratch, Transfer, Var, detect};
 
 #[cfg(test)]
 mod tests;
