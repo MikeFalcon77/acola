@@ -6,7 +6,8 @@
 # warm, clean and build run through CMD, e.g. "acola HOST --", which runs a command in the
 # current directory's tree on a build host. Dependency caches live in CACHE on the build host
 # (default DIR/cache). With -n, only fetches and checks the sources.
-# Optional fields: `src` names a checkout shared by several rows (default: the row's name),
+# Optional fields: `scratch` lists paths for `.acola-scratch`; `src` names a checkout shared by
+# several rows (default: the row's name),
 # `shallow = "true"` fetches only the pinned commit. `tarball` and `sha256` take a release
 # tarball instead of git; each run moves the previous tree to DIR/old and extracts it afresh.
 # `$obj` is obj/<checkout> next to CACHE, on the build host, for build outputs outside the tree,
@@ -114,6 +115,10 @@ for n in "${names[@]}"; do
 		echo "$n - clean"
 		continue
 	}
+	# .acola-scratch: a remote build keeps these paths on the build host's disk. Written after the
+	# clean, which removes it.
+	scratch=$(field "$n" scratch)
+	if [ -n "$scratch" ]; then printf '%s\n' $scratch >"$src/.acola-scratch"; fi
 	start=$EPOCHREALTIME
 	run "$(field "$n" build)" >"$log.build" 2>&1
 	rc=$?

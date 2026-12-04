@@ -2,6 +2,8 @@
 # tarball checksum.
 # `clean` brings a warmed tree back to a fresh checkout (untimed); `build` is timed. Outputs that
 # can go outside the tree go to `$obj` on the build host, which every run starts empty.
+# `scratch` lists paths that a remote build keeps on the build host's disk (`.acola-scratch`);
+# the clean step empties them without removing them, since they are mount points there.
 # `warm` fills the dependency caches once. Every build uses all CPUs: `$jobs` is their count,
 # and Maven (-T 1C) and Gradle (--parallel) are told to.
 
@@ -63,7 +65,8 @@ repo = "https://github.com/microsoft/TypeScript"
 tag = "v6.0.3"
 commit = "050880ce59e30b356b686bd3144efe24f875ebc8"
 warm = "npm ci"
-clean = "git clean -fdxq"
+clean = "git clean -fdxq -e /node_modules -e /built && for d in node_modules built; do [ ! -d $d ] || find $d -mindepth 1 -delete; done"
+scratch = "node_modules built"
 build = "npm ci --prefer-offline && npx hereby local"
 
 # TypeScript with Bun: the npm row's checkout; Bun's cache is emptied for every run.
@@ -72,7 +75,8 @@ repo = "https://github.com/microsoft/TypeScript"
 src = "typescript"
 tag = "v6.0.3"
 commit = "050880ce59e30b356b686bd3144efe24f875ebc8"
-clean = "git clean -fdxq && bun pm cache rm"
+clean = "git clean -fdxq -e /node_modules -e /built && for d in node_modules built; do [ ! -d $d ] || find $d -mindepth 1 -delete; done && bun pm cache rm"
+scratch = "node_modules built"
 build = "bun install && bun run hereby local"
 
 [jellyfin]
