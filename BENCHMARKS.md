@@ -4,7 +4,7 @@ Measured build times. Every row is a clean, cold build with dependency caches wa
 CPU of the builder. The method and the corpus are in
 [native-protocol design.md D27](openspec/changes/native-protocol/design.md#d27-benchmark-corpus-and-smoke-suite);
 the project pins are in [native/bench/corpus.toml](native/bench/corpus.toml). "…" is queued, "—" is not
-run. Percentages compare with the Local column, the baseline (for a range, its midpoint). 🟢 marks an acola PoC time faster than reverse sshfs over the same link, 🔴 a slower one. Measurements from 2026-12-04.
+run. Percentages compare with the Local column, the baseline (for a range, its midpoint). 🟢 marks an acola PoC time faster than reverse sshfs over the same link, or a pass where sshfs failed; 🔴 marks a slower one. Measurements from 2026-12-04.
 
 ## Machines and links
 
