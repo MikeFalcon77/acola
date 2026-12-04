@@ -52,8 +52,9 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | FreeBSD CURRENT | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … |
 | FreeBSD CURRENT | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … |
 
-`buildworld` includes `make.py` bootstrapping its own bmake. An earlier `buildkernel` in
-`buildworld`'s objdir, with its toolchain already built, took 96.6 s.
+`make.py` builds its own bmake in each objdir, so `buildworld` (in `obj-world`) and
+`kernel-toolchain` (in `obj-GENERIC`) each include that bootstrap; `buildkernel` reuses
+`obj-GENERIC`'s.
 
 Linux `allmodconfig` and FreeBSD `buildworld` run only locally, as baselines.
 
