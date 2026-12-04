@@ -14,6 +14,8 @@ there is: a Linux build host and an older Intel Mac client (`openspec/config.yam
 - [ ] 2.1 Selection (design.md D4): constraints, affinity ids, load, site, reservations, `acola --fleet-explain`; verify the server-selection scenarios against a simulated fleet of 50 servers, "Concurrent requests" included
 - [ ] 2.2 Tickets and `require_ticket`, clock offsets in heartbeats; verify the "Forged or stale tickets" scenario, and record the chosen ticket lifetime in design.md D5
 - [ ] 2.3 Client side: `@fleet` hosts, the coordinator over TLS or ssh forwarding, the signed fleet list, `KnownHostsCommand` for fleet servers, fleet pinning with `fleet.servers`; verify the "Build on the fleet", "Through ssh only" and "Unknown fleet server" scenarios on a test fleet
+- [ ] 2.4 Remaining capacity (design.md D10): CPUs, speed index, load, PSI, memory and promised CPUs in heartbeats; demand from the tree's last builds; ranked candidate lists with a ticket each; verify the "Remaining capacity" and "Candidate list" scenarios against the simulated fleet, with unrelated load on some servers, and record the speed index's benchmark in design.md D10
+- [ ] 2.5 Several servers in persistent mode (design.md D11): the daemon's connections and warm sessions on up to `fleet.connections` servers, selection per build, push to the active session only; verify the "Several servers in persistent mode" scenarios on the two-server test fleet, and record `fleet.move_factor` in design.md D11
 
 ## 3. Failures
 

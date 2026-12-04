@@ -54,8 +54,8 @@ standby coordinator (a later change).
 
 - Servers dial the coordinator and keep the connection, so servers behind NAT or firewalls that
   allow outbound connections can join.
-- Every 5 seconds a server reports: running and queued builds, free slots, CPU and memory
-  pressure, drain state, version, labels, the affinity ids of its warm sessions and caches, and
+- Every 5 seconds a server reports: running and queued builds, free slots, its capacity (D10),
+  CPU and memory pressure, drain state, version, labels, the affinity ids of its warm sessions and caches, and
   its clock. The coordinator answers with client list changes.
 - After 3 missed heartbeats a server is unhealthy and not picked; when it reports again, it is
   healthy.
@@ -75,13 +75,19 @@ standby coordinator (a later change).
   2. Affinity: a server with a warm session for the affinity id wins if it has a free slot, or at
      most `affinity_queue` builds queued (default 1). A server with the tree's metadata cache comes
      next.
-  3. Load: most free slots, then the shortest queue, then the client's site, then the lowest round
-     trip the client reported for that server before.
-  4. Reservation: the chosen server's slot counts as taken until the server reports the session or
-     the ticket expires, so concurrent requests spread over the fleet.
+  3. Load: the most remaining capacity (D10) at or above the session's demand, then the shortest
+     queue, then the client's site, then the lowest round trip the client reported for that
+     server before. Free slots stay a hard limit.
+  4. Reservation: the chosen server's slot and the session's demand count as taken until the
+     server reports the session or the ticket expires, so concurrent requests spread over the
+     fleet.
+- The reply is a ranked list of up to `fleet.candidates` servers (default 3), each with its own
+  ticket (D5); only the first is reserved. The client connects to the first and moves down the
+  list when one refuses or does not answer within the connect timeout, and reports which one it
+  used, so the coordinator moves the reservation.
 - `acola --fleet-explain` prints the candidates and why one won.
-- A persistent session stays on its server. The daemon asks the coordinator again only when that
-  server is gone, draining, or removed.
+- In persistent mode the daemon may hold sessions on several servers and asks the coordinator per
+  build which to use (D11).
 
 ### D5. Tickets
 
@@ -128,6 +134,7 @@ standby coordinator (a later change).
 |---|---|---|
 | `acola_coordinator_servers` | gauge | state (healthy, unhealthy, draining) |
 | `acola_coordinator_server_free_slots` | gauge | server |
+| `acola_coordinator_server_remaining_cpus` | gauge | server |
 | `acola_coordinator_server_queued_builds` | gauge | server |
 | `acola_coordinator_server_clock_offset_seconds` | gauge | server |
 | `acola_coordinator_heartbeat_age_seconds` | gauge | server |
@@ -156,6 +163,44 @@ standby coordinator (a later change).
 - Every connection is mutually authenticated against pinned keys: server and coordinator, client
   and coordinator, client and server.
 
+### D10. Remaining capacity
+
+Modelled on DMUCS (distcc's Distributed Multi-User Compilation System): hosts report what they
+can take, and a central server hands out hosts by remaining capacity instead of a fixed slot
+count. acola's unit is a whole build, not one compile, so capacity is in CPUs.
+
+- A server reports per heartbeat: usable CPUs (online, within its cgroup's `cpu.max` and cpuset),
+  a speed index (from its own short benchmark at start, est. 1.0 = an older Intel client's core),
+  the 1-minute load, CPU pressure (PSI `some avg10`), available memory, and the CPUs its running
+  sessions were promised.
+- Remaining capacity = usable CPUs × speed index − max(load, promised CPUs), floored at 0, and
+  0 while memory pressure is above its limit. Load from outside acola counts, so a host busy with
+  other work is picked less, as in DMUCS.
+- Demand: the client sends the session's expected CPUs, from the tree's last builds (the peak of
+  `--stats` CPU use, kept locally with the affinity id), or the `-j` the user gave, or 1 when it
+  knows neither.
+- Between heartbeats the coordinator subtracts reservations, so 20 requests in one second do not
+  all land on the host that looked idlest.
+- A server with remaining capacity below a session's demand is still a candidate when none has
+  more; the list is ranked, never empty because of capacity alone.
+
+### D11. Several servers in persistent mode
+
+- The daemon keeps connections to up to `fleet.connections` servers (default 3) and may hold a
+  warm session for one tree on more than one of them (persistent-mode's sessions, each with its
+  own idle limit).
+- Per build it asks the coordinator, sending the servers it is connected to and on which it has
+  the tree's warm session. Ranking as D4, with two extra preferences after affinity: a server
+  the daemon is already connected to (no ssh or TLS setup), then a warm session there.
+- It moves a build off the warm server only when that server's remaining capacity is below the
+  build's demand and a connected server's is at least `fleet.move_factor` (default 2) times
+  larger: a cold session reads its tree again, and that costs more than a short wait on a busy
+  host.
+- Push on save goes to the tree's active session only; the others catch up through the metadata
+  cache delta (native-protocol D11) when next used, before their build's barrier.
+- When the coordinator is down, the daemon keeps using its connected servers with the last known
+  capacity (D7).
+
 ## Risks / Trade-offs
 
 - [The coordinator is a single point of failure] → D7: builds go on from cached lists and direct
@@ -163,6 +208,10 @@ standby coordinator (a later change).
 - [Clock skew breaks tickets] → 30 s allowed; offsets in the metrics.
 - [Affinity piles builds onto one server] → affinity yields once its queue exceeds
   `affinity_queue`.
+- [Reported capacity is up to 5 s old] → reservations between heartbeats (D10); a server refuses a
+  session over its slot limit, and the client moves down its list.
+- [Warm sessions on several servers cost host memory] → each has persistent-mode's idle limit; the
+  daemon holds at most `fleet.connections` servers.
 - [A server admits without tickets during an outage] → only clients of its last list, only after
   15 s without the coordinator, visible in the metrics.
 
@@ -177,5 +226,6 @@ standby coordinator (a later change).
 ## Open Questions
 
 - Ticket lifetime and the fleet list's validity (tasks 2.2 and 3.1).
+- The speed index's benchmark, and the default `fleet.move_factor` (tasks 2.4 and 2.5).
 - A standby coordinator: shared storage, or registry replication?
 - Which hosts form the real test fleet (task 5.1)?

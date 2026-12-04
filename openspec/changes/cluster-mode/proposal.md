@@ -16,7 +16,12 @@ knows the fleet can pick the server for each session.
 - Heartbeats every 5 seconds with load, drain state and warm sessions; servers that miss three
   are not picked.
 - Selection: constraints (architecture, labels), affinity to the server with the tree's warm
-  session or cache, load, site; reservations spread concurrent requests.
+  session or cache, remaining capacity, site; reservations spread concurrent requests.
+- Capacity-based distribution, as DMUCS does for distcc: servers report usable CPUs, speed and
+  load, the coordinator ranks them by remaining capacity against the session's expected demand,
+  and answers with a ranked list of servers, each with a ticket.
+- In persistent mode the daemon holds sessions on several servers and asks the coordinator per
+  build which to use, keeping a tree on its warm server unless that server lacks capacity.
 - Tickets: short-lived, single-use, signed by the coordinator, bound to the server and the
   client; servers accept sessions with them.
 - Clients use `@fleet` as the host. They reach the coordinator over TLS or ssh forwarding, then
@@ -31,7 +36,8 @@ knows the fleet can pick the server for each session.
 
 - `fleet-registration`: keys, adding servers by key, joining, heartbeats, rotation, removal,
   clients managed on the coordinator.
-- `server-selection`: constraints, affinity, load, reservations, explanation.
+- `server-selection`: constraints, affinity, remaining capacity, candidate lists, several servers
+  in persistent mode, reservations, explanation.
 - `coordinator-operations`: tickets, behaviour when the coordinator is down, the data path, access,
   metrics and audit.
 

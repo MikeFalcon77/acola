@@ -70,6 +70,10 @@ how far it is. The milestones are in the
 - A coordinator keeps the fleet's registry and picks a server per session: constraints, affinity
   to a warm session, load, site. It is never on the data path.
 - Servers and clients register by key over TLS 1.3, without a CA; clients use `@fleet` as the host.
+- Capacity-based distribution, as DMUCS does for distcc: servers report usable CPUs, speed and
+  load; the coordinator answers with the servers that have the most capacity left for the build.
+- In persistent mode one client holds sessions on several servers, and the coordinator picks the
+  one to use per build.
 - Running builds go on when the coordinator is down.
 
 **Tool integration** ([tool-integration](openspec/changes/tool-integration/proposal.md))

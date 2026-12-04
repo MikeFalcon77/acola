@@ -94,6 +94,8 @@ Analysis:
 - What acola takes from them:
   - icecream's scheduler (least busy node) and sccache-dist's scheduler with signed tokens: the
     coordinator and tickets of `cluster-mode`.
+  - DMUCS's host server for distcc (hosts report CPUs and load, clients get a host by remaining
+    capacity): `cluster-mode`'s capacity-based selection.
   - Bazel remote execution's content addressing: content ids in persistent mode's RAM store, so a
     reverted or copied file is not sent again.
   - Mutagen's long-running daemon with file watching: persistent mode's local daemon and push on
@@ -101,7 +103,7 @@ Analysis:
   - sshocker and Lima: the prototype's reverse-sshfs transport, now replaced.
 
 Sources: [distcc](https://github.com/distcc/distcc),
-[icecream](https://github.com/icecc/icecream), [sccache](https://github.com/mozilla/sccache),
+[icecream](https://github.com/icecc/icecream), [DMUCS](https://dmucs.sourceforge.net), [sccache](https://github.com/mozilla/sccache),
 [Bazel remote execution](https://bazel.build/remote/rbe), [BuildBuddy](https://www.buildbuddy.io),
 [Buildbarn](https://github.com/buildbarn), [EngFlow](https://www.engflow.com),
 [IncrediBuild process virtualization](https://incredibuild.atlassian.net/wiki/x/EoAjK),

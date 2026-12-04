@@ -46,3 +46,43 @@ starts or its ticket expires.
 - **WHEN** a user runs `acola --fleet-explain` in a tree
 - **THEN** acola prints each candidate with its free slots, queue and affinity, and marks the one
   it would use
+
+### Requirement: Remaining capacity
+Servers SHALL report their usable CPUs, speed, load and the CPUs promised to their sessions, and
+the coordinator SHALL rank candidates by remaining capacity against the session's expected CPU
+demand, counting load from outside acola and reservations made since the last report.
+
+#### Scenario: Busy host
+- **WHEN** two otherwise equal servers are idle in acola, and one runs an unrelated job that keeps
+  half its CPUs busy
+- **THEN** a session that needs more CPUs than that host has left goes to the other server
+
+#### Scenario: Demand from earlier builds
+- **WHEN** a tree's last build used at most 8 CPUs and one server has 6 CPUs left, another 12
+- **THEN** the session goes to the server with 12
+
+### Requirement: Candidate list
+The coordinator SHALL answer a selection with a ranked list of up to `fleet.candidates` servers,
+each with its own ticket, and reserve only the first. The client SHALL move down the list when a
+server refuses or does not answer, and report the server it used.
+
+#### Scenario: First candidate unreachable
+- **WHEN** the first server in the reply does not answer within the connect timeout
+- **THEN** the build runs on the second, and the coordinator's reservation moves to it
+
+### Requirement: Several servers in persistent mode
+In persistent mode the daemon SHALL be able to hold sessions on several servers and ask the
+coordinator per build which one to use. The coordinator SHALL prefer a server with the tree's
+warm session, then one the daemon is connected to, and SHALL move a build off its warm server
+only when that server's remaining capacity is below the build's demand and a connected server
+has at least `fleet.move_factor` times more.
+
+#### Scenario: Warm server busy
+- **WHEN** the daemon is connected to two servers, the tree's warm session is on the first, and
+  the first has no CPUs left while the second is idle
+- **THEN** the build runs on the second, and the next build after the first is idle again runs on
+  the first
+
+#### Scenario: Warm server fine
+- **WHEN** the warm server has enough remaining capacity for the build
+- **THEN** the build runs there, even if another connected server has more
