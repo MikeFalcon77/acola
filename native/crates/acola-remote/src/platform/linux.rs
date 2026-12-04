@@ -1,0 +1,298 @@
+//! Linux: the build in user, mount and PID namespaces (`unshare`), the FUSE mount made inside
+//! them and its descriptor handed to the agent outside, every process ended with the namespace.
+
+use std::ffi::{CString, OsString};
+use std::fs::{self, File};
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use super::Launch;
+
+/// The namespace script: the prototype's, with acola's mount in place of sshfs.
+const SCRIPT: &str = include_str!("ns.sh");
+
+fn cvt(r: libc::c_int) -> io::Result<libc::c_int> {
+    if r < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(r)
+    }
+}
+
+/// A started build: the `unshare` process, whose process group holds the build, and the FUSE
+/// descriptor mounted inside its namespace.
+pub struct Build {
+    pub child: Child,
+    pub fuse: OwnedFd,
+}
+
+/// Starts the build in its namespaces. Its stdout and stderr are piped; the FUSE descriptor
+/// comes back once the namespace has mounted it.
+pub fn launch(l: &Launch) -> io::Result<Build> {
+    for d in ["src", "scratch", "run"] {
+        fs::create_dir_all(l.work.join(d))?;
+    }
+    let mut pair = [0; 2];
+    // SAFETY: a valid array for two descriptors.
+    cvt(unsafe {
+        libc::socketpair(
+            libc::AF_UNIX,
+            libc::SOCK_STREAM | libc::SOCK_CLOEXEC,
+            0,
+            pair.as_mut_ptr(),
+        )
+    })?;
+    // SAFETY: socketpair returned two new descriptors.
+    let (ours, theirs) = unsafe { (OwnedFd::from_raw_fd(pair[0]), OwnedFd::from_raw_fd(pair[1])) };
+    let their_fd = theirs.as_raw_fd();
+    let mut cmd = Command::new("unshare");
+    cmd.args([
+        "--user",
+        "--map-root-user",
+        "--mount",
+        "--propagation",
+        "private",
+        "--pid",
+        "--fork",
+        "--kill-child",
+        "--mount-proc",
+        "sh",
+        "-c",
+        SCRIPT,
+        "acola-ns",
+    ])
+    .arg(&l.agent)
+    .arg(&l.work)
+    .arg(&l.cwd)
+    .args(&l.argv)
+    .envs(l.env.iter().map(|(k, v)| (k, v)))
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .process_group(0);
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    unsafe {
+        cmd.pre_exec(move || {
+            // The build dies with the agent, even when the agent is killed.
+            cvt(libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL))?;
+            if their_fd == 3 {
+                cvt(libc::fcntl(3, libc::F_SETFD, 0))?;
+            } else {
+                cvt(libc::dup2(their_fd, 3))?;
+            }
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn()?;
+    drop(theirs);
+    let set = |opt, secs| {
+        let tv = libc::timeval {
+            tv_sec: secs,
+            tv_usec: 0,
+        };
+        // SAFETY: a valid option value of the right size.
+        cvt(unsafe {
+            libc::setsockopt(
+                ours.as_raw_fd(),
+                libc::SOL_SOCKET,
+                opt,
+                (&tv as *const libc::timeval).cast(),
+                size_of::<libc::timeval>() as u32,
+            )
+        })
+    };
+    set(libc::SO_RCVTIMEO, 60)?;
+    match recv_fd(ours.as_raw_fd()) {
+        Ok(fuse) => Ok(Build { child, fuse }),
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(io::Error::new(e.kind(), format!("mounting the tree: {e}")))
+        }
+    }
+}
+
+/// `acola-agent --mount SRC`, inside the namespace: mounts FUSE on `src` and sends the
+/// descriptor over fd 3.
+pub fn mount_helper(src: &Path) -> io::Result<()> {
+    let dev = File::options().read(true).write(true).open("/dev/fuse")?;
+    let fd = dev.as_raw_fd();
+    let opts = CString::new(format!(
+        "fd={fd},rootmode=40000,user_id=0,group_id=0,max_read=1048576"
+    ))
+    .unwrap();
+    let target = CString::new(src.as_os_str().as_bytes())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // SAFETY: valid C strings; the kernel copies them.
+    cvt(unsafe {
+        libc::mount(
+            c"acola".as_ptr(),
+            target.as_ptr(),
+            c"fuse.acola".as_ptr(),
+            libc::MS_NOSUID | libc::MS_NODEV,
+            opts.as_ptr().cast(),
+        )
+    })?;
+    send_fd(3, fd)
+}
+
+/// `acola-agent --exec CMD...`, inside the namespace: runs the build with every signal at its
+/// default and none blocked. `unshare --fork` of util-linux before 2.39 leaves SIGINT and SIGTERM
+/// ignored, and a shell cannot trap a signal ignored when it started.
+pub fn exec_build(argv: &[OsString]) -> io::Error {
+    // SAFETY: plain signal-state calls on this single-threaded helper.
+    unsafe {
+        for sig in [
+            libc::SIGHUP,
+            libc::SIGINT,
+            libc::SIGQUIT,
+            libc::SIGTERM,
+            libc::SIGPIPE,
+        ] {
+            libc::signal(sig, libc::SIG_DFL);
+        }
+        let mut none: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut none);
+        libc::sigprocmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
+    }
+    match argv.split_first() {
+        Some((cmd, args)) => Command::new(cmd).args(args).exec(),
+        None => io::Error::from(io::ErrorKind::InvalidInput),
+    }
+}
+
+fn send_fd(sock: RawFd, fd: RawFd) -> io::Result<()> {
+    let mut byte = [0u8; 1];
+    let mut iov = libc::iovec {
+        iov_base: byte.as_mut_ptr().cast(),
+        iov_len: 1,
+    };
+    // SAFETY: CMSG_SPACE has no preconditions.
+    let space = unsafe { libc::CMSG_SPACE(size_of::<RawFd>() as u32) } as usize;
+    let mut cbuf = vec![0u8; space];
+    // SAFETY: msghdr is plain data; the fields set below point to live buffers.
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = cbuf.as_mut_ptr().cast();
+    msg.msg_controllen = space as _;
+    // SAFETY: the control buffer holds one header with room for one descriptor.
+    unsafe {
+        let c = libc::CMSG_FIRSTHDR(&msg);
+        (*c).cmsg_level = libc::SOL_SOCKET;
+        (*c).cmsg_type = libc::SCM_RIGHTS;
+        (*c).cmsg_len = libc::CMSG_LEN(size_of::<RawFd>() as u32) as _;
+        std::ptr::write_unaligned(libc::CMSG_DATA(c).cast::<RawFd>(), fd);
+        cvt(libc::sendmsg(sock, &msg, 0) as libc::c_int)?;
+    }
+    Ok(())
+}
+
+fn recv_fd(sock: RawFd) -> io::Result<OwnedFd> {
+    let mut byte = [0u8; 1];
+    let mut iov = libc::iovec {
+        iov_base: byte.as_mut_ptr().cast(),
+        iov_len: 1,
+    };
+    // SAFETY: CMSG_SPACE has no preconditions.
+    let space = unsafe { libc::CMSG_SPACE(size_of::<RawFd>() as u32) } as usize;
+    let mut cbuf = vec![0u8; space];
+    // SAFETY: as in `send_fd`.
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = cbuf.as_mut_ptr().cast();
+    msg.msg_controllen = space as _;
+    // SAFETY: recvmsg writes into the buffers set above.
+    let n = loop {
+        match cvt(unsafe { libc::recvmsg(sock, &mut msg, libc::MSG_CMSG_CLOEXEC) as libc::c_int }) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            r => break r?,
+        }
+    };
+    if n == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "the namespace ended before it mounted",
+        ));
+    }
+    // SAFETY: the kernel filled the control buffer.
+    unsafe {
+        let c = libc::CMSG_FIRSTHDR(&msg);
+        if c.is_null() || (*c).cmsg_type != libc::SCM_RIGHTS {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "no descriptor"));
+        }
+        let fd = std::ptr::read_unaligned(libc::CMSG_DATA(c).cast::<RawFd>());
+        Ok(OwnedFd::from_raw_fd(fd))
+    }
+}
+
+/// Sends `sig` to the build's processes: the process group of `unshare` (`pgid`), but not
+/// `unshare` itself, which would end the namespace at once.
+pub fn signal_build(pgid: u32, sig: i32) {
+    for pid in group_members(pgid) {
+        if pid != pgid {
+            // SAFETY: kill has no memory preconditions.
+            unsafe { libc::kill(pid as i32, sig) };
+        }
+    }
+}
+
+/// Ends every process of the build: killing `unshare` kills the namespace's init, and with it
+/// the namespace.
+pub fn kill_build(child: &mut Child) {
+    let _ = child.kill();
+}
+
+fn group_members(pgid: u32) -> Vec<u32> {
+    let Ok(dir) = fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    dir.flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| {
+            fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .and_then(|s| stat_pgrp(&s))
+                == Some(pgid)
+        })
+        .collect()
+}
+
+/// The process group in a `/proc/PID/stat` line; the name may hold spaces and parentheses.
+fn stat_pgrp(stat: &str) -> Option<u32> {
+    let rest = &stat[stat.rfind(") ")? + 2..];
+    rest.split(' ').nth(2)?.parse().ok()
+}
+
+/// Free bytes for staging.
+pub fn free_space(dir: &Path) -> u64 {
+    let Ok(path) = CString::new(dir.as_os_str().as_bytes()) else {
+        return 0;
+    };
+    // SAFETY: zeroed plain data and a valid path.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut st) } != 0 {
+        return 0;
+    }
+    st.f_bavail * st.f_frsize
+}
+
+/// How long the build may run on after a signal before it is killed (D21).
+pub const KILL_AFTER: Duration = Duration::from_secs(1);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_group_from_stat() {
+        let line = "4242 (make (x) y) S 1 4240 4240 0 -1 4194560 100";
+        assert_eq!(stat_pgrp(line), Some(4240));
+    }
+}

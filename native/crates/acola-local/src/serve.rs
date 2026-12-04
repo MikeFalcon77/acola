@@ -3,7 +3,9 @@
 
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileExt;
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -114,7 +116,9 @@ fn send(out: &dyn Transport, msg: LocalMsg<'_>) -> Result<(), Fail> {
 /// Answers one request. Errors of the tree go back as ERR; the result is the transport's.
 pub fn serve(tree: &Tree, out: &dyn Transport, r: &Request) -> io::Result<()> {
     let result = match r {
-        Request::GetDir { req, dir, wanted } => get_dir(tree, out, *req, *dir, wanted.as_deref()),
+        Request::GetDir { req, dir, wanted } => {
+            get_dir(tree, out, Some(*req), *dir, wanted.as_deref()).map(drop)
+        }
         Request::Lookup { req, dir, name } => lookup(tree, out, *req, *dir, name),
         Request::GetAttr { req, node } => get_attr(tree, out, *req, *node),
         Request::Read {
@@ -148,6 +152,11 @@ fn attr<'a>(st: &Stat, target: &'a [u8]) -> Attr<'a> {
     }
 }
 
+/// The root's attributes, for HELLO.
+pub fn root_attr(tree: &Tree) -> io::Result<Attr<'static>> {
+    Ok(attr(&platform::fstat(tree.root_fd())?, &[]))
+}
+
 /// Runs `f` until the object's version and size are the same before and after it; returns the
 /// attributes the result belongs to.
 fn consistent<T>(
@@ -173,25 +182,44 @@ struct Listed {
     target: Vec<u8>,
 }
 
+/// Pushes the listings from the root down to `path` below it (D2: RUN's working directory is
+/// known to the remote before the build starts), and returns its node.
+pub fn push_path(tree: &Tree, out: &dyn Transport, path: &Path) -> io::Result<NodeRef> {
+    let mut dir = tree.root();
+    for name in path.components() {
+        let name = name.as_os_str().as_bytes();
+        dir = match get_dir(tree, out, None, dir, Some(name)) {
+            Ok(Some(node)) => node,
+            Ok(None) => return Err(err(libc::ENOENT)),
+            Err(Fail::Tree(e) | Fail::Link(e)) => return Err(e),
+        };
+    }
+    match get_dir(tree, out, None, dir, None) {
+        Ok(_) => Ok(dir),
+        Err(Fail::Tree(e) | Fail::Link(e)) => Err(e),
+    }
+}
+
+/// Sends `dir`'s listing, as the answer to `req` or as a push; returns the node of `wanted`.
 fn get_dir(
     tree: &Tree,
     out: &dyn Transport,
-    req: u64,
+    req: Option<u64>,
     dir: NodeRef,
     wanted: Option<&[u8]>,
-) -> Result<(), Fail> {
+) -> Result<Option<NodeRef>, Fail> {
     let fd = match tree.open_dir(dir)? {
         Opened::Dir(fd, _) => fd,
         Opened::MountPoint(st) => {
             let msg = Dir {
-                req: Some(req),
+                req,
                 dir,
                 version: st.version(),
                 page: 0,
                 last: true,
                 entries: Vec::new(),
             };
-            return send(out, LocalMsg::Dir(msg));
+            return send(out, LocalMsg::Dir(msg)).map(|()| None);
         }
     };
     let (st, mut raw) = consistent(fd.as_fd(), |st| platform::list(fd.as_fd(), st.mount))?;
@@ -221,14 +249,11 @@ fn get_dir(
         pages.push(&[]);
     }
     // The page holding the wanted name goes first (D1); entries are sorted by name.
-    let first = wanted.map_or(0, |w| {
-        match entries.binary_search_by(|e| e.name.as_slice().cmp(w)) {
-            Ok(i) | Err(i) => (i / PAGE).min(pages.len() - 1),
-        }
-    });
+    let found = wanted.map(|w| entries.binary_search_by(|e| e.name.as_slice().cmp(w)));
+    let first = found.map_or(0, |(Ok(i) | Err(i))| (i / PAGE).min(pages.len() - 1));
     for page in std::iter::once(first).chain((0..pages.len()).filter(|&p| p != first)) {
         let msg = Dir {
-            req: Some(req),
+            req,
             dir,
             version: st.version(),
             page: page as u32,
@@ -244,7 +269,10 @@ fn get_dir(
         };
         send(out, LocalMsg::Dir(msg))?;
     }
-    Ok(())
+    Ok(match found {
+        Some(Ok(i)) if entries[i].stat.kind == Kind::Dir => Some(entries[i].node),
+        _ => None,
+    })
 }
 
 fn lookup(

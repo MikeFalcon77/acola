@@ -12,8 +12,12 @@ repository = "https://github.com/soylent-io/acola"
 [workspace.dependencies]
 acola-proto = { path = "crates/acola-proto" }
 acola-link = { path = "crates/acola-link" }
+acola-local = { path = "crates/acola-local" }
+acola-remote = { path = "crates/acola-remote" }
 aws-lc-rs = "1.19"
 arbitrary = "1.4"
+blake3 = "1.8"
+fuser = { version = "0.19", default-features = false }
 libc = "0.2"
 
 [profile.release]

@@ -2,6 +2,7 @@
 //! socket, `ControlPersist=10m`, `Compression=no`, no tty and D20's cipher order, or through a
 //! connect command.
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
@@ -62,7 +63,8 @@ pub fn ssh_options(control: &Control, ciphers: Option<&[String]>) -> Vec<String>
     if let Some(c) = ciphers {
         opts.push(format!("Ciphers={}", c.join(",")));
     }
-    let mut o = vec!["-T".to_string()];
+    // No tty and no X11: the agent's stdin and stdout are the lane.
+    let mut o = vec!["-T".to_string(), "-x".to_string()];
     for opt in opts {
         o.push("-o".into());
         o.push(opt);
@@ -122,8 +124,8 @@ pub fn version(ssh: &[String]) -> Result<String> {
     Ok(text.lines().next().unwrap_or_default().to_string())
 }
 
-/// The host's effective `Ciphers` under the user's ssh command and configuration (`ssh -G`).
-pub fn effective_ciphers(ssh: &[String], host: &str) -> Result<Vec<String>> {
+/// The host's effective configuration under the user's ssh command (`ssh -G`).
+pub fn effective_config(ssh: &[String], host: &str) -> Result<String> {
     let o = output(ssh, &["-G", host])?;
     if !o.status.success() {
         return Err(Error::Launch(format!(
@@ -132,7 +134,30 @@ pub fn effective_ciphers(ssh: &[String], host: &str) -> Result<Vec<String>> {
             String::from_utf8_lossy(&o.stderr).trim()
         )));
     }
-    Ok(cipher::effective(&String::from_utf8_lossy(&o.stdout)))
+    Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+/// The `SendEnv` patterns of `ssh -G` output (D21).
+pub fn send_env(config: &str) -> Vec<String> {
+    config
+        .lines()
+        .filter_map(|l| l.strip_prefix("sendenv "))
+        .flat_map(|v| v.split_whitespace().map(str::to_string))
+        .collect()
+}
+
+/// Whether `name` matches an ssh pattern of `*` and `?`.
+pub fn pattern_matches(pattern: &str, name: &str) -> bool {
+    fn go(p: &[u8], n: &[u8]) -> bool {
+        match (p.first(), n.first()) {
+            (None, None) => true,
+            (Some(b'*'), _) => go(&p[1..], n) || (!n.is_empty() && go(p, &n[1..])),
+            (Some(b'?'), Some(_)) => go(&p[1..], &n[1..]),
+            (Some(a), Some(b)) => a == b && go(&p[1..], &n[1..]),
+            _ => false,
+        }
+    }
+    go(pattern.as_bytes(), name.as_bytes())
 }
 
 /// The master's process id when it runs (`ssh -O check`).
@@ -186,9 +211,19 @@ pub struct Session {
     pub stdout: ChildStdout,
 }
 
-/// Runs `argv` with piped stdin and stdout; stderr stays the user's.
+/// Runs `argv` with piped stdin and stdout; stderr stays the user's. Ctrl-C at the terminal is
+/// acola's to forward (D21): ssh ignores SIGINT and SIGQUIT, as it keeps an ignored signal.
 pub fn spawn(argv: &[String]) -> Result<Session> {
-    let mut child = command(argv)
+    let mut cmd = command(argv);
+    // SAFETY: signal is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_IGN);
+            libc::signal(libc::SIGQUIT, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -211,22 +246,31 @@ pub struct Launcher {
     pub ciphers: Option<Vec<String>>,
     /// The local ssh's version line, for `--stats`.
     pub ssh_version: Option<String>,
+    /// The variables RUN carries: ssh's `SendEnv` patterns, or LANG and LC_* for a connect
+    /// command (D21).
+    pub send_env: Vec<String>,
 }
 
 impl Launcher {
     /// Resolves the ssh options for `host`: the effective ciphers from `ssh -G` reordered by
     /// D20's table and what is known of the host's CPU. A connect command needs nothing.
     pub fn new(via: Via, host: &str, home: &Path, host_aes: bool) -> Result<Launcher> {
-        let (control, ciphers, ssh_version) = match &via {
+        let (control, ciphers, ssh_version, send_env) = match &via {
             Via::Ssh(words) => {
                 let control = Control::new(&control_dir(home), words, host);
                 let version = version(words)?;
                 let local = cipher::Local::this(&version);
-                let effective = effective_ciphers(words, host)?;
+                let config = effective_config(words, host)?;
+                let effective = cipher::effective(&config);
                 let ciphers = cipher::order(&effective, cipher::table(&local), host_aes);
-                (Some(control), ciphers, Some(version))
+                (
+                    Some(control),
+                    ciphers,
+                    Some(version),
+                    self::send_env(&config),
+                )
             }
-            Via::Connect(_) => (None, None, None),
+            Via::Connect(_) => (None, None, None, vec!["LANG".into(), "LC_*".into()]),
         };
         Ok(Launcher {
             via,
@@ -234,6 +278,7 @@ impl Launcher {
             control,
             ciphers,
             ssh_version,
+            send_env,
         })
     }
 
@@ -275,6 +320,17 @@ mod tests {
     }
 
     #[test]
+    fn send_env_patterns() {
+        let config = "user x\nsendenv LANG\nsendenv LC_* XMODIFIERS\n";
+        let p = send_env(config);
+        assert_eq!(p, ["LANG", "LC_*", "XMODIFIERS"]);
+        let m = |n| p.iter().any(|p| pattern_matches(p, n));
+        assert!(m("LANG") && m("LC_ALL") && m("LC_") && m("XMODIFIERS"));
+        assert!(!m("LANGUAGE") && !m("PATH") && !m("XLC_ALL"));
+        assert!(pattern_matches("A?C*", "ABCDE") && !pattern_matches("A?C", "AC"));
+    }
+
+    #[test]
     fn ssh_plan_keeps_the_users_words_and_adds_acolas_options() {
         let ssh = words(&["ssh", "-F", "build_config"]);
         let c = Control::new(Path::new("/h/.config/acola/ssh"), &ssh, "box");
@@ -288,7 +344,7 @@ mod tests {
         let a = p.join(" ");
         assert!(
             a.starts_with(
-                "ssh -F build_config -T -o ControlMaster=auto -o ControlPath=/h/.config/acola/ssh/"
+                "ssh -F build_config -T -x -o ControlMaster=auto -o ControlPath=/h/.config/acola/ssh/"
             ),
             "{a}"
         );

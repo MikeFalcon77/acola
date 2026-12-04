@@ -1,0 +1,533 @@
+//! The FUSE adapter (design.md D10): kernel requests onto [`Fs`], with replies deferred until
+//! what they wait for has arrived.
+
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use acola_proto::Kind;
+use fuser::{
+    Errno as FuseErrno, FileAttr, FileHandle, FileType, Filesystem, FopenFlags, Generation,
+    INodeNo, InitFlags, KernelConfig, LockOwner, OpenAccMode, OpenFlags, RenameFlags, ReplyAttr,
+    ReplyCreate, ReplyData, ReplyDirectory, ReplyDirectoryPlus, ReplyEmpty, ReplyEntry, ReplyOpen,
+    ReplyStatfs, ReplyWrite, Request, TimeOrNow, WriteFlags,
+};
+
+use crate::fs::{Attr, Errno, Fs, SetAttrs};
+
+/// Kernel timeouts of entries and attributes (D10).
+const TTL: Duration = Duration::from_secs(3600);
+
+/// D10's performance options, each requested where the kernel offers it.
+const OPTIONS: InitFlags = InitFlags::FUSE_ASYNC_READ
+    .union(InitFlags::FUSE_PARALLEL_DIROPS)
+    .union(InitFlags::FUSE_ASYNC_DIO)
+    .union(InitFlags::FUSE_DO_READDIRPLUS)
+    .union(InitFlags::FUSE_CACHE_SYMLINKS)
+    .union(InitFlags::FUSE_MAX_PAGES)
+    .union(InitFlags::FUSE_EXPLICIT_INVAL_DATA)
+    .union(InitFlags::FUSE_ATOMIC_O_TRUNC);
+
+pub struct Fuse {
+    fs: Arc<Fs>,
+    /// The options the kernel did not offer, for `--stats`.
+    pub skipped: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Fuse {
+    pub fn new(fs: Arc<Fs>) -> Fuse {
+        Fuse {
+            fs,
+            skipped: Arc::default(),
+        }
+    }
+}
+
+fn errno(e: Errno) -> FuseErrno {
+    FuseErrno::from_i32(e)
+}
+
+fn time(ns: i64) -> SystemTime {
+    let d = Duration::from_nanos(ns.unsigned_abs());
+    if ns >= 0 {
+        SystemTime::UNIX_EPOCH + d
+    } else {
+        SystemTime::UNIX_EPOCH - d
+    }
+}
+
+fn ns(t: SystemTime) -> i64 {
+    match t.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(d) => d.as_nanos() as i64,
+        Err(e) => -(e.duration().as_nanos() as i64),
+    }
+}
+
+fn file_type(k: Kind) -> FileType {
+    match k {
+        Kind::File => FileType::RegularFile,
+        Kind::Dir => FileType::Directory,
+        Kind::Symlink => FileType::Symlink,
+        Kind::Fifo => FileType::NamedPipe,
+        Kind::Socket => FileType::Socket,
+        Kind::CharDevice => FileType::CharDevice,
+        Kind::BlockDevice => FileType::BlockDevice,
+    }
+}
+
+/// The kernel's view: owned by the build's user, which is uid 0 in its namespace.
+fn file_attr(a: &Attr) -> FileAttr {
+    FileAttr {
+        ino: INodeNo(a.ino),
+        size: a.size,
+        blocks: a.size.div_ceil(512),
+        atime: time(a.mtime),
+        mtime: time(a.mtime),
+        ctime: time(a.ctime),
+        crtime: time(a.ctime),
+        kind: file_type(a.kind),
+        perm: (a.mode & 0o7777) as u16,
+        nlink: a.nlink,
+        uid: 0,
+        gid: 0,
+        rdev: 0,
+        blksize: 4096,
+        flags: 0,
+    }
+}
+
+fn entry(reply: ReplyEntry, r: Result<Attr, Errno>) {
+    match r {
+        Ok(a) => reply.entry(&TTL, &file_attr(&a), Generation(0)),
+        Err(e) => reply.error(errno(e)),
+    }
+}
+
+fn time_or_now(t: Option<TimeOrNow>) -> Option<i64> {
+    t.map(|t| match t {
+        TimeOrNow::SpecificTime(t) => ns(t),
+        TimeOrNow::Now => ns(SystemTime::now()),
+    })
+}
+
+impl Filesystem for Fuse {
+    fn init(&mut self, _req: &Request, cfg: &mut KernelConfig) -> std::io::Result<()> {
+        let offered = cfg.capabilities();
+        let mut ask = OPTIONS & offered;
+        if let Err(refused) = cfg.add_capabilities(ask) {
+            ask -= refused;
+            let _ = cfg.add_capabilities(ask);
+        }
+        let mut skipped: Vec<String> = (OPTIONS - ask)
+            .iter_names()
+            .map(|(n, _)| n.to_string())
+            .collect();
+        for (name, r) in [
+            ("max_write", cfg.set_max_write(1 << 20).err()),
+            ("max_readahead", cfg.set_max_readahead(1 << 20).err()),
+        ] {
+            if let Some(got) = r {
+                skipped.push(format!("{name} (kernel limit {got})"));
+            }
+        }
+        let _ = cfg.set_max_background(64);
+        *self.skipped.lock().unwrap() = skipped;
+        Ok(())
+    }
+
+    fn lookup(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
+        self.fs.lookup(
+            parent.0,
+            name.as_bytes(),
+            Box::new(move |r| match r {
+                Ok(Some(a)) => reply.entry(&TTL, &file_attr(&a), Generation(0)),
+                // A negative entry, cached by the kernel (D10).
+                Ok(None) => {
+                    let none = file_attr(&Attr {
+                        ino: 0,
+                        kind: Kind::File,
+                        mode: 0,
+                        size: 0,
+                        mtime: 0,
+                        ctime: 0,
+                        nlink: 0,
+                    });
+                    reply.entry_with_ttls(&Duration::ZERO, &TTL, &none, Generation(0))
+                }
+                Err(e) => reply.error(errno(e)),
+            }),
+        );
+    }
+
+    fn getattr(&self, _req: &Request, ino: INodeNo, _fh: Option<FileHandle>, reply: ReplyAttr) {
+        match self.fs.getattr(ino.0) {
+            Ok(a) => reply.attr(&TTL, &file_attr(&a)),
+            Err(e) => reply.error(errno(e)),
+        }
+    }
+
+    fn setattr(
+        &self,
+        _req: &Request,
+        ino: INodeNo,
+        mode: Option<u32>,
+        _uid: Option<u32>,
+        _gid: Option<u32>,
+        size: Option<u64>,
+        atime: Option<TimeOrNow>,
+        mtime: Option<TimeOrNow>,
+        _ctime: Option<SystemTime>,
+        _fh: Option<FileHandle>,
+        _crtime: Option<SystemTime>,
+        _chgtime: Option<SystemTime>,
+        _bkuptime: Option<SystemTime>,
+        _flags: Option<fuser::BsdFileFlags>,
+        _kill_suid_gid: bool,
+        reply: ReplyAttr,
+    ) {
+        let set = SetAttrs {
+            mode,
+            size,
+            atime: time_or_now(atime),
+            mtime: time_or_now(mtime),
+        };
+        self.fs.setattr(
+            ino.0,
+            set,
+            Box::new(move |r| match r {
+                Ok(a) => reply.attr(&TTL, &file_attr(&a)),
+                Err(e) => reply.error(errno(e)),
+            }),
+        );
+    }
+
+    fn readlink(&self, _req: &Request, ino: INodeNo, reply: ReplyData) {
+        match self.fs.readlink(ino.0) {
+            Ok(t) => reply.data(&t),
+            Err(e) => reply.error(errno(e)),
+        }
+    }
+
+    fn mknod(
+        &self,
+        _req: &Request,
+        _parent: INodeNo,
+        _name: &OsStr,
+        _mode: u32,
+        _umask: u32,
+        _rdev: u32,
+        _owner: fuser::Owner,
+        reply: ReplyEntry,
+    ) {
+        reply.error(FuseErrno::EPERM);
+    }
+
+    fn mkdir(
+        &self,
+        _req: &Request,
+        parent: INodeNo,
+        name: &OsStr,
+        mode: u32,
+        umask: u32,
+        _owner: fuser::Owner,
+        reply: ReplyEntry,
+    ) {
+        self.fs.mkdir(
+            parent.0,
+            name.as_bytes(),
+            mode & !umask,
+            Box::new(move |r| entry(reply, r)),
+        );
+    }
+
+    fn unlink(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
+        self.fs
+            .unlink(parent.0, name.as_bytes(), false, empty(reply));
+    }
+
+    fn rmdir(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
+        self.fs
+            .unlink(parent.0, name.as_bytes(), true, empty(reply));
+    }
+
+    fn symlink(
+        &self,
+        _req: &Request,
+        parent: INodeNo,
+        link_name: &OsStr,
+        target: &Path,
+        _owner: fuser::Owner,
+        reply: ReplyEntry,
+    ) {
+        self.fs.symlink(
+            parent.0,
+            link_name.as_bytes(),
+            target.as_os_str().as_bytes(),
+            Box::new(move |r| entry(reply, r)),
+        );
+    }
+
+    fn rename(
+        &self,
+        _req: &Request,
+        parent: INodeNo,
+        name: &OsStr,
+        newparent: INodeNo,
+        newname: &OsStr,
+        flags: RenameFlags,
+        _owner: Option<fuser::Owner>,
+        reply: ReplyEmpty,
+    ) {
+        self.fs.rename(
+            parent.0,
+            name.as_bytes(),
+            newparent.0,
+            newname.as_bytes(),
+            flags.bits(),
+            empty(reply),
+        );
+    }
+
+    fn link(
+        &self,
+        _req: &Request,
+        ino: INodeNo,
+        newparent: INodeNo,
+        newname: &OsStr,
+        reply: ReplyEntry,
+    ) {
+        self.fs.link(
+            ino.0,
+            newparent.0,
+            newname.as_bytes(),
+            Box::new(move |r| entry(reply, r)),
+        );
+    }
+
+    fn open(
+        &self,
+        _req: &Request,
+        ino: INodeNo,
+        flags: OpenFlags,
+        _kill_suid_gid: bool,
+        reply: ReplyOpen,
+    ) {
+        let write = flags.acc_mode() != OpenAccMode::O_RDONLY;
+        let truncate = flags.0 & libc::O_TRUNC != 0;
+        self.fs.open(
+            ino.0,
+            write,
+            truncate,
+            Box::new(move |r| match r {
+                Ok(fh) => reply.opened(FileHandle(fh), FopenFlags::FOPEN_KEEP_CACHE),
+                Err(e) => reply.error(errno(e)),
+            }),
+        );
+    }
+
+    fn read(
+        &self,
+        _req: &Request,
+        ino: INodeNo,
+        _fh: FileHandle,
+        offset: u64,
+        size: u32,
+        _flags: OpenFlags,
+        _lock_owner: Option<LockOwner>,
+        reply: ReplyData,
+    ) {
+        self.fs.read(
+            ino.0,
+            offset,
+            size,
+            Box::new(move |r| match r {
+                Ok(b) => reply.data(&b),
+                Err(e) => reply.error(errno(e)),
+            }),
+        );
+    }
+
+    fn write(
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        fh: FileHandle,
+        offset: u64,
+        data: &[u8],
+        _write_flags: WriteFlags,
+        _flags: OpenFlags,
+        _lock_owner: Option<LockOwner>,
+        reply: ReplyWrite,
+    ) {
+        match self.fs.write(fh.0, offset, data) {
+            Ok(n) => reply.written(n),
+            Err(e) => reply.error(errno(e)),
+        }
+    }
+
+    fn flush(
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        _fh: FileHandle,
+        _lock_owner: LockOwner,
+        reply: ReplyEmpty,
+    ) {
+        reply.ok();
+    }
+
+    fn release(
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        fh: FileHandle,
+        _flags: OpenFlags,
+        _lock_owner: Option<LockOwner>,
+        _flush: bool,
+        reply: ReplyEmpty,
+    ) {
+        self.fs.release(fh.0);
+        reply.ok();
+    }
+
+    fn fsync(
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        _fh: FileHandle,
+        _datasync: bool,
+        reply: ReplyEmpty,
+    ) {
+        reply.ok();
+    }
+
+    fn opendir(&self, _req: &Request, ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
+        self.fs.opendir(
+            ino.0,
+            Box::new(move |r| match r {
+                Ok(fh) => reply.opened(
+                    FileHandle(fh),
+                    FopenFlags::FOPEN_KEEP_CACHE | FopenFlags::FOPEN_CACHE_DIR,
+                ),
+                Err(e) => reply.error(errno(e)),
+            }),
+        );
+    }
+
+    fn readdir(
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        fh: FileHandle,
+        offset: u64,
+        mut reply: ReplyDirectory,
+    ) {
+        let Some(items) = self.fs.readdir(fh.0) else {
+            return reply.error(FuseErrno::EBADF);
+        };
+        for (i, it) in items.iter().enumerate().skip(offset as usize) {
+            let name = OsStr::from_bytes(&it.name);
+            if reply.add(
+                INodeNo(it.attr.ino),
+                i as u64 + 1,
+                file_type(it.attr.kind),
+                name,
+            ) {
+                break;
+            }
+        }
+        reply.ok();
+    }
+
+    fn readdirplus(
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        fh: FileHandle,
+        offset: u64,
+        mut reply: ReplyDirectoryPlus,
+    ) {
+        let Some(items) = self.fs.readdir(fh.0) else {
+            return reply.error(FuseErrno::EBADF);
+        };
+        for (i, it) in items.iter().enumerate().skip(offset as usize) {
+            let name = OsStr::from_bytes(&it.name);
+            let a = file_attr(&it.attr);
+            if reply.add(a.ino, i as u64 + 1, name, &TTL, &a, Generation(0)) {
+                break;
+            }
+        }
+        reply.ok();
+    }
+
+    fn releasedir(
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        fh: FileHandle,
+        _flags: OpenFlags,
+        reply: ReplyEmpty,
+    ) {
+        self.fs.releasedir(fh.0);
+        reply.ok();
+    }
+
+    fn statfs(&self, _req: &Request, _ino: INodeNo, reply: ReplyStatfs) {
+        // The space builds can write: staging's file system.
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        let path = std::ffi::CString::new(self.fs.staging_dir().as_os_str().as_bytes())
+            .unwrap_or_default();
+        // SAFETY: a valid path and a zeroed buffer of the right type.
+        if unsafe { libc::statvfs(path.as_ptr(), &mut st) } != 0 {
+            return reply.statfs(0, 0, 0, 0, 0, 4096, 255, 4096);
+        }
+        reply.statfs(
+            st.f_blocks,
+            st.f_bfree,
+            st.f_bavail,
+            st.f_files,
+            st.f_ffree,
+            st.f_bsize as u32,
+            255,
+            st.f_frsize as u32,
+        );
+    }
+
+    fn create(
+        &self,
+        _req: &Request,
+        parent: INodeNo,
+        name: &OsStr,
+        mode: u32,
+        umask: u32,
+        _flags: i32,
+        _kill_suid_gid: bool,
+        _owner: fuser::Owner,
+        reply: ReplyCreate,
+    ) {
+        self.fs.create(
+            parent.0,
+            name.as_bytes(),
+            mode & !umask,
+            Box::new(move |r| match r {
+                Ok((a, fh)) => reply.created(
+                    &TTL,
+                    &file_attr(&a),
+                    Generation(0),
+                    FileHandle(fh),
+                    FopenFlags::FOPEN_KEEP_CACHE,
+                ),
+                Err(e) => reply.error(errno(e)),
+            }),
+        );
+    }
+}
+
+fn empty(reply: ReplyEmpty) -> crate::fs::Done<()> {
+    Box::new(move |r| match r {
+        Ok(()) => reply.ok(),
+        Err(e) => reply.error(errno(e)),
+    })
+}

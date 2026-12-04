@@ -69,6 +69,19 @@ impl Job {
         Job::new(class, None, Kind::Whole { ty, body })
     }
 
+    /// A whole message that keeps its order among the jobs of `key`, e.g. build output (D21).
+    pub fn ordered<'a, M: Message<'a>>(m: &M, key: u64) -> Job {
+        let p = piece(m.priority(), m, false);
+        Job::new(
+            p.class,
+            Some(key),
+            Kind::Whole {
+                ty: p.ty,
+                body: p.body,
+            },
+        )
+    }
+
     fn new(class: Class, file: Option<u64>, kind: Kind) -> Job {
         Job {
             class,
@@ -246,7 +259,15 @@ impl Scheduler {
         let clock = self.clock[i];
         let queue = &mut self.queues[i];
         let score = |e: &Entry| e.job.remaining() as i64 - AGE_WEIGHT * (clock - e.mark) as i64;
+        // Jobs of one file go in the order they were queued.
+        let first_of_file = |e: &Entry| {
+            e.job.file.is_none()
+                || !queue
+                    .iter()
+                    .any(|o| o.job.file == e.job.file && o.seq < e.seq)
+        };
         let best = (0..queue.len())
+            .filter(|&k| first_of_file(&queue[k]))
             .min_by_key(|&k| (score(&queue[k]), queue[k].seq))
             .expect("a non-empty class");
         let piece = queue[best].job.cut(cut);
@@ -311,6 +332,37 @@ mod tests {
         let p = s.pop(|_| true, 4096).unwrap();
         assert_eq!((p.class, decode(&p)), (Class::C2, (6, 0, 0, true)));
         assert!(s.is_empty());
+    }
+
+    #[test]
+    fn jobs_of_one_file_keep_their_order() {
+        use acola_proto::{Io, Stream};
+        let mut s = Scheduler::new();
+        let io = |n: usize| {
+            Job::ordered(
+                &RemoteMsg::Io(Io {
+                    stream: Stream::Stdout,
+                    bytes: &vec![b'x'; n],
+                }),
+                9,
+            )
+        };
+        for n in [5000, 10, 300] {
+            s.push(io(n));
+        }
+        s.push(Job::message(&RemoteMsg::GetAttr(GetAttr {
+            req: 1,
+            node: NodeRef(1),
+        })));
+        let mut got = vec![];
+        while let Some(p) = s.pop(|_| true, 4096) {
+            got.push(match RemoteMsg::decode(p.ty, &p.body).unwrap() {
+                RemoteMsg::Io(io) => io.bytes.len(),
+                _ => 0,
+            });
+        }
+        // The short request still overtakes the output.
+        assert_eq!(got, [0, 5000, 10, 300]);
     }
 
     #[test]

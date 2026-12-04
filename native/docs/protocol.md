@@ -229,6 +229,7 @@ Class C0, body `Applied`.
 | `seq` | u64 | Journal operations up to this sequence number are applied. |
 | `errors` | list of [`ApplyError`](#applyerror) |  |
 | `outputs` | list of [`AppliedOutput`](#appliedoutput) |  |
+| `hashed` | list of [`HashAnswer`](#hashanswer) | Answers to CLOSE_WRITEs with a hash, each once. |
 
 ### 0x10 DIR
 
@@ -783,6 +784,15 @@ An applied output, for kept outputs (D25).
 | `content` | u64 | CLOSE_WRITE's content id. |
 | `node` | NodeRef | Local NodeRef after the apply. |
 | `version` | u64 | Local version after the apply. |
+
+### HashAnswer
+
+The answer to a CLOSE_WRITE that carried a hash (D13).
+
+| Field | Encoding | Notes |
+|---|---|---|
+| `content` | u64 |  |
+| `have` | bool | The target already holds this content: the remote sends no WDATA for it. |
 
 ### TouchItem
 

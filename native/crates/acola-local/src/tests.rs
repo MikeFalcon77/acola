@@ -15,7 +15,7 @@ use crate::apply::{Applier, Op, OpKind, is_temp};
 use crate::identity::{Registry, tree_root};
 use crate::node::Tree;
 use crate::platform;
-use crate::serve::{CHUNK, PAGE, Pool, Request, Transport, serve};
+use crate::serve::{CHUNK, PAGE, Pool, Request, Transport, push_path, serve};
 
 // ---- helpers ----
 
@@ -525,6 +525,39 @@ fn large_directories_are_paged_with_the_wanted_name_first() {
 // ---- 4.3 executor ----
 
 #[test]
+fn listings_down_to_a_directory_are_pushed() {
+    let t = TempDir::new();
+    fs::create_dir_all(t.path().join("a/b")).unwrap();
+    write(&t.path().join("a/b/f"), "");
+    let tree = Tree::open(t.path()).unwrap();
+    let rec = Recorder::default();
+    let b = push_path(&tree, &rec, Path::new("a/b")).unwrap();
+    let listed: Vec<(NodeRef, Vec<Vec<u8>>)> = rec
+        .take()
+        .iter()
+        .map(|f| match decode(f) {
+            LocalMsg::Dir(d) => {
+                assert_eq!(d.req, None);
+                (d.dir, d.entries.iter().map(|e| e.name.to_vec()).collect())
+            }
+            m => panic!("pushed {m:?}"),
+        })
+        .collect();
+    let a = node(&tree, tree.root(), "a");
+    assert_eq!(b, node(&tree, a, "b"));
+    assert_eq!(
+        listed,
+        [
+            (tree.root(), vec![b"a".to_vec()]),
+            (a, vec![b"b".to_vec()]),
+            (b, vec![b"f".to_vec()]),
+        ]
+    );
+    assert!(push_path(&tree, &rec, Path::new("a/b/f")).is_err());
+    assert!(push_path(&tree, &rec, Path::new("a/x")).is_err());
+}
+
+#[test]
 fn lookups_attributes_and_reads() {
     let t = TempDir::new();
     let big: Vec<u8> = (0..(CHUNK * 2 + 1000)).map(|i| (i % 251) as u8).collect();
@@ -790,6 +823,7 @@ fn close(seq: u64, obj: NodeRef, content: u64, size: u64) -> Op {
             object: obj,
             content,
             size,
+            hash: None,
         },
     }
 }
@@ -914,6 +948,32 @@ fn rewrite_of_an_existing_file_replaces_it() {
             & 0o777,
         0o640
     );
+    assert!(a.finish().is_empty());
+}
+
+#[test]
+fn rewrite_with_the_same_content_keeps_the_file() {
+    let t = TempDir::new();
+    write(&t.path().join("same"), "unchanged");
+    write(&t.path().join("other"), "old stuff");
+    use std::os::unix::fs::MetadataExt;
+    let ino = fs::metadata(t.path().join("same")).unwrap().ino();
+    let (tree, mut a) = applier(&t);
+    let hashed = |obj, content, text: &str| {
+        let mut op = close(content, obj, content, text.len() as u64);
+        if let OpKind::CloseWrite { hash, .. } = &mut op.kind {
+            *hash = Some(*blake3::hash(text.as_bytes()).as_bytes());
+        }
+        op
+    };
+    a.journal(hashed(node(&tree, tree.root(), "same"), 1, "unchanged"));
+    a.journal(hashed(node(&tree, tree.root(), "other"), 2, "new stuff"));
+    let r = a.report();
+    let have: Vec<_> = r.hashed.iter().map(|h| (h.content, h.have)).collect();
+    assert_eq!(have, [(1, true), (2, false)]);
+    a.data(2, 0, b"new stuff");
+    assert_eq!(fs::metadata(t.path().join("same")).unwrap().ino(), ino);
+    assert_eq!(fs::read(t.path().join("other")).unwrap(), b"new stuff");
     assert!(a.finish().is_empty());
 }
 
