@@ -21,12 +21,6 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | WAN: Mac → builder | ssh through the cluster's API server (`virtctl ssh`) | 113 ms (median of 20 one-byte echoes) | … |
 | LAN: client VM → builder | an SR-IOV VF on each VM, one port of a Mellanox (mlx5) NIC | 0.077 ms idle, 0.022 ms under load (ping) | … |
 
-## acola versions
-
-| Implementation | Version |
-|---|---|
-| acola PoC | @ 7cbc3a2, 2026-12-04 |
-
 ## Build times
 
 - **Mac**: the tree on the WAN client (Mac), built there directly, for comparison.
@@ -70,3 +64,9 @@ Linux `allmodconfig` and FreeBSD `buildworld` run only locally, as baselines.
    sshfs keeps for deleted files still open (the prototype mounts without `hard_remove`).
 3. After a second attempt: the first handed the build to a Gradle daemon left from the local run,
    outside the build's mount namespace, which saw an empty tree.
+
+## acola versions
+
+| Implementation | Version |
+|---|---|
+| acola PoC | @ 7cbc3a2, 2026-12-04 |
