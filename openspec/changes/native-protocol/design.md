@@ -149,11 +149,13 @@ background and in predicted order (D12).
 - Small frames and Nagle: ssh and sshd send small frames without Nagle's delay on sessions
   without a tty, so rbuild runs no `ProxyCommand` of its own and no pty for it [v] (task 1.3,
   2026-12-04, `native/checks/ssh-nagle` over `ssh -T` from the development Mac's OpenSSH 10.5p1,
-  medians of 5–7). A 64-byte frame sent 5 ms after another arrives 5–6 ms after it in both
-  directions on builder and on the many-core test host, and no later than 6 ms after 64 KiB or
-  1 MiB of bulk data; idle round trips are 105–121 ms and 112 ms. A socket rbuild owns, or a
-  `ProxyCommand` relay in between, needs TCP_NODELAY: through a relay without it the same frame
-  waited 97 ms (control, builder).
+  medians of 5–7). A 64-byte frame sent 5 ms after another, while the first is unacknowledged,
+  arrives 5–6 ms after it in both directions on builder and on the many-core test host; idle round
+  trips are 105–121 ms and 112 ms. Through a `ProxyCommand` relay without TCP_NODELAY the same
+  frame waited 97 ms (control, builder), so a socket rbuild owns, or a relay in between, needs
+  TCP_NODELAY. TCP_NODELAY holds for the whole socket, so frames after bulk data are not delayed
+  either; sent after 64 KiB or 1 MiB, a small frame arrived with the bulk data's tail both with and
+  without Nagle, so that variant cannot tell them apart.
 - Direct sockets (TCP with or without TLS) are D16–D19. They use no ssh at all.
 
 ### D5. Framing

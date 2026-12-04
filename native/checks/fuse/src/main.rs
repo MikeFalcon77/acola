@@ -169,6 +169,13 @@ impl Filesystem for Fs {
         self.c
             .no_opendir
             .store(ask.contains(InitFlags::FUSE_NO_OPENDIR_SUPPORT), Relaxed);
+        if ask.contains(InitFlags::FUSE_PASSTHROUGH) {
+            // the kernel turns passthrough on only with a stacking depth of at least 1
+            println!(
+                "init: set_max_stack_depth(1): {:?}",
+                cfg.set_max_stack_depth(1)
+            );
+        }
         println!("init: requested and accepted: {}", names(ask));
         println!("init: offered but refused by fuser: {}", names(refused));
         println!("init: not offered, skipped: {}", names(self.want - offered));

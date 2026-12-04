@@ -3,8 +3,9 @@
 //!   ssh-nagle remote                  the far end (sets its stdin raw if it is a tty)
 //!   ssh-nagle proxy HOST PORT [nagle] ssh ProxyCommand; sets TCP_NODELAY unless `nagle` (a control)
 //! Each test sends a first frame (64 bytes or bulk), then 5 ms later a 64-byte frame, and reports
-//! how long after the first frame's last byte the small one arrived. Without Nagle that is at most
-//! the 5 ms; with Nagle it is about a round trip.
+//! how long after the first frame's last byte the small one arrived. After a 64-byte frame that is
+//! about 5 ms without Nagle and about a round trip with it. After bulk data it tells nothing apart:
+//! with Nagle the bulk data's tail waits too, and the small frame arrives with it.
 
 use std::fs::File;
 use std::io::{Read, Write};
