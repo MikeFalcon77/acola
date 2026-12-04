@@ -1,13 +1,13 @@
 # Tasks
 
 Needs native-protocol's M1 (`openspec/reference/project/execution-plan.md`, step S14); group 4
-also needs persistent-mode. Tests run on a Windows 11 machine from the user against builder.
+also needs persistent-mode. Tests run on a Windows 11 machine from the user against a Linux build host over a WAN link.
 
 ## 1. Groundwork and checks
 
 - [ ] 1.1 Windows builds of the `native/` workspace (`x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`), cross-built or built on the Windows machine, with `windows-sys`, `notify` and `gix`; verify that `acola --version` runs on Windows 11; record the method and the crates in design.md
 - [ ] 1.2 On NTFS and on a ReFS Dev Drive, as a standard user: read the USN journal with `FSCTL_READ_UNPRIVILEGED_USN_JOURNAL`; check file-id stability across renames and ReFS's 128-bit ids; check `FileIdExtdDirectoryInfo`; record in design.md W2, W3 and W6
-- [ ] 1.3 Windows' OpenSSH: version, whether `ControlMaster` works, its crypto library; send 64 MiB of random data to builder with each cipher and record the CPU per GB in native-protocol design.md D20; record in W7
+- [ ] 1.3 Windows' OpenSSH: version, whether `ControlMaster` works, its crypto library; send 64 MiB of random data to a Linux build host with each cipher and record the CPU per GB in native-protocol design.md D20; record in W7
 
 ## 2. Platform layer for Windows
 
@@ -19,7 +19,7 @@ also needs persistent-mode. Tests run on a Windows 11 machine from the user agai
 
 ## 3. Gate
 
-- [ ] 3.1 From Windows 11 to builder, on every corpus project (native-protocol task 1.5): the native-protocol smoke suite passes, project-requirements task 1.1's comparison with a run from a Mac shows the same local tree and exit code, and a second unchanged run sends no directory requests for directories the first run used (counter: directory requests); record wall times with and without a Dev Drive in design.md
+- [ ] 3.1 From Windows 11 to a Linux build host over a WAN link, on every corpus project (native-protocol task 1.5): the native-protocol smoke suite passes, project-requirements task 1.1's comparison with a run from a Mac shows the same local tree and exit code, and a second unchanged run sends no directory requests for directories the first run used (counter: directory requests); record wall times with and without a Dev Drive in design.md
 
 ## 4. Persistent mode on Windows
 

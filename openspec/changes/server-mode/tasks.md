@@ -1,11 +1,11 @@
 # Tasks
 
-Starts after persistent-mode. Steps follow design.md, Migration Plan. Gates run now on builder (Linux) from the
-development Mac; group 6 repeats them in other environments and blocks no step.
+Starts after persistent-mode. Steps follow design.md, Migration Plan. Gates run now on a Linux build host
+from an older Intel Mac client (`openspec/config.yaml` maps these kinds to what is available); group 6 repeats them in other environments and blocks no step.
 
 ## 1. Groundwork
 
-- [ ] 1.1 On builder, without changing anything: unprivileged user namespaces, the controllers in `/sys/fs/cgroup/user.slice/user-$UID.slice/user@$UID.service/cgroup.controllers`, the systemd version, lingering, `cgroup.kill`, and AppArmor's user-namespace restriction; verify each is recorded with [v] in design.md Context, and tell the user what is missing, without installing it
+- [ ] 1.1 On each Linux build host at hand, without changing anything: unprivileged user namespaces, the controllers in `/sys/fs/cgroup/user.slice/user-$UID.slice/user@$UID.service/cgroup.controllers`, the systemd version, lingering, `cgroup.kill`, and AppArmor's user-namespace restriction; verify each is recorded with [v] in design.md Context, and tell the user what is missing, without installing it
 
 ## 2. Server core
 
@@ -14,8 +14,8 @@ development Mac; group 6 repeats them in other environments and blocks no step.
 - [ ] 2.3 cgroup tree, per-client and per-build limits, `cgroup.kill` at build end; verify the "Memory limit" and "Double-forked process" scenarios
 - [ ] 2.4 Admission, queue and clients served in turn, queue position on the client; verify the "Fair share" scenario
 - [ ] 2.5 Drain; verify the "Build during a drain" scenario
-- [ ] 2.6 One-shot and persistent sessions of several clients; verify the "Four clients" scenario on builder
-- [ ] 2.7 Scratch stores per client (design.md D10): fscrypt keys per client and tree, added and removed with that tree's sessions; dm-crypt detection in `check`; verify on builder that one client's scratch is ciphertext while only another client has a session, or, where fscrypt is unavailable, that the fallback notice shows
+- [ ] 2.6 One-shot and persistent sessions of several clients; verify the "Four clients" scenario on a Linux build host
+- [ ] 2.7 Scratch stores per client (design.md D10): fscrypt keys per client and tree, added and removed with that tree's sessions; dm-crypt detection in `check`; verify on a Linux build host that one client's scratch is ciphertext while only another client has a session, or, where fscrypt is unavailable, that the fallback notice shows
 
 ## 3. Access
 
@@ -30,7 +30,7 @@ development Mac; group 6 repeats them in other environments and blocks no step.
 ## 5. Gate
 
 - [ ] 5.1 Isolation: run project-requirements tasks 1.1 and 1.2 with two clients on one server, and the security-baseline "Another client of a server" scenario; verify all pass
-- [ ] 5.2 Load: on builder, 4 clients build the corpus at the same time (counter: wall time per build, against one client alone); verify no build fails, the "Fair share" scenario holds under load, and record the table and the chosen default limits in design.md
+- [ ] 5.2 Load: on a Linux build host, 4 clients build the corpus at the same time (counter: wall time per build, against one client alone); verify no build fails, the "Fair share" scenario holds under load, and record the table and the chosen default limits in design.md
 
 ## 6. Later environments (no step waits for these)
 

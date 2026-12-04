@@ -2,7 +2,7 @@
 //! store (tool-integration design.md T3, T4, T10).
 //!
 //! ```toml
-//! host = "builder"
+//! host = "buildhost"
 //! scratch_store = "encrypted"          # disk | encrypted | tmpfs
 //! scratch_store_fallback = "disk"
 //! presets = ["cargo"]                  # replaces detection

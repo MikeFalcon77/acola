@@ -8,7 +8,7 @@ The artifacts the user needs locally SHALL land in the local tree.
 
 #### Scenario: Example projects
 - **WHEN** each example project under `native/examples/` builds with its usual command through
-  acola against builder
+  acola against the build host
 - **THEN** every build succeeds, and its artifacts (a binary, a jar, `dist/`) are in the local
   tree
 
@@ -18,8 +18,8 @@ With acola's shim directory first in PATH, a supported tool SHALL run on the hos
 not. A shim SHALL NOT call itself.
 
 #### Scenario: Remote with the variable
-- **WHEN** `ACOLA_HOST=builder cargo build --release` runs in a Cargo project
-- **THEN** the build runs on builder, and the release binary is in the local `target/release/`
+- **WHEN** `ACOLA_HOST=buildhost cargo build --release` runs in a Cargo project
+- **THEN** the build runs on the build host, and the release binary is in the local `target/release/`
 
 #### Scenario: Local without it
 - **WHEN** `cargo build` runs in the same shell without `ACOLA_HOST`
@@ -32,13 +32,13 @@ builds, unchanged, and SHALL give the same output, exit code and report files as
 local paths in SARIF reports.
 
 #### Scenario: Go checks
-- **WHEN** `ACOLA_HOST=builder golangci-lint run ./...` and `ACOLA_HOST=builder govulncheck ./...`
+- **WHEN** `ACOLA_HOST=buildhost golangci-lint run ./...` and `ACOLA_HOST=buildhost govulncheck ./...`
   run in a Go project with one lint finding and one known vulnerable dependency
 - **THEN** both report the finding with the local file paths and exit non-zero, as they would
   locally
 
 #### Scenario: Scan report
-- **WHEN** `ACOLA_HOST=builder trivy fs --format sarif -o trivy.sarif .` runs in a tree
+- **WHEN** `ACOLA_HOST=buildhost trivy fs --format sarif -o trivy.sarif .` runs in a tree
 - **THEN** `trivy.sarif` is in the local tree, its locations name local paths, and the local
   machine downloaded no vulnerability database
 
@@ -110,7 +110,7 @@ and installs only into a staging root.
 
 #### Scenario: Kernel from a Linux host
 - **WHEN** `tools/build/make.py TARGET=amd64 TARGET_ARCH=amd64 buildkernel` runs through acola
-  against builder in a FreeBSD source tree
+  against the build host in a FreeBSD source tree
 - **THEN** the build succeeds, and the fetched `kernel` file is a FreeBSD amd64 kernel
 
 ### Requirement: Easy start

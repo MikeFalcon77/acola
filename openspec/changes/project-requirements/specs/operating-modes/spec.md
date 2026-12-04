@@ -6,12 +6,12 @@ One-shot SHALL need nothing on the build host beyond ssh access and the agent. T
 SHALL be turned on per host or per tree in the configuration, or per run with `--mode`.
 
 #### Scenario: First use
-- **WHEN** a user with no acola configuration runs `acola builder -- make`
+- **WHEN** a user with no acola configuration runs `acola HOST -- make`
 - **THEN** the build runs one-shot over ssh, with nothing set up beforehand except the agent
 
 #### Scenario: Mode per run
-- **WHEN** persistent mode is configured for builder and the user runs
-  `acola --mode one-shot builder -- make`
+- **WHEN** persistent mode is configured for the build host and the user runs
+  `acola --mode one-shot HOST -- make`
 - **THEN** the build runs one-shot and leaves the persistent session untouched
 
 ### Requirement: Same results in every mode
@@ -30,7 +30,7 @@ not how a user starts it, and the build's output, Ctrl-C and exit codes SHALL be
 one-shot mode.
 
 #### Scenario: Persistent mode with the prototype form
-- **WHEN** persistent mode is on for builder and the user runs `acola builder -- make`
+- **WHEN** persistent mode is on for the build host and the user runs `acola HOST -- make`
 - **THEN** the build runs through the local daemon
 
 #### Scenario: Ctrl-C in cluster mode
@@ -48,5 +48,5 @@ saying so. When the mode was given with `--mode`, acola SHALL exit with an error
 - **THEN** the build runs one-shot and acola prints one line naming the reason
 
 #### Scenario: Mode required
-- **WHEN** the user runs `acola --mode persistent builder -- make` and the daemon cannot start
+- **WHEN** the user runs `acola --mode persistent HOST -- make` and the daemon cannot start
 - **THEN** acola exits with an error before the command starts

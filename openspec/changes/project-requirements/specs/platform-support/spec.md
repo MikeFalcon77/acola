@@ -7,15 +7,15 @@ arm64. Intel Macs SHALL stay supported on the last macOS release that runs on th
 platform SHALL give the same build results.
 
 #### Scenario: Intel Mac
-- **WHEN** acola runs on the development Mac (2020 Intel MacBook) against builder
+- **WHEN** acola runs on an older Intel Mac (2020 MacBook) against the build host
 - **THEN** every command and mode that works from an Apple Silicon Mac works the same
 
 #### Scenario: Linux client
-- **WHEN** acola runs on a Linux arm64 machine against builder
+- **WHEN** acola runs on a Linux arm64 machine against the build host
 - **THEN** the build runs and its outputs land in the local tree
 
 #### Scenario: Windows client
-- **WHEN** acola runs on Windows 11, outside WSL, in a tree on an NTFS volume, against builder
+- **WHEN** acola runs on Windows 11, outside WSL, in a tree on an NTFS volume, against the build host
 - **THEN** the build runs, its outputs land in the local tree, and the local tree matches the one
   a run from a Mac leaves for the same project
 
@@ -47,7 +47,7 @@ missing and the setting or package an administrator would change.
 
 #### Scenario: arm64 host
 - **WHEN** acola runs against a Linux arm64 build host
-- **THEN** the build runs as on builder
+- **THEN** the build runs as on the build host
 
 ### Requirement: Hardware profiles
 Apple Silicon Macs and modern Intel machines SHALL form the modern profile. Older machines, like a
@@ -55,20 +55,20 @@ Apple Silicon Macs and modern Intel machines SHALL form the modern profile. Olde
 benchmark corpus acola SHALL NOT be slower there than the sshfs prototype.
 
 #### Scenario: Older profile against the prototype
-- **WHEN** each corpus project builds from the development Mac to builder, with native acola and
-  with `sshfs/acola` on the same day
+- **WHEN** each corpus project builds from an older Intel Mac client to the build host, with native
+  acola and with `sshfs/acola` on the same day
 - **THEN** native acola's median wall time is at most the prototype's for each project
 
 ### Requirement: Gates in the environment at hand
-A performance gate SHALL run in the environment available when it is reached, which is now the
-development Mac against builder over ssh. Each further environment (modern machines, other
-clients and hosts, a LAN, more cores) SHALL repeat the gate in a task of its own, which SHALL NOT
-block a milestone.
+A performance gate SHALL run in the environment available when it is reached, which is now an
+older Intel Mac client against a Linux build host over a WAN link and ssh. Each further
+environment (modern machines, other clients and hosts, a LAN, more cores) SHALL repeat the gate in
+a task of its own, which SHALL NOT block a milestone.
 
 #### Scenario: Gate reached
 - **WHEN** a milestone's gate is checked and no modern machine is available
-- **THEN** it runs from the development Mac to builder, and a later-environment task stays open
-  for each environment that is still missing
+- **THEN** it runs from an older Intel Mac client to the build host, and a later-environment task
+  stays open for each environment that is still missing
 
 ### Requirement: Defaults follow the machine
 Defaults that depend on the machine, such as the ssh cipher order, the codec and thread counts,
@@ -87,6 +87,6 @@ from the user's home directory, and acola SHALL NOT install system packages. Ser
 modes SHALL need root only for setup that `acola-server check` lists.
 
 #### Scenario: Install the agent
-- **WHEN** `acola --install builder` runs
-- **THEN** the agent is copied under the user's home directory on builder, and nothing outside it
+- **WHEN** `acola --install HOST` runs
+- **THEN** the agent is copied under the user's home directory on the build host, and nothing outside it
   changes

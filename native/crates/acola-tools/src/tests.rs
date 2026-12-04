@@ -345,7 +345,7 @@ fn kernel_and_freebsd_out_of_tree() {
 }
 
 const FULL: &str = r#"
-host = "builder"
+host = "buildhost"
 same_path = true
 scratch_store = "encrypted"
 scratch_store_fallback = "tmpfs"
@@ -372,7 +372,7 @@ packages = ["libssl-dev"]
 #[test]
 fn config_parses() {
     let c = Config::parse(FULL).unwrap();
-    assert_eq!(c.host.as_deref(), Some("builder"));
+    assert_eq!(c.host.as_deref(), Some("buildhost"));
     assert_eq!(c.scratch_store, Some(Store::Encrypted));
     assert_eq!(
         c.scratch[1],

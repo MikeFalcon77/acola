@@ -104,7 +104,7 @@ standby coordinator (a later change).
   daemon keeps the connection open.
 - The client then connects to the server as in server-mode. For ssh, the server's host
   keys come from the coordinator through ssh's `KnownHostsCommand` (OpenSSH 8.5 and later; Apple's
-  ssh is 10.5 [v] `ssh -V` on the development Mac), in addition to the user's own known hosts. It
+  ssh is 10.5 [v] `ssh -V` on an older Intel Mac client), in addition to the user's own known hosts. It
   replaces a `KnownHostsCommand` of the user's own for these connections only.
 - For TLS, the client checks the server's key against the one in the selection reply.
 
@@ -178,4 +178,4 @@ standby coordinator (a later change).
 
 - Ticket lifetime and the fleet list's validity (tasks 2.2 and 3.1).
 - A standby coordinator: shared storage, or registry replication?
-- Which hosts form the test fleet besides builder (task 4.2)?
+- Which hosts form the real test fleet (task 5.1)?

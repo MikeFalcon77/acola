@@ -8,11 +8,11 @@ Numbers marked "est." are estimates to be replaced by measurements.
 This change follows persistent-mode and reuses its session code: a server hosts the same one-shot
 and persistent sessions, for several clients of one user at once.
 
-- [v] builder runs kernel 6.8 (native-protocol design.md Context), which has cgroup v2's
-  `cgroup.kill` (5.14 and later) and FUSE in user namespaces (4.18 and later).
+- [v] The Linux build hosts measured so far run kernels 6.8 and 5.14 (native-protocol design.md
+  Context), which have cgroup v2's `cgroup.kill` (5.14 and later) and FUSE in user namespaces (4.18 and later).
 - [?] Unprivileged user namespaces, the cgroup controllers systemd delegates to user services
   (`cpu`, `memory`, `pids`), lingering for the user, and AppArmor's user-namespace restriction on
-  builder: task 1.1.
+  each Linux build host at hand: task 1.1.
 
 ## Goals / Non-Goals
 
@@ -199,7 +199,7 @@ the specs state what each backend must guarantee. No backend needs root.
 2. Access: ssh bridge and forwarding, client keys, direct TLS.
 3. Limits, queue and drain.
 4. Metrics.
-5. Gate (tasks 5.1 and 5.2) on builder, Linux.
+5. Gate (tasks 5.1 and 5.2) on a Linux build host.
 6. Later environments: FreeBSD and macOS backends (D7), the load gate on a many-core host.
 
 ## Open Questions

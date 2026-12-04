@@ -6,8 +6,8 @@ directory only that user can enter, and SHALL serve only clients with its own ui
 mode, the first `acola` that finds no daemon SHALL start one.
 
 #### Scenario: Started on demand
-- **WHEN** persistent mode is configured for builder, no daemon runs, and two terminals start
-  `acola builder -- make` at the same moment
+- **WHEN** persistent mode is configured for the build host, no daemon runs, and two terminals start
+  `acola HOST -- make` at the same moment
 - **THEN** one daemon starts, and both builds run through it
 
 #### Scenario: Another user
@@ -35,17 +35,17 @@ default host, the first argument SHALL be the host. acola's own commands SHALL b
 `--daemon`, `--status` and `--end`.
 
 #### Scenario: Default host
-- **WHEN** builder is the configured default host and the user runs
+- **WHEN** the build host is the configured default host and the user runs
   `acola cargo test -- --nocapture`
-- **THEN** `cargo test -- --nocapture` runs on builder
+- **THEN** `cargo test -- --nocapture` runs on the build host
 
 #### Scenario: Prototype form
-- **WHEN** no default host is configured and the user runs `acola builder make`
-- **THEN** `make` runs on builder
+- **WHEN** no default host is configured and the user runs `acola HOST make`
+- **THEN** `make` runs on the build host
 
 #### Scenario: A command named status
-- **WHEN** builder is the default host and the user runs `acola status`
-- **THEN** `status` runs on builder
+- **WHEN** the build host is the default host and the user runs `acola status`
+- **THEN** `status` runs on the build host
 
 ### Requirement: Older daemon replaced
 The client and the daemon SHALL exchange versions first. A daemon older than the client SHALL stop

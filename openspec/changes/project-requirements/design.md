@@ -26,12 +26,13 @@ These span every change, so they live in `openspec/reference/project/`, outside 
 
 - Modern: Apple Silicon Macs and modern Intel machines. Their numbers set the class defaults
   when such machines are available.
-- Older: machines like the development Mac, a 2020 Intel MacBook (Core i5-1038NG7: AES-NI, VAES,
+- Older: machines like a 2020 Intel MacBook (Core i5-1038NG7: AES-NI, VAES,
   AVX-512 [v] `sysctl machdep.cpu`, 2026-12-04) whose ssh uses LibreSSL 3.3.6. They are supported:
   every feature works, and on the corpus acola is never slower there than `sshfs/acola`.
 - An older machine is where remote builds help most, so it cannot be an afterthought.
-- Gates run in the environment at hand: now the development Mac against builder over ssh. Each
-  other environment (modern machines, other clients and hosts, a LAN host, a many-core host)
+- Gates run in the environment at hand: now an older Intel Mac client against a Linux build host
+  over a WAN link and ssh. Each other environment (modern machines, other clients and hosts, a
+  LAN host, a many-core host)
   repeats them in a later-environment task, which blocks no milestone (execution plan).
 - Client operating systems: macOS, Linux and Windows. Build hosts: Unix with FUSE, Linux first,
   then FreeBSD and macOS (native-protocol D23). The local side
@@ -69,7 +70,7 @@ without root) and windows-client.
 ### P3. Transports and access
 
 - ssh first: the user's own ssh configuration (keys, agent, ProxyJump, Keychain) applies, and
-  hosts that accept only ssh, like builder, work in every mode.
+  hosts that accept only ssh work in every mode.
 - Ways in, by mode: ssh stdio; a persistent ssh connection with reattach; ssh forwarding of a
   server's Unix socket; direct TCP with TLS; plain TCP in trusted mode; QUIC if measurements call
   for it (native-protocol task 9.4).
@@ -86,7 +87,7 @@ without root) and windows-client.
   only the client holds; content the host did not write is never kept. RAM can reach disk
   through swap, so hosts should have encrypted swap, swap in RAM (zram) or none. The agent reads
   `/proc/swaps` and `/sys/block/*/dm/uuid` (a `CRYPT-` prefix means dm-crypt), and acola warns
-  once per host about other swap ([?] builder's swap, task 1.2). Scratch can be encrypted at rest
+  once per host about other swap ([?] the swap of the Linux build hosts at hand, task 1.2). Scratch can be encrypted at rest
   with a key from the client, or kept in tmpfs (tool-integration T10).
 - The host's root: trusted. Root can read a running build's memory, files and keys, whatever the
   store. Builds that must be hidden from the host's operator need a confidential VM (AMD SEV-SNP,
@@ -130,8 +131,8 @@ without root) and windows-client.
 - [Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor by default
   (`kernel.apparmor_restrict_unprivileged_userns`) [?] task 1.5] → an administrator adds an
   AppArmor profile that allows `userns` for the agent; acola's error names the sysctl and the
-  profile. builder (Ubuntu 22.04) does not have the restriction [?] task 1.5.
+  profile. Ubuntu 22.04 does not have the restriction [?] task 1.5.
 
 ## Open Questions
 
-- Does builder swap, and is its swap encrypted? (task 1.2)
+- Do the Linux build hosts at hand swap, and is their swap encrypted? (task 1.2)

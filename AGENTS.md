@@ -11,7 +11,8 @@ acola runs a build on a remote Unix host with FUSE against the source tree on th
 
 ## Public repository
 
-- The repository is public. Never commit private names: hosts other than the alias `builder`, usernames, home paths, keys, company or customer names. A second host is called "the many-core test host".
+- The repository is public. Never commit private names: host names, usernames, home paths, keys, company or customer names.
+- Hosts and machines are never named in the repo. Specs, designs and tasks say the client, the build host and the agent, and name the kind of environment a task needs; only `openspec/config.yaml`'s context maps those kinds to the environments available now.
 - Push only at milestones, after checking the commits for private names.
 
 ## Git

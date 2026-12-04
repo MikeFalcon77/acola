@@ -1,7 +1,7 @@
 # Tasks
 
 Starts after server-mode. Steps follow design.md, Migration Plan. Gates run now with what
-there is: builder and the development Mac; group 5 repeats them on a real fleet and blocks no step.
+there is: a Linux build host and an older Intel Mac client (`openspec/config.yaml` maps these kinds to what is available); group 5 repeats them on a real fleet and blocks no step.
 
 ## 1. Coordinator and registration
 
@@ -23,8 +23,8 @@ there is: builder and the development Mac; group 5 repeats them on a real fleet 
 ## 4. Metrics and gate
 
 - [ ] 4.1 Coordinator metrics and health (design.md D8) and the servers' coordinator metrics; verify `promtool check metrics`, and project-requirements task 1.3 for the coordinator
-- [ ] 4.2 Gate on a test fleet of two servers on builder (both under the user's account, with their own directories and ports) and the simulated fleet of task 2.1, with two clients building the corpus: verify project-requirements task 1.1 across the fleet, that at least 95% of second builds of a tree run on the server with its warm session, and that selection adds at most one round trip to the coordinator to a build's start (counter: time from acola's start to RUN); record the results in design.md
+- [ ] 4.2 Gate on a test fleet of two servers on one Linux build host (both under the user's account, with their own directories and ports) and the simulated fleet of task 2.1, with two clients building the corpus: verify project-requirements task 1.1 across the fleet, that at least 95% of second builds of a tree run on the server with its warm session, and that selection adds at most one round trip to the coordinator to a build's start (counter: time from acola's start to RUN); record the results in design.md
 
 ## 5. Later environments (no step waits for these)
 
-- [ ] 5.1 Gate on a real fleet: builder and two more hosts chosen with the user, one of them FreeBSD or macOS once those backends exist; verify task 4.2's checks across the fleet, and that a build asking for `linux` never lands on another system
+- [ ] 5.1 Gate on a real fleet: three build hosts or more chosen with the user, one of them FreeBSD or macOS once those backends exist; verify task 4.2's checks across the fleet, and that a build asking for `linux` never lands on another system

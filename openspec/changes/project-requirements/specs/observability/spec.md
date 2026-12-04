@@ -6,7 +6,7 @@ daemon, the server and the session that served the build, whether the session wa
 time the build waited in a queue.
 
 #### Scenario: Build through the daemon
-- **WHEN** `acola --stats builder -- make` runs through a warm persistent session
+- **WHEN** `acola --stats HOST -- make` runs through a warm persistent session
 - **THEN** the statistics say the session was warm, and show the bytes that the warm session did
   not need to send
 

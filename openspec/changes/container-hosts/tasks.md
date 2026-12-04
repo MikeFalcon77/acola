@@ -9,7 +9,7 @@ build-environments' E1.
 
 ## 2. Docker and Podman
 
-- [ ] 2.1 FUSE in containers (design.md C5): the agent mounts inside rootful Docker (Docker Desktop on the development Mac) and rootless Podman (a Linux host); record the flags each needs in C5 with [v]
+- [ ] 2.1 FUSE in containers (design.md C5): the agent mounts inside rootful Docker (Docker Desktop on a Mac client) and rootless Podman (a Linux host); record the flags each needs in C5 with [v]
 - [ ] 2.2 Docker/Podman presets: naming and labels, the agent as main process with `--exit-idle` from the volume, exec stream as the connect command, idle exit (C2), `acola --gc`, `acola warm`; verify the "First build with Docker", "Warm builder" and "Idle builder" scenarios, and record start times in C2
 - [ ] 2.3 The volume as the agent's home (C6); verify the "Incremental build after a restart" scenario
 
@@ -23,4 +23,4 @@ build-environments' E1.
 ## 4. Environments and gate
 
 - [ ] 4.1 `[env]` images and installs into the volume's store (C7); verify a second builder installs nothing
-- [ ] 4.2 Gate: the smoke suite through Docker on the development Mac, rootless Podman on a Linux host, and the cluster; verify all pass, and `native/README.md` shows the three host entries
+- [ ] 4.2 Gate: the smoke suite through Docker on a Mac client, rootless Podman on a Linux host, and the cluster; verify all pass, and `native/README.md` shows the three host entries

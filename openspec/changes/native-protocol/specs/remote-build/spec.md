@@ -6,7 +6,7 @@ as its working tree, over ssh to HOST or over a direct connection (tree-transpor
 copying the tree to the build host's disk. acola SHALL exit with CMD's exit code.
 
 #### Scenario: Output appears locally
-- **WHEN** `acola builder -- make` builds `hello` from `hello.c`
+- **WHEN** `acola HOST -- make` builds `hello` from `hello.c`
 - **THEN** `hello` is in the local tree when acola exits, and acola exits 0
 
 #### Scenario: Failing command
@@ -79,16 +79,16 @@ it at the same path on the build host in every session. A tree moved within its 
 its id, and two different trees SHALL NOT share state on a host, even at the same path.
 
 #### Scenario: Moved tree
-- **WHEN** a tree that built on builder is renamed locally, and the same build runs again
-- **THEN** the build's scratch outputs are up to date, and the mount path on builder is unchanged
+- **WHEN** a tree that built on the build host is renamed locally, and the same build runs again
+- **THEN** the build's scratch outputs are up to date, and the mount path on the build host is unchanged
 
 #### Scenario: Same path on two machines
-- **WHEN** two client machines build different trees at the same local path on builder
+- **WHEN** two client machines build different trees at the same local path on the build host
 - **THEN** neither sees the other's scratch directories, caches or kept outputs
 
 #### Scenario: Build from a subdirectory
 - **WHEN** a build starts in `src/lib` of a git work tree that built before from its top
-- **THEN** it runs in `src/lib` of the same tree on builder, with that tree's scratch directories
+- **THEN** it runs in `src/lib` of the same tree on the build host, with that tree's scratch directories
 
 ### Requirement: The build ends with the client
 When acola is interrupted, or its connection to the build host is lost, every process of the
@@ -120,5 +120,5 @@ With `--stats`, acola SHALL print at exit:
 - the round-trip time and rate.
 
 #### Scenario: Statistics after a build
-- **WHEN** `acola --stats builder -- make` finishes
+- **WHEN** `acola --stats HOST -- make` finishes
 - **THEN** the statistics above are printed after the build's own output

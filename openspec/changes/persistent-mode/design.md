@@ -7,7 +7,8 @@ Numbers marked "est." are estimates to be replaced by measurements.
 
 This change follows native-protocol (M1–M6) and reuses its protocol, link and agent.
 
-One-shot costs per build, on builder (native-protocol design.md Context):
+One-shot costs per build over a WAN link, measured on a 2-CPU build host at 121 ms (native-protocol
+design.md Context):
 
 - [v] New ssh session over the kept master: median ≈ 275 ms; new connection after the 10-minute
   persist period: 1.8 s.
@@ -28,7 +29,7 @@ several clients from one server (server-mode).
 
 ## What persistent mode saves
 
-| Cost in one-shot mode | In persistent mode | Size on builder |
+| Cost in one-shot mode | In persistent mode | Size over a WAN link (121 ms, ~6 MB/s) |
 |---|---|---|
 | An ssh session per build | none: RUN on the open connection | 275 ms per build, 1.8 s after 10 idle minutes [v] |
 | Agent start, namespaces, mount, first flight | none | ≥ 121 ms per build [?] task 1.1 |
@@ -64,7 +65,7 @@ side; and tool daemons that may miss changes (D3).
   a connection drops [?] task 1.3.
 - Where logind kills a user's processes at logout (`KillUserProcesses=yes`), sessions die with the
   connection; acola then says so and falls back to one-shot. Turning on linger is the host
-  administrator's choice [?] builder's setting, task 1.3.
+  administrator's choice [?] a Linux build host's setting, task 1.3.
 
 ### D2. Sessions and builds
 
@@ -119,7 +120,7 @@ side; and tool daemons that may miss changes (D3).
   bytes. It hashes a file only when it reads it to send it.
 - Limits: RAM per agent, min(25% of the host's RAM, 4 GiB) by default (est., task 3.6), least
   recently used content dropped first. The agent also drops content when `/proc/pressure/memory`
-  shows pressure [?] PSI enabled on builder, task 1.3.
+  shows pressure [?] PSI enabled on a Linux build host, task 1.3.
 - On hosts other than Linux, namespaces are replaced as in native-protocol D23: the mount is
   visible to the user's processes, kept processes are found by the agent's reaper or process
   group, and memory pressure comes from that system's counters.
@@ -141,12 +142,12 @@ side; and tool daemons that may miss changes (D3).
 
 | Method | How | When |
 |---|---|---|
-| Persistent ssh connection (default) | the daemon keeps native-protocol's ssh master and a session running `acola-agent --attach`, which hands its stdin/stdout to the agent (SCM_RIGHTS, as lanes do) | works wherever one-shot works, builder included |
+| Persistent ssh connection (default) | the daemon keeps native-protocol's ssh master and a session running `acola-agent --attach`, which hands its stdin/stdout to the agent (SCM_RIGHTS, as lanes do) | works wherever one-shot works, hosts that open only port 22 included |
 | ssh forwarding | `ssh -N -o ExitOnForwardFailure=yes -L <local socket>:~/.acola/run/agent.sock`; the agent runs detached or as a systemd user unit | the agent should outlive acola's ssh sessions; each new connection is a new channel, no new ssh session |
 | Direct socket | native-protocol D16–D19, no ssh: the persistent agent is the listener, with the keys added once (native-protocol D17) | a reconnect after a network change costs one TCP and TLS handshake |
 
-- ssh forwarding needs `AllowStreamLocalForwarding`, on by default in OpenSSH [?] builder, task
-  1.3.
+- ssh forwarding needs `AllowStreamLocalForwarding`, on by default in OpenSSH [?] a Linux build
+  host, task 1.3.
 - The same methods reach a server (server-mode).
 
 ### D7. One connection per host
@@ -216,9 +217,9 @@ side; and tool daemons that may miss changes (D3).
 - [A build reads a file saved just before it started, but the event is still on its way] → the
   flush at RUN (D3); task 2.4 runs 1000 such builds.
 - [Tool daemons miss changes in the mount] → kept processes are off by default; task 1.2.
-- [Memory held on a small host (builder: 7 GiB)] → D4's limit, pressure-driven dropping, idle end.
+- [Memory held on a small host (a 2-CPU build host: 7 GiB)] → D4's limit, pressure-driven dropping, idle end.
 - [logind removes the runtime directory or kills processes at logout] → the socket lives under
-  `~/.acola/run/`; task 1.3 checks builder.
+  `~/.acola/run/`; task 1.3 checks a Linux build host.
 - [Version skew between client, daemon and agent] → a version check at each hop; an older daemon is
   replaced when the client starts, an older agent when it holds no session.
 - [Daemon crash] → sessions linger on the host, and the restarted daemon reattaches from its state

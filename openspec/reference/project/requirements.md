@@ -25,7 +25,7 @@ MacBook included, and teams that share build hosts.
 | R2 | No copy of the tree at rest on build hosts | security-baseline, remote-tree-view | native-protocol, persistent-mode |
 | R3 | Only the build sees the tree (on other hosts than Linux: only the build's user); no root in one-shot and persistent modes | security-baseline, remote-build | native-protocol |
 | R4 | Clients: macOS (Apple Silicon, Intel), Linux and Windows 10/11 (x86-64, arm64); build hosts: Unix with FUSE, Linux (x86-64, arm64) first, then FreeBSD and macOS, with no Linux-only feature required | platform-support, windows-client | native-protocol, windows-client, project-requirements task 1.5 |
-| R5 | Older machines are supported and never slower than the prototype; gates run in the environment at hand (now the development Mac against builder), and each further environment repeats them later without blocking | platform-support | native-protocol tasks 5.9 and 11.x, project-requirements task 1.4 |
+| R5 | Older machines are supported and never slower than the prototype; gates run in the environment at hand (now an older Intel Mac client against a Linux build host over a WAN link), and each further environment repeats them later without blocking | platform-support | native-protocol tasks 5.9 and 11.x, project-requirements task 1.4 |
 | R6 | ssh first, with the user's own ssh configuration; the cheapest cipher by default | tree-transport | native-protocol |
 | R7 | The build starts at once, demand goes first, parallel builds scale, results are local before exit | remote-build, tree-transport, remote-tree-view, result-writeback | native-protocol |
 | R8 | Modes: one-shot (default), persistent, server, cluster | operating-modes | persistent-mode, server-mode, cluster-mode |
@@ -78,7 +78,7 @@ Each gives up at least one of these. The table merges the research done for this
 Analysis:
 
 - acola's place: the whole build, any toolchain, the tree read on demand and never stored. The
-  prototype already works; its cost is latency (133 ms per lookup of a new name on builder [v]
+  prototype already works; its cost is latency (133 ms per lookup of a new name over a 121 ms WAN link [v]
   native-protocol design.md Context), which `native-protocol` removes with whole-directory replies,
   caching and prediction.
 - Closest ideas:

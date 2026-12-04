@@ -6,7 +6,7 @@ connection; its outputs come back into your tree before `acola` exits with the b
 
 ```sh
 cd my-project
-acola builder -- make          # or cargo build, mvn package, npm run build, ./build.sh …
+acola buildhost -- make        # or cargo build, mvn package, npm run build, ./build.sh …
 ```
 
 ## Status
@@ -34,7 +34,7 @@ Native version (designed):
 - **Prediction**: metadata and files the build will read are pushed ahead, from traces of earlier
   runs and from what changed locally.
 - **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (C#, F#) and Python
-  projects build without changes; Meson, Zig, SwiftPM, sbt and Mix follow. With acola's shims on PATH, `ACOLA_HOST=builder cargo build` builds remotely and plain
+  projects build without changes; Meson, Zig, SwiftPM, sbt and Mix follow. With acola's shims on PATH, `ACOLA_HOST=buildhost cargo build` builds remotely and plain
   `cargo build` locally, as `CC=distcc` switches distcc. Presets keep bulky outputs (`target/`,
   `node_modules/`) on the host and bring artifacts back.
 - **Checks and scans**: linters, type checkers and security scanners (golangci-lint, govulncheck,

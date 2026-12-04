@@ -21,4 +21,4 @@ One small project per tool preset (openspec change tool-integration, design.md T
 | `python/` | Python and Cargo (a Rust extension through maturin and PyO3) | `uv build --wheel` |
 
 The Rust examples declare their own `[workspace]`, so they are not members of `native/`.
-None has been built on a test host yet (task 1.1). `sshfs/examples/` belongs to the prototype.
+None has been built on a build host yet (task 1.1). `sshfs/examples/` belongs to the prototype.

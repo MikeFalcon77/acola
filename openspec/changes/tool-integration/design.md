@@ -130,15 +130,15 @@ setting `scratch_store` per host or tree picks the store:
   (persistent-mode D9), so an edit-build loop keeps the scratch cache warm. File
   contents and names are then ciphertext on disk. It needs the file system's `encrypt` feature,
   which root turns on once (`tune2fs -O encrypt`); `acola --explain` names that step when it is
-  missing. XFS and btrfs have no fscrypt [?] task 5.4 (builder has only ext4 mounted).
-- [v] builder, 2026-12-04, read-only (task 1.3): the root file system, which holds `/home` and
+  missing. XFS and btrfs have no fscrypt [?] task 5.4 (the 2-CPU host below has only ext4 mounted).
+- [v] A 2-CPU Ubuntu 22.04 build host (kernel 6.8), 2026-12-04, read-only (task 1.3): the root file system, which holds `/home` and
   `/tmp`, is ext4 (`findmnt`); the kernel (Ubuntu 22.04's 6.8,
   `CONFIG_FS_ENCRYPTION=y`) supports fscrypt (`/sys/fs/ext4/features/encryption` reads
   `supported`), but the file system's `encrypt` feature is off: `FS_IOC_GET_ENCRYPTION_POLICY_EX`
   on a new directory and `FS_IOC_ADD_ENCRYPTION_KEY` with a v2 key both fail with `EOPNOTSUPP`,
   which ext4 returns only without the feature; the key was not added. Mount options do not show
   the feature, and `tune2fs -l` is not readable (the device is `root:disk 0660`). So the user
-  cannot add a v2 key on builder and `encrypted` falls back. To turn it on, root runs
+  cannot add a v2 key on that host and `encrypted` falls back. To turn it on, root runs
   `tune2fs -O encrypt <device>` once; the cost against plain scratch is measured then.
 - On macOS hosts, `encrypted` is an encrypted sparse disk image (`hdiutil create -encryption`,
   attached by the user without root) with the key passed on standard input. On FreeBSD, a ZFS
@@ -172,7 +172,7 @@ setting `scratch_store` per host or tree picks the store:
   parents on a tmpfs, and pivots into it, all inside the build's user and mount namespaces.
   Debug information and error messages then name local paths. A local path that collides with a
   host directory (`/usr/...`) is refused.
-- [v] builder, 2026-12-04 (task 1.2): works without root. As the unprivileged host user,
+- [v] A 2-CPU Ubuntu 22.04 build host (kernel 6.8), 2026-12-04 (task 1.2): works without root. As the unprivileged host user,
   `unshare -Urm` (no sudo; `kernel.apparmor_restrict_unprivileged_userns = 0`), then: a tmpfs
   mounted on a directory under `/tmp`; for each top-level entry of `/`, a directory with
   `mount --rbind` (`/proc`, `/sys`, `/dev`, `/root` and `/lost+found` included) or the same
@@ -215,8 +215,8 @@ setting `scratch_store` per host or tree picks the store:
 ### T8. Examples
 
 - `native/examples/<tool>/` holds a small project per preset and per cross target, each with the
-  one command that builds it. They are the integration tests: CI runs every example against the
-  test host.
+  one command that builds it. They are the integration tests: CI runs every example against a
+  Linux build host.
 
 ### T9. Checks and scans
 

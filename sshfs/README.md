@@ -5,7 +5,7 @@ without copying the tree there. Outputs land back in the local tree.
 
 ```sh
 cd my-project
-acola builder -- make            # or: cargo build, mvn package, ./build.sh …
+acola buildhost -- make          # or: cargo build, mvn package, ./build.sh …
 ```
 
 ## How it works
@@ -42,7 +42,7 @@ Build host (Linux):
 - util-linux `unshare`, `mountpoint`.
 
 ```sh
-acola --install builder          # copies acola-agent to ~/.acola/bin/
+acola --install buildhost        # copies acola-agent to ~/.acola/bin/
 ```
 
 Optional `~/.acola/env` on the build host is sourced before the build, for
@@ -74,7 +74,7 @@ created locally as the mount point.
 ## Examples and tests
 
 `examples/` holds C, Go, Rust and Java projects; the Rust and Java ones run
-their `build.sh` (`acola builder ./build.sh`). `tests/smoke.sh HOST` runs
+their `build.sh` (`acola buildhost ./build.sh`). `tests/smoke.sh HOST` runs
 the checks: write-back, exit code, stdout isolation, namespace isolation,
 read-only mode, scratch dirs and incremental builds, Go build, Ctrl-C and
 connection-drop cleanup.

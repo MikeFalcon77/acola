@@ -87,7 +87,7 @@ the remote sees NodeRefs, UTF-8 names and POSIX attributes from every client.
 - acola uses Windows' OpenSSH client (`System32\OpenSSH\ssh.exe`), or the `ssh` the user's
   configuration names.
 - Windows' OpenSSH has no connection multiplexing (`ControlMaster`) [?] task 1.3. Each one-shot run
-  then opens a new connection (1.8 s to builder, against ≈ 275 ms over a master [v]
+  then opens a new connection (1.8 s to a 2-CPU build host at 121 ms, against ≈ 275 ms over a master [v]
   native-protocol design.md Context), and lanes over ssh are separate connections. Persistent mode
   and direct sockets (native-protocol D17) avoid this, and acola suggests them once on Windows.
 - Ciphers: Windows' OpenSSH is its own row in native-protocol's cipher table (D20) [?] task 1.3.

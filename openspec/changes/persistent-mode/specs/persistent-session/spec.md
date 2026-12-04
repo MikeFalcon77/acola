@@ -15,7 +15,7 @@ In a warm session, a build SHALL start without any round trip beyond the one tha
 start.
 
 #### Scenario: Trivial command
-- **WHEN** `acola true` runs in a warm session on builder
+- **WHEN** `acola true` runs in a warm session on the build host
 - **THEN** it finishes within one round trip plus 100 ms
 
 ### Requirement: Builds see every earlier change
@@ -100,7 +100,7 @@ forwarding of the remote agent's Unix socket when configured, and over direct co
 native-protocol's transport rules.
 
 #### Scenario: ssh forwarding
-- **WHEN** builder is configured for ssh forwarding and the agent runs there detached
+- **WHEN** the build host is configured for ssh forwarding and the agent runs there detached
 - **THEN** builds run through a forwarded Unix socket and open no ssh session of their own
 
 #### Scenario: Direct reconnect

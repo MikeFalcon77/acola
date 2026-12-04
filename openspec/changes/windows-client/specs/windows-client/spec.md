@@ -6,8 +6,8 @@ x86-64 and arm64, against trees on NTFS and ReFS volumes, with Windows' OpenSSH 
 WSL or administrator rights. A build SHALL give the same results as from a Mac.
 
 #### Scenario: Build from Windows
-- **WHEN** `acola builder -- make` runs on Windows 11 in a tree on an NTFS volume
-- **THEN** the build runs on builder, its outputs land in the local tree, and acola exits with
+- **WHEN** `acola HOST -- make` runs on Windows 11 in a tree on an NTFS volume
+- **THEN** the build runs on the build host, its outputs land in the local tree, and acola exits with
   the build's exit code
 
 #### Scenario: No administrator rights

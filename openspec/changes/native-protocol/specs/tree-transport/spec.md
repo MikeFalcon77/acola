@@ -11,7 +11,7 @@ within the connect timeout, and ssh otherwise.
 - **THEN** all traffic uses the ssh session
 
 #### Scenario: No listener configured
-- **WHEN** `--transport auto` is used with a host that has no listener configured, like builder
+- **WHEN** `--transport auto` is used with a host that has no listener configured
   today
 - **THEN** the build runs over ssh and starts as fast as with `--transport ssh`
 
@@ -73,12 +73,12 @@ instructions, ChaCha20-Poly1305 SHALL come first. The statistics SHALL name the 
 the CPU per GB that ssh and sshd spend.
 
 #### Scenario: OpenSSL-based ssh with AES instructions
-- **WHEN** acola runs against builder on a modern Intel machine whose ssh uses OpenSSL 3
+- **WHEN** acola runs against the build host on a modern Intel machine whose ssh uses OpenSSL 3
 - **THEN** the session uses `aes128-gcm@openssh.com`, and `--stats` names it
 
 #### Scenario: Apple's ssh on an older Intel Mac
-- **WHEN** acola runs against builder from the development Mac, whose ssh is Apple's OpenSSH with
-  LibreSSL 3.3.6
+- **WHEN** acola runs against the build host from an older Intel Mac whose ssh is Apple's OpenSSH
+  with LibreSSL 3.3.6
 - **THEN** the session uses `aes128-gcm@openssh.com`
 
 #### Scenario: Restricted configuration
@@ -144,7 +144,7 @@ The sender SHALL limit unacknowledged bulk bytes to about twice the measured ban
 product, and SHALL still fill the link when there is bulk to send.
 
 #### Scenario: Saturating push
-- **WHEN** predicted data is pushed to builder for 30 seconds
+- **WHEN** predicted data is pushed to the build host for 30 seconds
 - **THEN** the measured round-trip time stays within 1.2 times the idle round-trip time, and the
   push rate is at least 90% of the single-stream ssh rate measured the same day
 
@@ -153,7 +153,7 @@ A frame SHALL be compressed only when compression shortens its delivery, and sen
 otherwise. acola SHALL turn off ssh's own compression for its sessions.
 
 #### Scenario: Source text over a slow link
-- **WHEN** a tree of C, Rust, Java and TypeScript sources is read by a build on builder
+- **WHEN** a tree of C, Rust, Java and TypeScript sources is read by a build on the build host
 - **THEN** the bytes on the wire are at most half the bytes of file content delivered
 
 #### Scenario: Link faster than the codec
@@ -199,8 +199,8 @@ line.
 
 #### Scenario: Custom ssh command
 - **WHEN** acola runs with `--ssh "ssh -F build_config"`, where `build_config` is the only file
-  that names builder's address and key
-- **THEN** the build runs on builder, and the ssh process's arguments include `-F build_config`
+  that names the build host's address and key
+- **THEN** the build runs on the build host, and the ssh process's arguments include `-F build_config`
   and acola's master socket and cipher options
 
 #### Scenario: Precedence
@@ -220,7 +220,7 @@ to a listener reached through a port forward, and SHALL still check the listener
 after the persist period.
 
 #### Scenario: Forwarded port
-- **WHEN** `ssh -L 7700:127.0.0.1:7700 builder` runs, the listener on builder binds
+- **WHEN** `ssh -L 7700:127.0.0.1:7700 HOST` runs, the listener on the build host binds
   127.0.0.1:7700, and the host's `address` is `127.0.0.1:7700`
 - **THEN** `acola --transport tcp` builds through the forward with the listener's key checked
 

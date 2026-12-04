@@ -3,7 +3,7 @@
 ## Why
 
 The sshfs prototype (`sshfs/`) builds remotely against the local tree, but every first access
-costs round trips, and SFTP can only answer requests. On builder (121 ms round trip) a lookup
+costs round trips, and SFTP can only answer requests. Over a 121 ms WAN link a lookup
 costs 133 ms, a missing name 133 ms every time, and open plus read of a small file about 220 ms.
 A build that touches thousands of files spends most of its time waiting. With a protocol of our
 own the local side can push what the build will need, the remote can answer most metadata
@@ -27,7 +27,7 @@ itself, and demand traffic never waits behind bulk.
 - ssh stays the first priority: the default transport, and the first four milestones make it
   fast. acola puts the cheapest cipher first instead of OpenSSH's fixed order, from measurements
   per ssh crypto library and CPU class: modern Apple Silicon and Intel machines, and older Intel
-  machines like the development Mac.
+  Macs.
 - Direct transports without ssh: the build host runs acola's listener, and both ends check each
   other's keys, added once ("gen key, add by key"). TCP with TLS, and plain TCP in an explicit
   trusted mode. A LAN profile cuts per-message costs: no thread hand-offs on the reply path, larger
@@ -70,9 +70,9 @@ None: the project has no specs yet.
 - Build host: Unix with FUSE: Linux with unprivileged user namespaces now, FreeBSD and macOS
   later through a remote platform layer. New files under `~/.acola/work/<tree id>/`: per-tree
   encrypted metadata caches and kept outputs, scratch directories, per-session staging. No root.
-- Local machine: gates run now from the development Mac; modern Apple Silicon Macs and modern
+- Client: gates run now from an older Intel Mac client; modern Apple Silicon Macs and modern
   Intel machines repeat them later;
-  older machines like the development Mac (2020 Intel MacBook) are supported and never slower than
+  older machines like a 2020 Intel MacBook are supported and never slower than
   `sshfs/` (project-requirements); macOS and Linux in this change, Windows in `windows-client`,
   all through one platform layer. Linux has no persistent change journal, so its cache validation
   costs a bulk check. Traces of earlier runs are
@@ -80,5 +80,5 @@ None: the project has no specs yet.
 - ssh: acola keeps its own master socket, disables ssh compression and puts the fastest cipher
   first for its sessions; ciphers the user's ssh configuration excludes stay excluded.
 - Network: direct transports need one inbound port and acola's listener (a systemd user unit) on
-  the build host; builder accepts only ssh today, so there they stay off until a port is opened.
+  the build host; on a host that accepts only ssh they stay off until a port is opened.
   Trusted mode sends the tree and outputs unencrypted, by explicit choice only.

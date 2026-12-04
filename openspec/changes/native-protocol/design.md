@@ -5,13 +5,16 @@ Numbers marked "est." are estimates to be replaced by measurements.
 
 ## Context
 
-The development Mac is a 2020 Intel MacBook (Core i5-1038NG7), an older machine. Performance
+The client measured so far is an older Intel Mac (2020 MacBook, Core i5-1038NG7; "the Intel Mac
+client" below). Performance
 targets come from modern machines (Apple Silicon Macs, modern Intel machines); older machines are
 supported, and acola must never be slower on them than the prototype (project-requirements P1).
-The development Mac's link measurements describe the network path; its CPU numbers describe the
-older profile.
+Its link measurements describe the network path; its CPU numbers describe the older profile.
+Build hosts measured so far: a 2-CPU Ubuntu 22.04 build host (kernel 6.8, a WAN link at 121 ms
+and ~6 MB/s; "the 2-CPU host" below) and a many-core RHEL CoreOS 9 build host (kernel 5.14,
+2 × 24 cores, 2 NUMA nodes, ~110 ms; "the many-core host" below).
 
-Prototype `sshfs/` on builder (2026-12-04, timed through `sshfs/acola`):
+Prototype `sshfs/` on the 2-CPU host (2026-12-04, timed through `sshfs/acola`):
 
 - [v] A lookup of a name not seen yet costs 133 ms, one after another: 50 `stat` take 6.6–6.9 s.
 - [v] Listing a directory caches its existing entries (50 `stat` after `ls -la`: 60 ms), but not
@@ -22,34 +25,34 @@ Prototype `sshfs/` on builder (2026-12-04, timed through `sshfs/acola`):
 - [v] `sshfs` 3.7.1 does not exit when the client disconnects; the prototype kills the PID
   namespace when sshd goes away.
 
-Link Mac → builder (2026-12-04):
+Link from the Intel Mac client to the 2-CPU host (2026-12-04):
 
-- [v] Round trip 121 ms: median of 20 one-byte echoes through `ssh -T builder cat` (ICMP is
+- [v] Round trip 121 ms: median of 20 one-byte echoes through `ssh -T HOST cat` (ICMP is
   blocked).
-- [v] 5.7 MB/s builder → Mac, 6.2 MB/s Mac → builder: 64 MiB of random data, `Compression=no`.
+- [v] 5.7 MB/s host → client, 6.2 MB/s client → host: 64 MiB of random data, `Compression=no`.
   Bandwidth-delay product (BDP) ≈ 0.7 MB.
 - [v] 4 channels on one connection: 5.1 / 7.5 MB/s (down / up); 4 connections: 6.6 / 4.7 MB/s.
   The path is the limit, not a single stream.
 - [v] New connection: 1.8 s. New session over an existing master: 262–480 ms, median ≈ 275 ms.
-- [v] `ssh -G builder`: `Compression yes`, no ControlMaster.
-- [v] builder: Ubuntu 22.04, kernel 6.8.0-1053-aws, 2 vCPUs (Xeon Platinum 8259CL: AES-NI,
-  PCLMULQDQ, AVX-512F, no VAES), 7 GiB RAM, OpenSSH_8.9p1 with OpenSSL 3.0.2. Development
-  Mac: macOS (Darwin 25.6), Intel Core i5-1038NG7 (AES-NI), `/usr/bin/ssh` OpenSSH_10.5p1 with
+- [v] `ssh -G HOST`: `Compression yes`, no ControlMaster.
+- [v] The host: Ubuntu 22.04, kernel 6.8.0-1053-aws, 2 vCPUs (Xeon Platinum 8259CL: AES-NI,
+  PCLMULQDQ, AVX-512F, no VAES), 7 GiB RAM, OpenSSH_8.9p1 with OpenSSL 3.0.2. The
+  client: macOS (Darwin 25.6), Intel Core i5-1038NG7 (AES-NI), `/usr/bin/ssh` OpenSSH_10.5p1 with
   LibreSSL 3.3.6.
-- [v] TCP and UDP to a high port (47699) on builder time out from the Mac: only ssh gets through
+- [v] TCP and UDP to a high port (47699) on the host time out from the client: only ssh gets through
   (2026-12-04; security group or host firewall [?]).
-- [v] During a 64 MB transfer over ssh, builder resent 2.9% of the bytes (1.27 MB of 44 MB,
+- [v] During a 64 MB transfer over ssh, the host resent 2.9% of the bytes (1.27 MB of 44 MB,
   `ss -tin`), and its congestion window was 40 segments (≈ 58 KB) when sampled. Congestion control
   is cubic; BBR is not loaded (`tcp_available_congestion_control`: reno cubic). The path drops
   packets near its ~6 MB/s limit.
-- [v] ssh to builder negotiates `chacha20-poly1305@openssh.com`, first in the effective `Ciphers`
+- [v] ssh to the host negotiates `chacha20-poly1305@openssh.com`, first in the effective `Ciphers`
   list, and `sntrup761x25519-sha512@openssh.com` for key exchange (`ssh -v`).
-- [v] CPU to send 64 MiB of random data to builder over ssh (`Compression=no`, handshake
-  subtracted): the development Mac's ssh used 0.76 s of user time with ChaCha20-Poly1305, 0.17 s
-  with AES-128-GCM and 0.20 s with AES-256-GCM (system time 0.27–0.46 s in all three). builder's
+- [v] CPU to send 64 MiB of random data to the host over ssh (`Compression=no`, handshake
+  subtracted): the client's ssh used 0.76 s of user time with ChaCha20-Poly1305, 0.17 s
+  with AES-128-GCM and 0.20 s with AES-256-GCM (system time 0.27–0.46 s in all three). The host's
   sshd used 0.75–0.77 s with each: at this rate its own overhead dominates, not the cipher.
-  LibreSSL's ChaCha20 is portable C, 330 MB/s on that Mac (`openssl speed -elapsed`).
-- [v] OpenSSL on builder, 16 KiB blocks: AES-128-GCM 4.7 GB/s, AES-256-GCM 3.4 GB/s,
+  LibreSSL's ChaCha20 is portable C, 330 MB/s on that client (`openssl speed -elapsed`).
+- [v] OpenSSL on the host, 16 KiB blocks: AES-128-GCM 4.7 GB/s, AES-256-GCM 3.4 GB/s,
   ChaCha20-Poly1305 2.0 GB/s.
 
 On Linux hosts the prototype's namespace handling stays: user, mount and PID namespaces, the
@@ -109,7 +112,7 @@ start + half a round trip. Over a socket, the TCP and TLS handshakes (two round 
 place of the session open (D17).
 
 Rejected: a full-tree manifest before the start. For 100k entries that is about 1 MB compressed
-(est.), so about 0.2 s of link time on builder plus a full local walk, and ten times that for a
+(est.), so about 0.2 s of link time at 6 MB/s plus a full local walk, and ten times that for a
 tree with 1M entries, all before the first compile. The same metadata still flows, but in the
 background and in predicted order (D12).
 
@@ -141,19 +144,19 @@ background and in predicted order (D12).
   Over a socket they are extra connections to the listener, which present the session's lane
   token after the handshake (D17). Lanes carry only bulk classes (C4, C5, U4); lane 0 keeps
   control and demand.
-- Lanes are off by default: on builder 4 channels or 4 connections gave no gain [v]. They help
+- Lanes are off by default: on the 2-CPU host 4 channels or 4 connections gave no gain [v]. They help
   where one channel's window or one TCP flow caps the throughput: 1 Gbit/s at 121 ms needs about
   15 MB in flight. sshd's session window, which caps data to the build host, is 2 MiB with 32 KiB
   packets, about 17 MB/s per channel at 121 ms [v] (task 1.3, 2026-12-04, `ssh -vvv`: `rcvd
-  adjust 2097152`, `rmax 32768`; builder's OpenSSH 8.9p1 and the many-core test host's OpenSSH
+  adjust 2097152`, `rmax 32768`; the 2-CPU host's OpenSSH 8.9p1 and the many-core host's OpenSSH
   9.9). The local ssh's window, which caps data from the build host, is not measured [?].
 - Small frames and Nagle: ssh and sshd send small frames without Nagle's delay on sessions
   without a tty, so acola runs no `ProxyCommand` of its own and no pty for it [v] (task 1.3,
-  2026-12-04, `native/checks/ssh-nagle` over `ssh -T` from the development Mac's OpenSSH 10.5p1,
+  2026-12-04, `native/checks/ssh-nagle` over `ssh -T` from the Intel Mac client's OpenSSH 10.5p1,
   medians of 5–7). A 64-byte frame sent 5 ms after another, while the first is unacknowledged,
-  arrives 5–6 ms after it in both directions on builder and on the many-core test host; idle round
+  arrives 5–6 ms after it in both directions on the 2-CPU host and on the many-core host; idle round
   trips are 105–121 ms and 111–112 ms. Through a `ProxyCommand` relay without TCP_NODELAY the same
-  frame sent upstream waited 170 ms, a round trip plus a delayed ACK (control, builder), so a
+  frame sent upstream waited 170 ms, a round trip plus a delayed ACK (control, the 2-CPU host), so a
   socket acola owns, or a relay in between, needs TCP_NODELAY. TCP_NODELAY holds for the whole
   socket, so frames after bulk data are not delayed either; sent after 64 KiB or 1 MiB, a small
   frame arrived with the bulk data's tail both with and without Nagle, so that variant cannot tell
@@ -189,8 +192,8 @@ background and in predicted order (D12).
   API in cluster mode, which is control traffic only.
 - The sender writes everything queued with one `writev` and never waits to fill a batch:
   latency comes before packet efficiency.
-- Bulk frames are cut to `clamp(rate × min(4 ms, RTT / 4), 8 KiB, 256 KiB)`. On builder that is
-  about 23 KiB, so a demand frame waits at most about 4 ms behind one at the sender; on 10 GbE with
+- Bulk frames are cut to `clamp(rate × min(4 ms, RTT / 4), 8 KiB, 256 KiB)`. On a WAN link at 6 MB/s and
+  121 ms that is about 23 KiB, so a demand frame waits at most about 4 ms behind one at the sender; on 10 GbE with
   a 0.1 ms round trip, about 31 KiB (25 µs).
 
 ### D6. Compression
@@ -213,7 +216,7 @@ background and in predicted order (D12).
 - Cs, Ds and r are measured during the session: the sender times its own compression and tracks
   the ratio, and the receiver reports its decompression rate in ACK (D8). The rule follows the
   machines in use, with no fixed thresholds; task 3.2 picks the fast codec and the starting values
-  from the corpus on modern machines, the development Mac (older profile) and builder.
+  from the corpus on modern clients, an older Intel Mac client and a many-core build host.
 
 ### D7. Priority classes
 
@@ -251,9 +254,9 @@ Remote → local:
   frame takes about RTT/2 plus one bulk frame.
 - Every 8 round trips the bulk window probes 1.25× for one round trip and keeps it if the rate
   rises without the RTT rising (BBR-like).
-- Builder: BDP ≈ 0.7 MB, so the bulk window is about 1.4 MB. Without pacing, the ssh channel
+- A WAN link at 6 MB/s and 121 ms: BDP ≈ 0.7 MB, so the bulk window is about 1.4 MB. Without pacing, the ssh channel
   window and TCP buffers can hold over 2 MB, about 0.35 s of queue ahead of each reply.
-- The rate target stays just under the measured bottleneck rate. builder's path drops packets
+- The rate target stays just under the measured bottleneck rate. The 2-CPU host's path dropped packets
   when pushed (2.9% resent [v]), and in one TCP stream each loss stalls everything behind it for
   a round trip.
 
@@ -288,9 +291,9 @@ Remote → local:
   Performance options: async reads and direct I/O, parallel dirops, READDIRPLUS always, cached
   symlinks, `MAX_PAGES` and the largest `max_write`, `max_readahead` and `max_background`.
 - Both hosts offer every option here and in D13 and D28 but passthrough and FUSE over io_uring
-  (builder: kernel 6.8, FUSE 7.39; the many-core test host: 5.14, FUSE 7.37); `fuser` accepts
+  (the 2-CPU host: kernel 6.8, FUSE 7.39; the many-core host: 5.14, FUSE 7.37); `fuser` accepts
   all the others, and the mount and every check succeed with them on and those two skipped [v].
-  Of the options outside these lists, builder also offers `DIRECT_IO_ALLOW_MMAP` and
+  Of the options outside these lists, the 2-CPU host also offers `DIRECT_IO_ALLOW_MMAP` and
   `HAS_INODE_DAX`; neither offers `HAS_RESEND`, `ALLOW_IDMAP` or `REQUEST_TIMEOUT` [v].
 - READDIRPLUS always, not `READDIRPLUS_AUTO`: with AUTO the kernel went back to READDIR after the
   first batch when no lookups followed, and 975 of 1000 later `stat`s went upstream [v].
@@ -312,14 +315,14 @@ Remote → local:
 - One dispatch thread at first, `fuser`'s `Config::n_threads` and cloned descriptors
   (`FUSE_DEV_IOC_CLONE`, D14) when a build saturates it (tasks 9.1, 11.5). Trivial GETATTRs
   (`fstat` with attribute timeout 0) from N client threads, all options on, as an upper bound for
-  real requests [v]: builder 42k/s (N = 1), 71k/s (2), 171k/s (4, the thread at 87% of a core);
-  the many-core test host 216k/s (1), 420k/s (2), then 290k–330k/s up to N = 64 with the thread at
+  real requests [v]: the 2-CPU host 42k/s (N = 1), 71k/s (2), 171k/s (4, the thread at 87% of a core);
+  the many-core host 216k/s (1), 420k/s (2), then 290k–330k/s up to N = 64 with the thread at
   100%, saturated, where 8 event loops on cloned descriptors reach 0.78M/s (N = 16–32).
-- `fuser`'s unmount through `fusermount3` reported EBUSY in 1 of 10 runs on builder although the
+- `fuser`'s unmount through `fusermount3` reported EBUSY in 1 of 10 runs on the 2-CPU host although the
   mount was gone: the connection outlived its wait [v]. The agent's cleanup treats that as done.
 - The facts marked [v] in this section are from task 1.2, 2026-12-04: `native/checks/fuse`, a
-  `fuser` 0.19 file system without libfuse that requests these options, on builder and on the
-  many-core test host, inside the agent script's namespaces (`unshare --user --map-root-user
+  `fuser` 0.19 file system without libfuse that requests these options, on the 2-CPU host and on
+  the many-core host, inside the agent script's namespaces (`unshare --user --map-root-user
   --mount --pid`, where `fuser` mounts with mount(2)) and outside them (where it falls back to
   `fusermount3`), with these options and with `NO_OPEN_SUPPORT` and `NO_OPENDIR_SUPPORT` off; all
   checks pass in every run.
@@ -467,7 +470,7 @@ Scheduling:
   own: acola builds on the existing fork's work where it holds up, agrees the API with `fuser`'s
   maintainer (and asks for the access a pull request needs), and depends on the branch by git
   revision only until a release has it (task 9.2).
-- builder [v] (`/etc/os-release`, `uname`, `/boot/config-*`, 2026-12-04): Ubuntu 22.04.5 LTS,
+- The 2-CPU host [v] (`/etc/os-release`, `uname`, `/boot/config-*`, 2026-12-04): Ubuntu 22.04.5 LTS,
   kernel 6.8.0-1053-aws, no `CONFIG_FUSE_IO_URING` (6.14+), io_uring enabled
   (`kernel.io_uring_disabled` 0). io_uring for FUSE is tested on a newer host (task 11.9's).
 - Crates: `fuser` [v] (task 1.2, D10). To confirm: `zstd`, `aws-lc-rs` (the cache's ciphers, and
@@ -475,10 +478,10 @@ Scheduling:
   `inotify` (Linux), `notify` (Windows) and FSEvents bindings (D22) [?].
 - Namespaces: at first the prototype's agent script launches `acola remote` in place of sshfs;
   later the binary does it itself.
-- Host binaries: static musl for Linux, cross-built on the Mac in a `rust:1-alpine` container
+- Host binaries: static musl for Linux, cross-built on a Mac client in a `rust:1-alpine` container
   (`native/scripts/build-linux.sh`, Docker Desktop's Linux VM) [v] (task 1.1, 2026-12-04: 2 min 17 s
-  cold, a 581 KB static-pie binary with aws-lc-rs that runs on builder and on the many-core test
-  host). builder's own Rust (1.75) is too old for the workspace (edition 2024). FreeBSD and macOS
+  cold, a 581 KB static-pie binary with aws-lc-rs that runs on the 2-CPU host and on
+  the many-core host). The 2-CPU host's own Rust (1.75) is too old for the workspace (edition 2024). FreeBSD and macOS
   binaries later (task 11.6). One-off checks are standalone Cargo projects under
   `native/checks/` (own `[workspace]`), built the same way by `native/checks/build.sh NAME`.
   `acola --install HOST` picks the binary by the host's `uname -sm` and copies it.
@@ -504,7 +507,7 @@ Scheduling:
 | `tcp-plain` | TCP without encryption, keys checked when the connection starts; no ssh | only in trusted mode (D19) |
 | `quic` | QUIC over UDP: one stream per priority class, DATAGRAM frames for hints | not in this change: a follow-up if task 9.4 calls for it |
 
-- ssh is the first priority: the default, the only way into builder today, and the path that
+- ssh is the first priority: the default, the only way into hosts that open only port 22, and the path that
   milestones M1–M4 make fast before direct sockets come in M5.
 - A socket session uses no ssh: no ssh process runs and no ssh session stays open. The build host
   runs acola's listener, and the two ends check each other's keys (D17).
@@ -521,13 +524,13 @@ Scheduling:
 - QUIC is for lossy or mobile WAN paths:
   - loss recovery per stream, so a lost bulk packet does not stall demand replies;
   - congestion control in user space on both ends (BBR without kernel support; macOS TCP cannot
-    use BBR, builder does not have it loaded);
+    use BBR, the 2-CPU host did not have it loaded);
   - the connection survives a network change (Wi-Fi to LTE, laptop sleep).
 
   It is not used on a LAN: every packet costs more CPU in user space, and there is no loss to
   recover from.
 
-  It is not part of this change. builder's 2.9% resent bytes were measured with cubic filling the
+  It is not part of this change. The 2-CPU host's 2.9% resent bytes were measured with cubic filling the
   path; with D8's pacing, TCP may lose little. Task 9.4 measures that and decides, and a follow-up
   change adds `quic` if it pays. A sans-I/O library (quiche or quinn-proto [?] task 9.4) would keep
   D14's threads.
@@ -536,10 +539,10 @@ Scheduling:
     QUIC already is;
   - TCP forwarded through ssh (`-L`): ssh's process hops and window remain.
   - Sockets started and keyed through ssh (mosh's model, this design's first version): the ssh
-    session's setup (275 ms to 1.8 s on builder [v]) stays on every start, and the host must
+    session's setup (275 ms to 1.8 s on the 2-CPU host [v]) stays on every start, and the host must
     accept ssh as well as the socket.
-- builder accepts only ssh today [v], so socket modes there need a port opened and the listener
-  running (Open Questions).
+- The 2-CPU host accepted only ssh [v]. On such a host socket modes need a port opened, or an
+  ssh-forwarded port, and the listener running (Open Questions).
 
 ### D17. Socket listener and keys
 
@@ -571,7 +574,7 @@ Scheduling:
 - The session starts the command as sshd would for the same user: through the user's shell, with
   the variables an ssh session gets (HOME, USER, LOGNAME, SHELL, PATH, and those of
   `/etc/environment`), so PATH and tool versions match ssh mode [?] task 8.1.
-- Start cost: the TCP and TLS handshakes, two round trips (≈ 242 ms on builder, est.), against
+- Start cost: the TCP and TLS handshakes, two round trips (≈ 242 ms at a 121 ms round trip, est.), against
   ≈ 275 ms for an ssh session over a kept master [v]. Persistent mode keeps the connection open.
 - Exposure: the listener binds only the configured addresses, reads nothing before the keys are
   checked, and slows down repeated failed handshakes from one address.
@@ -585,7 +588,7 @@ when the round trip is under 2 ms and the rate at least 50 MB/s, or with `--prof
 
 - Transport: a direct socket when allowed: `tcp`, or `tcp-plain` on a trusted host (D19); never
   QUIC.
-- On ssh, when no socket is allowed, the cipher matters most (D20): on the development Mac,
+- On ssh, when no socket is allowed, the cipher matters most (D20): on the Intel Mac client,
   ChaCha20-Poly1305 alone held Apple's ssh near 88 MB/s per core [v]. ssh's and sshd's CPU per GB
   at LAN rates, from modern machines [?] task 11.4.
 - No hand-offs: when nothing is queued, the thread that makes a frame writes it itself, and the
@@ -597,7 +600,7 @@ when the round trip is under 2 ms and the rate at least 50 MB/s, or with `--prof
 - Prediction: metadata pushes and changed files only. Trace-driven content pushes run only while
   the link is idle, since a miss costs about 0.2 ms.
 - `--busy-poll`: socket readers spin up to 50 µs before sleeping. Opt-in, because it costs CPU
-  (builder has 2 CPUs).
+  (a 2-CPU build host has little to spare).
 - On the remote, the cost of FUSE itself per request dominates, so passthrough and FUSE over
   io_uring matter more here (task 9.2).
 - Zero copy for raw DATA frames: sendfile on the local side in `tcp-plain`, kTLS for `tcp` later.
@@ -615,25 +618,25 @@ when the round trip is under 2 ms and the rate at least 50 MB/s, or with `--prof
 
 Encryption costs CPU on both ends: on a LAN it can cap the rate, and on a small build host it
 competes with the build. The cheapest cipher depends on the crypto library as much as on the CPU,
-so acola ranks ciphers per library and CPU, from measurements on modern machines and on the
-development Mac (older profile).
+so acola ranks ciphers per library and CPU, from measurements on modern clients and on an
+older Intel Mac client.
 
-- ssh: OpenSSH puts `chacha20-poly1305@openssh.com` first, and builder negotiates it today [v].
+- ssh: OpenSSH puts `chacha20-poly1305@openssh.com` first, and the 2-CPU host negotiated it [v].
   acola reorders the host's effective `Ciphers` (from `ssh -G`) by the table below and passes the
   list to its master, so a cipher the user's configuration excludes stays excluded. The table is
   keyed by the local ssh's crypto library (from `ssh -V`) and the CPU:
 
 | Local ssh | Measured | Order |
 |---|---|---|
-| OpenSSL 3, AES instructions | builder's OpenSSL: AES-128-GCM 4.7 GB/s, ChaCha20-Poly1305 2.0 GB/s [v]; ssh end to end [?] task 1.6 (11.1 for modern machines) | AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 |
-| Apple's (LibreSSL 3.3.6), Intel | 4.5 times less ssh CPU with AES-128-GCM on the development Mac [v] | AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 |
+| OpenSSL 3, AES instructions | The 2-CPU host's OpenSSL: AES-128-GCM 4.7 GB/s, ChaCha20-Poly1305 2.0 GB/s [v]; ssh end to end [?] task 1.6 (11.1 for modern machines) | AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 |
+| Apple's (LibreSSL 3.3.6), Intel | 4.5 times less ssh CPU with AES-128-GCM on the Intel Mac client [v] | AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 |
 | Apple's (LibreSSL 3.3.6), Apple Silicon | [?] task 11.1: LibreSSL may have no ARMv8 AES code, which would make ChaCha20-Poly1305 cheaper | from task 11.1; until then OpenSSH's order |
 | Windows' OpenSSH | [?] windows-client task 1.3 | from that task; until then OpenSSH's order |
 | any other | none | OpenSSH's order |
 
 - The build host: without AES instructions (reported in HELLO, remembered per host)
   ChaCha20-Poly1305 goes first, whatever the table says. With them, AES-GCM costs it no more than
-  ChaCha20-Poly1305 [v] builder. A host not seen yet is assumed to have them.
+  ChaCha20-Poly1305 [v] (the 2-CPU host). A host not seen yet is assumed to have them.
 - Key exchange and host keys keep ssh's defaults (post-quantum hybrid): they run once per master
   connection.
 - `--stats` names the cipher, read from the master's `-v` output, and reports the CPU per GB of
@@ -641,7 +644,7 @@ development Mac (older profile).
   shows.
 - TLS (D17) and the metadata cache (D11) use aws-lc-rs, the same library everywhere: AES-128-GCM
   where the CPU has AES instructions (AES-NI, ARMv8 AES), ChaCha20-Poly1305 otherwise; cost per GB
-  on modern machines and the development Mac [?] task 8.2.
+  on modern clients and an older Intel Mac client [?] task 8.2.
 - Rejected: an SSH client of our own (fast crypto, but the user's ssh configuration, agent,
   ProxyJump and Keychain would no longer apply); switching to a Homebrew or MacPorts ssh behind the
   user's back (it reads the configuration differently, for example `UseKeychain`).
@@ -701,8 +704,8 @@ predictor and applier are the same code everywhere:
 - macOS overflow [v] (`native/checks/fsevents/macos`, 2026-12-04): a live stream whose callback
   sleeps 2 s while 100,000 files are created gets `MustScanSubDirs,UserDropped` on the root;
   history from before the burst then gives every event, without drop flags.
-- `notify` with inotify [v] (`native/checks/fsevents/linux-notify`, `notify` 8.2.2; builder,
-  ext4; the many-core test host, XFS and tmpfs; 2026-12-04): a recursive watch reports file-level
+- `notify` with inotify [v] (`native/checks/fsevents/linux-notify`, `notify` 8.2.2; the 2-CPU host,
+  ext4; the many-core host, XFS and tmpfs; 2026-12-04): a recursive watch reports file-level
   create, data modify, rename (From, To and Both) and remove in nested directories, plus `Access`
   events, which the watcher ignores. What is made in a new directory before notify has added its
   watch there is missed (`mkdir -p n1/n2` and a file in `n2` right away: no event for `n2` or the
@@ -737,11 +740,11 @@ has is a fast path behind this layer, never something the protocol depends on.
 | Listener service (D17) | systemd user unit | started by hand or from cron `@reboot` | launchd agent |
 
 - Linux hosts checked [v] (2026-12-04: `/etc/os-release`, `getenforce`, `ls -l /dev/fuse`,
-  `fusermount3 -V`, `/etc/fuse.conf`, `sysctl`, `df -T`, and task 1.2's mounts): builder (Ubuntu
-  22.04.5, `fusermount3` 3.10.5) and the many-core test host (RHEL CoreOS 9.8, SELinux enforcing,
+  `fusermount3 -V`, `/etc/fuse.conf`, `sysctl`, `df -T`, and task 1.2's mounts): the 2-CPU host (Ubuntu
+  22.04.5, `fusermount3` 3.10.5) and the many-core host (RHEL CoreOS 9.8, SELinux enforcing,
   `fusermount3` 3.10.2) have `/dev/fuse` 0666 and no `user_allow_other`, and both mount FUSE
   without privileges, in a user namespace and through `fusermount3` (D10 has their kernels and
-  FUSE options). On the many-core test host io_uring is off entirely (`kernel.io_uring_disabled`
+  FUSE options). On the many-core host io_uring is off entirely (`kernel.io_uring_disabled`
   2), `/var` is XFS (no fscrypt) and `/dev/shm` is a 135 GB tmpfs.
 - Without a mount namespace, two sessions of one tree at once cannot share the mount path: the
   second gets `src.2` and a warning that absolute paths in its outputs differ.
@@ -845,17 +848,17 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
 
 - The smoke suite checks function, the corpus checks performance. The smoke suite
   (`native/tests/smoke.sh`, task 1.7) is a small Rust workspace plus the prototype's checks; it
-  runs in under 2 minutes on builder and after every task that changes behaviour. Corpus runs take
+  runs in under 2 minutes over a WAN link and after every task that changes behaviour. Corpus runs take
   from tens of minutes to hours, so they run only when the user confirms them (execution plan,
   Rules).
-- `native/tests/smoke.sh sshfs/acola builder` passes in 55–77 s [v] (2026-12-04, from the
-  development Mac, 121 ms RTT): 21 checks pass, the workspace's cold build takes about 20 s and
+- `native/tests/smoke.sh sshfs/acola HOST` passed in 55–77 s [v] (2026-12-04, from
+  the Intel Mac client to the 2-CPU host, 121 ms RTT): 21 checks pass, the workspace's cold build takes about 20 s and
   Ctrl-C ends the remote build in 0.2–0.5 s. One skip: separate stdout and stderr, since the
   prototype sends the build's stdout to stderr. Each tree's checks run as a group of their own,
   side by side; in sequence the suite takes 160 s. In 12 runs, "build stdout does not corrupt
   SFTP" failed once and did not recur.
 
-- Projects that take 5 to 10 minutes to build cold on the development Mac itself, one or more per
+- Projects that take 5 to 10 minutes to build cold on an older Intel Mac client itself, one or more per
   supported tool, pinned by commit in `native/bench/corpus.toml`, plus acola building itself.
   Candidates, timed in task 1.5; one outside 5–10 minutes is replaced by the next candidate:
 
@@ -878,8 +881,8 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
 - A second set, timed when their presets come (tool-integration task 2.4): Meson (GLib), Zig
   (Ghostty), SwiftPM (swift-nio, or SwiftPM itself), sbt (Cats, or the Scala 3 compiler), Mix
   (Plausible Analytics, with Credo and Dialyzer).
-- Later, on hosts that can take them: the Linux kernel (`defconfig`, on builder and a many-core
-  host) and the FreeBSD kernel (`GENERIC`, natively on a FreeBSD runner and from Linux through
+- Later, on hosts that can take them: the Linux kernel (`defconfig`, on a 2-CPU and a many-core
+  build host) and the FreeBSD kernel (`GENERIC`, natively on a FreeBSD runner and from Linux through
   `make.py`) (tool-integration T6).
 - Dependencies (crates, Maven artifacts, npm packages, Go modules) come from the host's own caches
   and registries, warmed once before timing, so the corpus measures the tree's traffic.
@@ -941,7 +944,7 @@ Purely in user space, with no kernel file system at all (no root):
 
 - None of these takes the kernel–user-space hop away: they move it from the file system to the
   system-call boundary, where the kernel's caches no longer help. seccomp with fd injection is the
-  best of them, since reads stay native; task 9.7 measures it against FUSE on builder.
+  best of them, since reads stay native; task 9.7 measures it against FUSE on a many-core build host.
 
 #### `LD_PRELOAD` as a fast path
 
@@ -977,7 +980,7 @@ ground truth, so a call the library misses is slower, never wrong.
   takes `LD_PRELOAD` as Linux's does.
 - What it saves: a stat that FUSE's caches answer costs about 1 µs in the kernel (est.); from the
   shared table, under 0.1 µs. The bigger saving is the first `open` of a known file (one FUSE
-  request, est. 10–20 µs) and reads where passthrough is missing. Task 9.8 measures it on builder.
+  request, est. 10–20 µs) and reads where passthrough is missing. Task 9.8 measures it on a many-core build host.
 - Risk: an interposition bug gives a wrong answer, not an error. `ACOLA_PRELOAD_CHECK=1` makes the
   library ask FUSE as well and abort on any difference; the corpus runs with it in task 9.8, and
   the same-results check (project-requirements task 1.1) runs with the library on.
@@ -996,7 +999,7 @@ Ceph and 9p do, so the miss path could stay in the kernel:
 - Design: the module owns one data lane with kTLS for demand reads and listings; the agent keeps
   control, pushes and the journal, and hands the lane to the module after the handshake.
 - What it gains: user-space hops on a miss cost about 20–40 µs together (FUSE request and reply,
-  the socket send and the wake-up on the reply; est.). Against builder's 121 ms round trip that is
+  the socket send and the wake-up on the reply; est.). Against a 121 ms WAN round trip that is
   0.03%; on a LAN with 100–500 µs round trips, 4–30%; on a 25 µs link, most of the time.
 - A user-space alternative with the same effect: FUSE over io_uring (task 9.2) and the lane's
   socket on one ring, with a polling thread (`SQPOLL`) and busy polling on the socket, removes the
@@ -1062,7 +1065,7 @@ Remote → local:
 | EXIT | U0 | exit code or signal, statistics, new cache token; sent after the last IO frame |
 | ACK, PING, PONG, BYE | U0 | as above |
 
-## Expected costs on builder
+## Expected costs on a WAN link (121 ms, ~6 MB/s)
 
 | First access | sshfs [v] | Native, no cache or trace (est.) | Native, warm (est.) |
 |---|---|---|---|
@@ -1083,9 +1086,9 @@ Remote → local:
   D10); cloned queues (tasks 9.1, 11.5).
 - [Nagle on non-tty ssh sessions] → not seen on either host (task 1.3); sockets acola owns set
   TCP_NODELAY.
-- [Remote RAM on small hosts (builder: 7 GiB)] → content store cap; pushes stop when it is full.
-- [Case and Unicode normalization: the Mac usually folds both, Linux neither] → names are used as
-  stored; a lookup that works only on the Mac fails on the build host, as it would on any Linux;
+- [Remote RAM on small hosts (the 2-CPU host: 7 GiB)] → content store cap; pushes stop when it is full.
+- [Case and Unicode normalization: a Mac usually folds both, Linux neither] → names are used as
+  stored; a lookup that works only on a Mac fails on the build host, as it would on any Linux;
   write collisions are reported (exit 70).
 - [Tree metadata on the build host's disk] → encrypted, key kept locally.
 - [Staged outputs on the build host's disk] → same exposure as scratch directories; deleted after
@@ -1094,7 +1097,7 @@ Remote → local:
   and a warning.
 - [UDP blocked or throttled, as on many corporate networks] → `auto` never uses QUIC (D16); it
   tries TCP, then stays on ssh.
-- [Build hosts that open only port 22, like builder] → socket modes are optional; ssh does
+- [Build hosts that open only port 22, like the 2-CPU host] → socket modes are optional; ssh does
   everything.
 - [A listener open to the network] → it binds only the configured addresses, reads nothing before
   both keys are checked, and slows down failed handshakes (D17).
@@ -1110,8 +1113,8 @@ Remote → local:
 ssh comes first: M1–M4 make the ssh path fast, and direct sockets follow in M5.
 
 - M1, demand only, over ssh (D1–D10, D13, D21, D24, and D23's Linux column): passes the ported
-  smoke suite, and is faster than `sshfs/` on every corpus project from the development Mac to
-  builder, the environment there is now; modern machines repeat the gate later (task 11.2).
+  smoke suite, and is faster than `sshfs/` on every corpus project from an older Intel Mac client to
+  a build host over a WAN link, the environment at hand; modern machines repeat the gate later (task 11.2).
 - M2: remote metadata cache (D11) and kept outputs (D25). Tree identity (D24) comes with M1.
 - M3: trace-driven push. M4: changed-file, reference and structure predictors.
 - M5: socket transports without ssh: the listener and its keys, `tcp` and `tcp-plain`, trusted
@@ -1126,12 +1129,11 @@ ssh comes first: M1–M4 make the ssh path fast, and direct sockets follow in M5
 
 ## Open Questions
 
-- Which many-core host runs the parallel-build measurements later (task 11.5)? builder has 2 CPUs.
 - Which LAN host runs the LAN-profile gate later (task 11.4)?
 - Which FreeBSD and macOS build hosts, for D23's other columns (task 11.6)?
 - Which Apple Silicon Mac and which modern Intel machine run the local-side measurements (tasks 1.6
   and 3.2) and the performance gates?
-- Socket modes on builder need one inbound port (security group or host firewall) and the
-  listener running there. Until then, they are tested on other hosts.
+- Socket modes on a host that opens only port 22 need one inbound port (security group or host
+  firewall) or an ssh-forwarded port, and the listener running there.
 - Default values (whole-file limit, horizon, waste budget, store sizes) are tuned from `--stats` on
   the corpus.
