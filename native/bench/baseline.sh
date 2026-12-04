@@ -9,7 +9,9 @@
 # Optional fields: `src` names a checkout shared by several rows (default: the row's name),
 # `shallow = "true"` fetches only the pinned commit. `tarball` and `sha256` take a release
 # tarball instead of git; each run moves the previous tree to DIR/old and extracts it afresh.
-# `$obj` is DIR/obj/<checkout>; `$jobs` is the build host's CPU count.
+# `$obj` is obj/<checkout> next to CACHE, on the build host, for build outputs outside the tree,
+# empty at the start of each build;
+# `$jobs` is the build host's CPU count.
 set -u
 via=() c='' fetch=''
 while getopts nr:c: o; do
@@ -57,7 +59,7 @@ for n in "${names[@]}"; do
 	tree=$(field "$n" src)
 	tree=${tree:-$n}
 	src=$dir/src/$tree log=$dir/logs/$n
-	obj=$dir/obj/$tree
+	obj=${c%/*}/obj/$tree
 	[ ${#via[@]} -gt 0 ] || [ -n "$fetch" ] || mkdir -p "$obj"
 	commit=$(field "$n" commit) url=$(field "$n" tarball)
 	if [ -n "$url" ]; then
@@ -106,7 +108,9 @@ for n in "${names[@]}"; do
 		}
 		touch "$src.warm"
 	fi
-	run "$(field "$n" clean)" >"$log.clean" 2>&1 || {
+	# A fresh $obj: the previous one is moved aside, to $obj.old.<time>.
+	clean=$(field "$n" clean)
+	run "${clean:-true}"' && { [ ! -e "$obj" ] || mv "$obj" "$obj.old.$(date +%s)"; }' >"$log.clean" 2>&1 || {
 		echo "$n - clean"
 		continue
 	}

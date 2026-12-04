@@ -1,6 +1,7 @@
 # Benchmark corpus (design.md D27, task 1.5): one project per tool, pinned by commit or by
 # tarball checksum.
-# `clean` brings a warmed tree back to a fresh checkout (untimed); `build` is timed.
+# `clean` brings a warmed tree back to a fresh checkout (untimed); `build` is timed. Outputs that
+# can go outside the tree go to `$obj` on the build host, which every run starts empty.
 # `warm` fills the dependency caches once. Every build uses all CPUs: `$jobs` is their count,
 # and Maven (-T 1C) and Gradle (--parallel) are told to.
 
@@ -9,7 +10,7 @@ repo = "https://github.com/curl/curl"
 tag = "curl-8_23_0"
 commit = "3163ec065643ba20709f190111f42c3e1fe95273"
 clean = "git clean -fdxq && autoreconf -fi"
-build = "./configure --with-openssl && make -j$jobs"
+build = "mkdir -p $obj && cd $obj && $OLDPWD/configure --with-openssl && make -j$jobs"
 
 [git]
 repo = "https://github.com/git/git"
@@ -23,7 +24,7 @@ repo = "https://github.com/protocolbuffers/protobuf"
 tag = "v36.2"
 commit = "2c74169b34066ceb8ddb6b882fcb3fb32d737a55"
 clean = "git clean -fdxq && git submodule foreach --recursive git clean -fdxq"
-build = "cmake -B build && cmake --build build -j $jobs"
+build = "cmake -S . -B $obj && cmake --build $obj -j $jobs"
 
 [nushell]
 repo = "https://github.com/nushell/nushell"
@@ -31,7 +32,7 @@ tag = "0.117.0"
 commit = "a4819256a2d875ca42c8600242388da291f3beaa"
 warm = "cargo fetch"
 clean = "git clean -fdxq"
-build = "cargo build --release"
+build = "CARGO_TARGET_DIR=$obj cargo build --release"
 
 [prometheus]
 repo = "https://github.com/prometheus/prometheus"
@@ -91,7 +92,7 @@ tag = "v2.41.5"
 commit = "52b821dfc304b061b3c2d528f91011229d25f0a1"
 warm = "cargo fetch"
 clean = "git clean -fdxq"
-build = "python3 -m build --wheel --no-isolation"
+build = "CARGO_TARGET_DIR=$obj python3 -m build --wheel --no-isolation"
 
 # acola's own Rust workspace. The commit is not public yet: its tree is cloned into place
 # from a bundle of this repository. The target directory is on the build host.
@@ -128,13 +129,13 @@ build = "cd webapp && bun install && bun run build"
 [linux]
 tarball = "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.7.tar.xz"
 sha256 = "c4cbb90c12f90d59e49320b9ab0b5e7b7de0c15dd56ede5bc0c81ba16b30e59d"
-build = "make defconfig && make -j$jobs"
+build = "make O=$obj defconfig && make O=$obj -j$jobs"
 
 # The same tarball, every module: its own tree.
 [linux-modules]
 tarball = "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.7.tar.xz"
 sha256 = "c4cbb90c12f90d59e49320b9ab0b5e7b7de0c15dd56ede5bc0c81ba16b30e59d"
-build = "make allmodconfig && make -j$jobs"
+build = "make O=$obj allmodconfig && make O=$obj -j$jobs"
 
 # FreeBSD main, cross-built from Linux with tools/build/make.py and the host's LLVM, in one
 # checkout. The userland builds in its own objdir; the kernel's toolchain and the kernel share
