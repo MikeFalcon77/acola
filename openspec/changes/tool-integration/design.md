@@ -173,16 +173,16 @@ setting `scratch_store` per host or tree picks the store:
   parents on a tmpfs, and pivots into it, all inside the build's user and mount namespaces.
   Debug information and error messages then name local paths. A local path that collides with a
   host directory (`/usr/...`) is refused.
-- [v] builder, 2026-12-04 (task 1.2): works without root. As the unprivileged host user, `unshare -Urm` (no
-  sudo; `kernel.apparmor_restrict_unprivileged_userns = 0`), then: a tmpfs mounted on a directory
-  under `/tmp`; for each top-level entry of `/`, a directory with `mount --rbind` (`/proc`,
-  `/sys`, `/dev`, `/root` and `/lost+found` included) or the same symlink (`/bin -> usr/bin`);
-  `/Users/user/work/x` created on the tmpfs with a tree bind-mounted there; `pivot_root . .old`
-  and `umount -l /.old`. Inside, the working directory is `/Users/user/work/x`, the tree reads and
-  writes (a file written there was on the host's directory afterwards), `/usr` and `/proc` work,
-  and `cc` compiles and runs a program from `/tmp`. The host's `/` got no `/Users`; the mounts
-  ended with the namespace and the directory under `/tmp` was removed. Inside, the user is uid 0
-  of the namespace, mapped to the host user.
+- [v] builder, 2026-12-04 (task 1.2): works without root. As the unprivileged host user,
+  `unshare -Urm` (no sudo; `kernel.apparmor_restrict_unprivileged_userns = 0`), then: a tmpfs
+  mounted on a directory under `/tmp`; for each top-level entry of `/`, a directory with
+  `mount --rbind` (`/proc`, `/sys`, `/dev`, `/root` and `/lost+found` included) or the same
+  symlink (`/bin -> usr/bin`); `/Users/user/work/x` created on the tmpfs with a tree bind-mounted
+  there; `pivot_root . .old` and `umount -l /.old`. Inside, the working directory is
+  `/Users/user/work/x`, the tree reads and writes (a file written there was on the host's
+  directory afterwards), `/usr` and `/proc` work, and `cc` compiles and runs a program from
+  `/tmp`. The host's `/` got no `/Users`; the mounts ended with the namespace and the directory
+  under `/tmp` was removed. Inside, the user is uid 0 of the namespace, mapped to the host user.
 - Elsewhere, C, C++ and Rust users can map paths themselves (`-ffile-prefix-map`,
   `--remap-path-prefix`); the examples show how.
 
