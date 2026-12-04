@@ -51,17 +51,17 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | Mattermost webapp (v12.1.1) | npm | — | … | … | … | … |
 | pydantic-core | maturin wheel | — | 104.8 s | 115.7 s | … | … |
 | Jellyfin | .NET SDK 11 | — | 9.1–9.8 s | 39.8 s | … | … |
-| Linux 7.3.7 | `defconfig` | — | 105.2 s | … | … | … |
+| Linux 7.3.7 | `defconfig` | — | 105.2 s | — | … | … |
 | Linux 7.3.7 | `allmodconfig` | — | … | — | — | — |
 | FreeBSD CURRENT | `buildworld` through `make.py`, objdir `obj-world` | — | 1420.1 s | — | — | — |
-| FreeBSD CURRENT | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … |
-| FreeBSD CURRENT | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … |
+| FreeBSD CURRENT | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | … | — | … | … |
+| FreeBSD CURRENT | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | … | — | … | … |
 
 `make.py` builds its own bmake in each objdir, so `buildworld` (in `obj-world`) and
 `kernel-toolchain` (in `obj-GENERIC`) each include that bootstrap; `buildkernel` reuses
 `obj-GENERIC`'s.
 
-Linux `allmodconfig` and FreeBSD `buildworld` run only locally, as baselines.
+Linux and FreeBSD rows are not run through reverse sshfs; `allmodconfig` and `buildworld` run only locally.
 
 1. rustc could not write a `.d` file into `target/` over sshfs ("Operation not permitted") and
    then read corrupt metadata; `target/` was on the mount, not in `.acola-scratch`.
