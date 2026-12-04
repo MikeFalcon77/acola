@@ -45,13 +45,13 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | Protocol Buffers | CMake | — | 56.0 s | 78.6 s (+40%) | … | … | … |
 | Nushell | Cargo | — | 183.4 s | ❌ failed¹ | … | … | … |
 | Prometheus | `go build` | — | 52.0 s | 55.3 s (+6%) | … | … | … |
+| pydantic-core | maturin wheel | — | 104.8 s | 115.7 s (+10%) | … | … | … |
 | *Apache Maven* | *Maven, `-T 1C`* | — | 23.4 s | ❌ failed² | … | … | … |
 | *JUnit 5* | *Gradle, `--parallel`* | — | 59.2 s | ⚠️ 74.4 s (+26%)³ | … | … | … |
 | TypeScript | npm, hereby | — | 21.7 s | 25.4 s (+17%) | … | … | … |
 | TypeScript | Bun, hereby | — | 15.4 s | … | … | … | … |
 | *Mattermost webapp (v12.1.1)* | *Bun* | — | ❌ failed⁴ | … | … | … | … |
 | *Mattermost webapp (v12.1.1)* | *npm* | — | 115.3 s | … | … | … | … |
-| pydantic-core | maturin wheel | — | 104.8 s | 115.7 s (+10%) | … | … | … |
 | *Jellyfin* | *.NET SDK 11* | — | 9.1–9.8 s | 39.8 s (+321%) | … | … | … |
 | Linux 7.3.7 | `defconfig` | — | 105.2 s | … | … | … | … |
 | Linux 7.3.7 | `allmodconfig` | — | 1299.5 s | … | … | … | … |
