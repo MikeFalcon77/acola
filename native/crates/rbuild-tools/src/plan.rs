@@ -139,7 +139,6 @@ impl Plan {
         let mut markers = Vec::new();
         let mut marker_globs = GlobSetBuilder::new();
         for (i, g) in groups.iter().enumerate() {
-            config::merge_vars(&mut vars, g.vars.clone());
             for s in &g.scratch {
                 match s {
                     Scratch::InTree(p) => {
@@ -167,6 +166,8 @@ impl Plan {
                     }
                 }
             }
+            // After the scratch variables, so the group's own `vars` override them.
+            config::merge_vars(&mut vars, g.vars.clone());
         }
         if !markers.is_empty() {
             let globs = marker_globs.build().map_err(|e| Error(e.to_string()))?;
@@ -177,7 +178,6 @@ impl Plan {
         let mut scratch: Vec<PathBuf> = owners.keys().cloned().collect();
         scratch.sort();
         scratch.dedup_by(|inner, outer| inner.starts_with(&*outer));
-        owners.retain(|d, _| scratch.binary_search(d).is_ok());
 
         let rule_sets = groups
             .iter()
@@ -215,35 +215,39 @@ impl Plan {
     }
 
     /// The scratch directory holding `rel`, if any.
-    fn owner<'a>(&'a self, rel: &'a Path) -> Option<(&'a Path, &'a Owner)> {
+    /// The scratch directories holding `rel`, innermost first.
+    fn owners<'a>(&'a self, rel: &'a Path) -> impl Iterator<Item = (&'a Path, &'a Owner)> {
         rel.ancestors()
-            .find_map(|a| self.owners.get(a).map(|o| (a, o)))
+            .filter_map(|a| self.owners.get(a).map(|o| (a, o)))
     }
 
     /// Whether `rel` (relative to the tree root) is in a scratch directory.
     pub fn is_scratch(&self, rel: &Path) -> bool {
-        self.owner(rel).is_some()
+        self.owners(rel).next().is_some()
     }
 
     /// Whether a file the build wrote at `rel` comes back to the local tree. Outside scratch
-    /// directories every file does; inside, only what a return rule of the directory's owner
-    /// takes.
+    /// directories every file does; inside, only what a return rule of a directory holding it
+    /// takes, and nothing from a directory of `.rbuild-scratch`.
     pub fn comes_back(&self, rel: &Path, executable: bool) -> bool {
-        let Some((dir, owner)) = self.owner(rel) else {
+        let owners: Vec<_> = self.owners(rel).collect();
+        if owners.is_empty() {
             return true;
-        };
-        if owner.sealed {
+        }
+        if owners.iter().any(|(_, o)| o.sealed) {
             return false;
         }
-        let inner = Candidate::new(rel.strip_prefix(dir).unwrap_or(rel));
-        owner.sets.iter().any(|&i| {
-            let set = &self.rule_sets[i];
-            !set.keep.is_match_candidate(&inner)
-                && set
-                    .returns
-                    .matches_candidate(&inner)
-                    .into_iter()
-                    .any(|r| kind_matches(set.kinds[r], rel, executable))
+        owners.iter().any(|(dir, owner)| {
+            let inner = Candidate::new(rel.strip_prefix(dir).unwrap_or(rel));
+            owner.sets.iter().any(|&i| {
+                let set = &self.rule_sets[i];
+                !set.keep.is_match_candidate(&inner)
+                    && set
+                        .returns
+                        .matches_candidate(&inner)
+                        .into_iter()
+                        .any(|r| kind_matches(set.kinds[r], rel, executable))
+            })
         })
     }
 

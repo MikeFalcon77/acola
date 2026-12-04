@@ -448,6 +448,10 @@ fn config_rejects() {
         "push = [{ from = \"a\", to = \"../../x\" }]",
         "fetch = [{ from = \"a\", to = \"b\", mode = 1 }]",
         "returns = [\"../x\"]",
+        "scratch = [\".\"]",
+        "scratch = [\"*/build\"]",
+        "scratch = [{ marker = \"app/pom.xml\", dir = \"target\" }]",
+        "fetch = [{ from = \"./\" }]",
         "scratch_store = \"ramdisk\"",
         "scratch_store_fallback = \"encrypted\"",
         "same_path = \"yes\"",
@@ -582,5 +586,70 @@ fn bad_rbuild_scratch_lines() {
         let t = tree(&[]);
         std::fs::write(t.path().join(".rbuild-scratch"), bad).unwrap();
         assert!(Plan::load(t.path(), None).is_err(), "accepted {bad:?}");
+    }
+}
+
+#[test]
+fn sealed_inside_preset_scratch() {
+    let t = tree(&["Cargo.toml"]);
+    std::fs::write(t.path().join(".rbuild-scratch"), "target/release/private\n").unwrap();
+    let p = plan(&t);
+    assert_eq!(p.scratch, paths(&["target"]));
+    assert!(!back(&p, "target/release/private/tool", true));
+    assert!(back(&p, "target/release/app", true));
+}
+
+#[test]
+fn override_beats_out_of_tree_var() {
+    let t = tree(&["Kbuild", "MAINTAINERS"]);
+    let p = plan_with(
+        &t,
+        "[preset.linux]\nvars = { KBUILD_OUTPUT = \"{scratch}/k\" }",
+    );
+    assert_eq!(
+        p.vars(Mode::OneShot, "/s", "/m", "/l"),
+        [("KBUILD_OUTPUT".into(), "/s/k".into())]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_directory_is_no_marker() {
+    let t = tree(&["dir/"]);
+    std::os::unix::fs::symlink(t.path().join("dir"), t.path().join("build.zig")).unwrap();
+    std::os::unix::fs::symlink(t.path().join("dir"), t.path().join("go.mod.d")).unwrap();
+    std::fs::write(t.path().join("real.toml"), "").unwrap();
+    std::os::unix::fs::symlink(t.path().join("real.toml"), t.path().join("Cargo.toml")).unwrap();
+    assert_eq!(detect(t.path()), [Preset::Cargo]);
+}
+
+#[test]
+fn every_variant_has_a_name() {
+    // An exhaustive match: a new variant fails to compile here until it is listed.
+    fn index(p: Preset) -> usize {
+        use Preset::*;
+        match p {
+            Cargo => 0,
+            Go => 1,
+            Make => 2,
+            CMake => 3,
+            Maven => 4,
+            Gradle => 5,
+            Node => 6,
+            Bun => 7,
+            DotNet => 8,
+            Python => 9,
+            Meson => 10,
+            Zig => 11,
+            SwiftPm => 12,
+            Sbt => 13,
+            Mix => 14,
+            LinuxKernel => 15,
+            FreeBsdSrc => 16,
+        }
+    }
+    for (i, p) in Preset::ALL.into_iter().enumerate() {
+        assert_eq!(index(p), i);
+        assert!(!p.name().is_empty());
     }
 }

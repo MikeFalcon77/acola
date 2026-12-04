@@ -220,9 +220,24 @@ fn check_rules(
 ) -> Result<(), Error> {
     for s in scratch {
         match s {
-            Scratch::InTree(p) => relative("scratch", p)?,
+            Scratch::InTree(p) => {
+                relative("scratch", p)?;
+                let parent = Path::new(p)
+                    .parent()
+                    .and_then(|x| x.to_str())
+                    .unwrap_or_default();
+                if parent.contains(['*', '?', '[', '{']) {
+                    return Err(Error(format!(
+                        "scratch `{p}`: a glob only in the last component"
+                    )));
+                }
+            }
             Scratch::InEachDirWith { marker, dir } => {
-                relative("scratch marker", marker)?;
+                if marker.is_empty() || marker.contains('/') {
+                    return Err(Error(format!(
+                        "scratch marker `{marker}` must be a file name"
+                    )));
+                }
                 relative("scratch", dir)?;
             }
             Scratch::OutOfTree { dir, var } => {
@@ -248,10 +263,10 @@ fn check_rules(
 /// A path that stays inside its root: relative, not empty, no `..`.
 pub(crate) fn relative(what: &str, p: &str) -> Result<(), Error> {
     let path = Path::new(p);
-    let ok = !p.is_empty()
-        && path
-            .components()
-            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    let ok = path
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+        && path.components().any(|c| matches!(c, Component::Normal(_)));
     if ok {
         Ok(())
     } else {

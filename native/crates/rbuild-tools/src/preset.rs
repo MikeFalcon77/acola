@@ -215,7 +215,11 @@ impl<'a> RootFiles<'a> {
             .into_iter()
             .flatten()
             .flatten()
-            .filter(|e| !e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter(|e| match e.file_type() {
+                Ok(t) if t.is_symlink() => e.path().is_file(),
+                Ok(t) => t.is_file(),
+                Err(_) => false,
+            })
             .filter_map(|e| e.file_name().into_string().ok())
             .collect();
         RootFiles { root, files }
