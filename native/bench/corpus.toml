@@ -68,8 +68,11 @@ build = "npm ci --prefer-offline && npx hereby local"
 repo = "https://github.com/jellyfin/jellyfin"
 tag = "v12.4"
 commit = "83d0d0e7f76e23e2e085c8ff67d28b772d35967d"
-warm = "dotnet restore"
-clean = "git clean -fdxq"
+# Needs Roslyn 5.9: an SDK of a later major than global.json's 10.0 allows (Ubuntu 26.04: SDK 11),
+# whose analyzer reports CA1860 (an error in .editorconfig) where SDK 10's did not: lowered to a
+# suggestion, so it still runs.
+warm = "sed -i 's/latestMinor/latestMajor/' global.json && dotnet restore"
+clean = "git clean -fdxq && git checkout -q . && sed -i 's/latestMinor/latestMajor/' global.json && sed -i 's/^dotnet_diagnostic.CA1860.severity = error/dotnet_diagnostic.CA1860.severity = suggestion/' .editorconfig"
 build = "dotnet build -c Release"
 
 [pydantic-core]
