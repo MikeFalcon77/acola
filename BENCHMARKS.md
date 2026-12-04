@@ -30,6 +30,10 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 - **LAN acola PoC**: the tree on the client VM, built on the builder through native acola.
 - **WAN acola PoC**: the tree on the Mac, built on the builder through native acola.
 
+| Implementation | Version |
+|---|---|
+| acola PoC | @ 7cbc3a2, 2026-12-04 |
+
 | Project | Build | Mac | Local | LAN reverse sshfs | LAN acola PoC | WAN acola PoC |
 |---|---|---|---|---|---|---|
 | acola PoC (`native/`) | `cargo build --release` | 96.8 s | 33.2 s | 34.1 s | 33.3 s | 38.0 s |
@@ -64,9 +68,3 @@ Linux `allmodconfig` and FreeBSD `buildworld` run only locally, as baselines.
    sshfs keeps for deleted files still open (the prototype mounts without `hard_remove`).
 3. After a second attempt: the first handed the build to a Gradle daemon left from the local run,
    outside the build's mount namespace, which saw an empty tree.
-
-## acola versions
-
-| Implementation | Version |
-|---|---|
-| acola PoC | @ 7cbc3a2, 2026-12-04 |
