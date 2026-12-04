@@ -247,7 +247,9 @@ Remote → local:
   content nobody used is evicted first. Pushed data for an inode the kernel already knows may go
   straight into the page cache (FUSE notify store) [?] task 1.2.
 - FUSE init requests parallel dirops, async read, readdirplus and `max_pages` 256 [?] task 1.2.
-- One dispatch thread at first [?] task 1.2 (`fuser`). Cloned `/dev/fuse` queues, one per CPU,
+- One dispatch thread at first [?] task 1.2. `fuser` has several event loops per session
+  (`Config::n_threads`) and cloned descriptors (`FUSE_DEV_IOC_CLONE`) [v] D14. Cloned `/dev/fuse`
+  queues, one per CPU,
   come in if a many-core run saturates it (tasks 9.1, 11.5). Passthrough needs a newer kernel than
   builder's 6.8 [?] (task 9.2).
 - The build's writes go to staging (D13) and are read back from there; listings show the
@@ -358,6 +360,17 @@ Scheduling:
     with Linux-only features as fast paths;
   - `rbuild`: one binary for both roles.
 - Threads and channels, no async runtime: few streams, blocking file I/O, predictable latency.
+- `fuser` [v] (crates.io and its changelog, 2026-12-04): 0.19.0 of 2026-11-20, maintained (last
+  commit 2026-12-01), pure-Rust backends for Linux and the BSDs. It has what D10, D23 and D28 use:
+  READDIRPLUS with separate entry and attribute timeouts, notify inval entry and inode, expire
+  entry, store, `inc_epoch`, passthrough (`BackingId` from `ReplyOpen` and `ReplyCreate`), several
+  event loops and cloned descriptors, `statx`, idmapped mounts, a request timeout, FreeBSD's
+  `allow_other`, and FUSE-T fixes; macFUSE's FSKit backend (`backend=fskit`) is merged but not
+  released yet. It does not have FUSE over io_uring: `add_capabilities()` refuses
+  `FUSE_OVER_IO_URING`, and its issue #380 is open. A contributor's fork has the transport as a
+  stack of pull requests that the project has not taken (only collaborators can open them). For
+  io_uring, rbuild either waits for `fuser`, uses that work, or runs that one transport itself
+  (task 9.2).
 - Crates to confirm in tasks 1.1–1.2: `fuser`, `zstd`, `aws-lc-rs` (the cache's ciphers, and
   rustls's provider in D17), `blake3`, `nix`, an embedded store for the cache (`redb` [?]),
   `notify` and FSEvents bindings (D22) [?].
@@ -739,7 +752,7 @@ In order of what they remove, all without root:
 | Notify store (D10): pushed content goes straight into the page cache | the first `read` of pushed files | Linux [?] task 1.2 |
 | `FOPEN_KEEP_CACHE`, `FOPEN_CACHE_DIR`, writeback cache | reads after open, `readdir`, small writes | Linux; macFUSE in part [?] task 11.6 |
 | Passthrough: an open file is backed by a file in tmpfs or staging, read and written by the kernel directly | every `read`, `write` and `mmap` of an open file | Linux 6.9+ (task 9.2) |
-| FUSE over io_uring: requests through shared rings, one queue per CPU | the system call per request, wake-ups | Linux 6.14+ (task 9.2) |
+| FUSE over io_uring: requests through shared rings, one queue per CPU | the system call per request, wake-ups | Linux 6.14+ with the `fuse` module's `enable_uring` set by root; not in `fuser` (D14) (task 9.2) |
 
 - What reaches rbuild then is mostly the first `open` of a file not yet fetched, and misses, which
   wait on the network anyway. Task 9.6 measures how many requests and how much time per corpus
