@@ -1195,8 +1195,9 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   tree's traffic, not the registries'. Caches of compiled output (Go's build cache, Gradle's
   transforms and build cache, any target or object directory outside `$obj`) are emptied before
   every timed build, with Gradle's daemon stopped, so no column reuses an earlier build's work.
-  Bun's cache is emptied too, since its row measures Bun's install. Each table row records both:
-  its download cache (warm or cold) and its build cache (clean or warm).
+  Bun's cache is emptied too, since its row measures Bun's install. The table's Build cache
+  column says "warm download + clean build", "cold download + clean build" for Bun, or "—" for
+  a row with neither cache.
 
 ### D28. Keeping requests in the kernel
 
