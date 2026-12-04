@@ -95,6 +95,9 @@ replaces the transport and the filesystem (`sftp-server` and `sshfs`).
 - A directory over 4096 entries is sent in pages, and the page holding the requested name goes
   first. Until the last page arrives, lookups of names not yet seen go upstream (LOOKUP).
   Entries are sorted by name; pages are numbered from 0, and the highest carries the last flag.
+- M1 (task 5.2) sends no LOOKUP: a lookup of a name not in the pages arrived so far waits for
+  the last page. GETDIR names the wanted name, so a name that exists comes with the first page.
+  LOOKUP comes back if a measurement shows that wait.
 - A file up to 256 KiB moves whole on its first read. Larger files move in 256 KiB chunks, with
   a sequential readahead window that doubles up to the pacing window (D8).
 - Symlink targets travel with the attributes.
@@ -111,6 +114,10 @@ The agent mounts and starts the build immediately. A FUSE request that needs dat
 arrived waits for it. Start cost ≈ session open (≈ 275 ms over an existing master [v]) + agent
 start + half a round trip. Over a socket, the TCP and TLS handshakes (two round trips) take the
 place of the session open (D17).
+
+In M1 (task 5.5) the client sends HELLO, then the listings from the root down to the working
+directory as pushes (DIR without a request, C3), then RUN naming the working directory's NodeRef;
+the agent starts the build once those listings are in, and gives up after 60 s.
 
 Rejected: a full-tree manifest before the start. For 100k entries that is about 1 MB compressed
 (est.), so about 0.2 s of link time at 6 MB/s plus a full local walk, and ten times that for a
@@ -431,6 +438,26 @@ Remote → local:
   checks pass in every run.
 - The build's writes go to staging (D13) and are read back from there; listings show the
   session's changes over the local listing.
+- `acola-remote` (tasks 5.2, 5.3): entries and attributes have a 1-hour timeout; a negative entry
+  is node id 0 with that entry timeout and attribute timeout 0. `FUSE_ATOMIC_O_TRUNC` too: without
+  it the kernel opened a file for rewrite without O_TRUNC and truncated it after, so the agent
+  fetched the old content first (3 MB for a 140 KB `cp` onto it) [v]. Content is fetched whole up
+  to 256 KiB, else in 256 KiB chunks with a readahead window from 1 to 32 chunks that doubles on
+  sequential reads. Inodes are never forgotten within a session.
+- [v] (`acola-remote` unit tests with a fake upstream, 2026-12-04): 50 lookups (40 missing) in a
+  new directory send one GETDIR; 64 concurrent opens and reads of one file send one READ;
+  sequential reads double the readahead window; a failed listing answers its waiters and is asked
+  again.
+- [v] (the Intel Mac client to the many-core host over the internet, about 115 ms RTT,
+  2026-12-04): 50 lookups in an uncached directory send one directory request; a 10 KiB header
+  read twice, one READ; a relative symlink in the tree and an absolute one resolve, a 0755 script
+  runs; a marker string the build read is in no file under `~/.acola` outside scratch
+  directories after the session.
+- [?] An 8 MiB read at ≥ 80% of the link rate (task 5.3): over the internet link above it took
+  9.9–28.5 s, against 3.4–5.5 s for `ssh HOST 'cat >/dev/null'` of the same file, with RTT samples
+  up to 1.1 s; `acola bench-link` misses its own rate gate on that link as well (0.37 against
+  ssh's 0.75 MB/s). The check over netem between the VMs waits for the builder VM to allow user
+  namespaces (D23).
 
 ### D11. Remote metadata cache
 
@@ -572,8 +599,27 @@ Scheduling:
   removed before its upload is never written; on case-insensitive APFS `Out.txt` and `out.txt`
   give one failure naming both, and a rename onto a case twin is refused, while the
   case-sensitive volume applies both; an applier dropped mid-upload leaves no file.
-- [?] CLOSE_WRITE carries no times: the remote sends SETATTR with the build's mtime after it, and
-  a temporary file left by a killed acola is removed on the next run (task 5.4).
+- Remote side (task 5.4): the build's writes go to anonymous files (created, then unlinked) in
+  `~/.acola/work/<tree id>/staging`; the first write to a file the build did not create copies it
+  there. A file is journaled 100 ms after its last close: CLOSE_WRITE leaves then, not at the
+  close, so write-then-rename journals CREATE, RENAME, CLOSE_WRITE and then SETATTR with the
+  build's mtime, and sends the content once. A write during the file's upload goes to a copy.
+- An output of 1 MiB or more carries its BLAKE3 in CLOSE_WRITE. The applier keeps the file it
+  would replace when size and hash match (setting the mode if it differs) and answers in APPLIED's
+  `hashed` list, a field added for this; the remote sends WDATA only after `have = false`.
+- EXIT leaves when every written file is journaled and its upload queued out. Lost: the build is
+  killed; the client applies what arrived whole and reports the rest (exit 255).
+- [v] (`acola-remote` and `acola-local` unit tests, 2026-12-04): write-then-rename sends the
+  content once; a file removed before its upload sends nothing; the upload waits 100 ms after the
+  last close; a rewrite during the upload goes to a copy; a hashed output waits for the answer,
+  and an unchanged one is kept with its inode.
+- [v] (the Intel Mac client to the many-core host over the internet, 2026-12-04): an unchanged
+  10 MiB output is not sent again (0 bytes, 1 skipped); killing the local ssh during a 100 MB
+  upload left a 1000-byte output whole and the large one absent, acola named it and exited 255,
+  and no build process was left; `Out.txt` and `out.txt` exit 70 naming both; an executable
+  output arrives with its mode and the build's mtime; 1000 outputs of 10 KiB add no stall; an
+  output edited locally is read in its edited form by the next run.
+- [?] A temporary file left by a killed acola (not its ssh) is not removed by the next run yet.
 
 ### D14. Implementation
 
@@ -625,6 +671,15 @@ Scheduling:
   - transport, profile and cipher, with the CPU per GB of ssh and sshd (D20).
 - `--trace-out FILE` writes every frame header with a timestamp.
 - Specs and performance gates are stated in these counters.
+- M1 (task 5.6) prints: transport and cipher; the link's smoothed RTT and the rate of what the
+  client sent; the build's wait on the network as a sum, for metadata (C1) and data (C2); the
+  agent's requests, misses, coalesced waits and content-store hits; journal operations, uploads,
+  unchanged and cancelled outputs, results not applied; and per class the messages and wire bytes
+  sent and the messages and body bytes received. Push and metadata-cache lines say they come with
+  M3 and M2. `--trace-out` writes a line per message as the client sends or receives it: seconds
+  since the start, direction, type, name and body length, flushed line by line.
+- [?] Per-lane counters, CPU per GB of ssh and sshd, and skipped FUSE options are not in
+  `--stats` yet.
 
 ### D16. Transport modes
 
@@ -802,6 +857,22 @@ older Intel Mac client.
   clean up first.
 - Rejected: the build's output on ssh's stderr, as in the prototype. A socket has no such channel,
   ssh gives no order between it and EXIT, and stdout and stderr would stay merged.
+- M1 (task 5.5): IO frames of both streams share one scheduler key, so they leave in the order
+  read. The client writes them to its stdout and stderr and waits while a descriptor is full:
+  ssh makes a descriptor it shares with acola non-blocking (`2>&1`), and writes ignoring EAGAIN
+  lost the end of a 1.3 MB output [v]. ssh starts with SIGINT and SIGQUIT ignored, which OpenSSH
+  keeps, so Ctrl-C reaches acola only and goes to the build as SIGNAL.
+- The build starts through `acola-agent --exec`, which resets SIGHUP, SIGINT, SIGQUIT, SIGTERM
+  and SIGPIPE to their defaults and unblocks all signals: util-linux `unshare --fork` on the
+  many-core host (RHEL 9) left SIGINT and SIGTERM ignored in the namespace, and a shell cannot trap
+  a signal ignored when it started, so a CMD trapping SIGINT was killed after 1 s instead [v].
+  A command not found exits 127, one that cannot run 126.
+- [v] (the Intel Mac client to the many-core host over the internet, about 115 ms RTT,
+  2026-12-04): `out` and `err` arrive on acola's stdout and stderr; 10 MiB of stdout arrive whole
+  before exit code 3; a line written while a 200 MB output uploaded (1.8–58 s) arrived with no
+  added delay against a line written while idle; Ctrl-C to a CMD trapping SIGINT wrote its marker
+  file, which came back, and acola exited 130 after 350 ms; in the smoke suite Ctrl-C ended the
+  build in 48 ms.
 
 ### D22. Local platform layer
 
@@ -886,6 +957,19 @@ has is a fast path behind this layer, never something the protocol depends on.
   without privileges, in a user namespace and through `fusermount3` (D10 has their kernels and
   FUSE options). On the many-core host io_uring is off entirely (`kernel.io_uring_disabled`
   2), `/var` is XFS (no fscrypt) and `/dev/shm` is a 135 GB tmpfs.
+- Linux column as built (task 5.1): the agent runs `unshare --user --map-root-user --mount
+  --propagation private --pid --fork --kill-child --mount-proc` with the namespace script, in a
+  process group of its own and with `PR_SET_PDEATHSIG` SIGKILL. The kernel lets only a descriptor
+  opened in the mount's user namespace mount FUSE there, so `acola-agent --mount SRC` opens
+  `/dev/fuse` inside, mounts `fuse.acola` (`MS_NOSUID|MS_NODEV`) and hands the descriptor to the
+  agent over a socket (SCM_RIGHTS); the agent serves it with `fuser`, accepting requests from the
+  namespace's uid 0. A signal goes to every process of `unshare`'s group but `unshare`; killing
+  `unshare` ends the namespace with every process in it.
+- [v] (the many-core host, 2026-12-04): the smoke suite's isolation and cleanup checks pass: the
+  mount is invisible outside the namespace, and Ctrl-C and a dropped connection leave no process.
+- [v] The builder VM (Ubuntu 26.04.1, kernel 7.0) has `kernel.apparmor_restrict_unprivileged_userns`
+  1: `unshare --user --map-root-user` fails writing `uid_map`, so the agent cannot run there
+  until an administrator relaxes it or adds a profile.
 - Without a mount namespace, two sessions of one tree at once cannot share the mount path: the
   second gets `src.2` and a warning that absolute paths in its outputs differ.
 - HELLO carries the host's system and architecture; the client picks per-host defaults by them.
@@ -941,6 +1025,12 @@ has is a fast path behind this layer, never something the protocol depends on.
   get other ids; a tree at the path of a removed root takes its entry over; a subdirectory finds
   the marker's or the git work tree's root; expired and forgotten host state is removed, symlinks
   inside not followed.
+- [v] (the Intel Mac client to the many-core host, 2026-12-04): the remote-build "Tree identity"
+  scenarios: a renamed tree built again at the same host path with nothing recompiled; a tree at
+  the same local path with another client registry (another `HOME`) did not see the first one's
+  scratch directory; a build from `src/lib` of a git work tree ran in `src/lib` of the same tree
+  with its scratch directories. `acola --forget HOST` removed the registry entry and the host's
+  `~/.acola/work/<tree id>`. The agent gets `-R` on its command line (`session --read-only`).
 - Rejected: the path as identity, as in the prototype (directory name plus a checksum of the
   path). Two machines with the same path would share state on a host, a moved tree would lose it,
   and a new tree at an old path would inherit the old one's scratch outputs.
@@ -1019,6 +1109,16 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   prototype sends the build's stdout to stderr. Each tree's checks run as a group of their own,
   side by side; in sequence the suite takes 160 s. In 12 runs, "build stdout does not corrupt
   SFTP" failed once and did not recur.
+- `native/tests/smoke.sh target/release/acola HOST` with native acola (task 5.7), from the Intel
+  Mac client to the many-core host over the internet (about 115 ms RTT), 2026-12-04: 19–22 s in
+  the last five runs; every check passes but the three that need `make` or `go`, which the host lacks (C
+  build, scratch build, Go build), and Java is skipped (no `mvn`). [?] The whole suite on a host
+  with the prototype's tools: the builder VM, once it allows user namespaces (D23) and has them.
+- [?] In the first two runs a session hung after the build's output until the suite's 120 s
+  timeout, and one more did in a manual run; none in about 30 runs since. A likely cause, fixed:
+  answers to readahead the build never used stayed queued after BYE, waiting for ACKs the agent
+  had stopped sending. The client now stops answering at EXIT, drops what is queued, and waits at
+  most 5 s for the agent to close the link.
 
 - Projects that take 5 to 10 minutes to build cold on an older Intel Mac client itself, one or more per
   supported tool, pinned by commit in `native/bench/corpus.toml`, plus acola building itself.
