@@ -4,62 +4,33 @@ use std::collections::BTreeSet;
 
 use arbitrary::{Arbitrary, Unstructured};
 
+use crate::fuzz::{Rng, check_round_trip};
 use crate::*;
-
-/// xorshift64*: deterministic inputs for `Arbitrary`.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn bytes(&mut self, n: usize) -> Vec<u8> {
-        (0..n).map(|_| self.next() as u8).collect()
-    }
-}
 
 const CASES: usize = 4000;
 
+/// A macro, not a generic fn: each case's message borrows from that case's input.
 macro_rules! round_trips {
     ($msg:ident, $seed:expr) => {{
         let mut rng = Rng($seed);
         let mut seen = BTreeSet::new();
+        let mut buf = Vec::new();
         for case in 0..CASES {
-            let len = 1 + (rng.next() % 2048) as usize;
-            let input = rng.bytes(len);
+            let n = 1 + rng.below(2048);
+            let input = rng.bytes(n);
             let Ok(m) = $msg::arbitrary(&mut Unstructured::new(&input)) else {
                 continue;
             };
             seen.insert(m.name());
-
-            // Frame round trip.
-            let mut buf = Vec::new();
-            m.encode_frame(&mut buf).unwrap();
-            assert_eq!(
-                buf.len(),
-                header_len(m.body_len()) + m.body_len(),
-                "case {case}"
-            );
-            let (f, n) = Frame::split(&buf).unwrap().unwrap();
-            assert_eq!((n, f.ty, f.flags), (buf.len(), m.ty(), 0));
-            assert_eq!($msg::decode_frame(f), Ok(m.clone()), "case {case}");
-
-            // The class is one the table lists.
-            let info = $msg::MESSAGES.iter().find(|i| i.code == m.ty()).unwrap();
-            assert_eq!(info.name, m.name());
-            assert!(info.classes.contains(&m.priority()), "{}", m.name());
+            check_round_trip(&m, &mut buf);
+            let body = &buf[header_len(m.body_len())..];
 
             // Unknown trailing bytes are ignored.
-            let mut longer = f.body.to_vec();
+            let mut longer = body.to_vec();
             longer.extend_from_slice(&rng.bytes(1 + case % 17));
             assert_eq!($msg::decode(m.ty(), &longer), Ok(m.clone()), "case {case}");
 
             // Every cut inside the fields is an error, not a panic.
-            let body = f.body;
             let step = (body.len() / 64).max(1);
             for cut in (0..body.len()).step_by(step) {
                 assert!(
@@ -71,8 +42,9 @@ macro_rules! round_trips {
 
             // A compressed frame is refused until the link decompresses it.
             let z = Frame {
+                ty: m.ty(),
                 flags: flags::ZSTD,
-                ..f
+                body,
             };
             assert_eq!($msg::decode_frame(z), Err(Error::Compressed(flags::ZSTD)));
         }
@@ -92,20 +64,21 @@ fn remote_messages_round_trip() {
 }
 
 #[test]
-fn codes_and_names_unique() {
-    for table in [LocalMsg::MESSAGES, RemoteMsg::MESSAGES] {
+fn codes_names_and_directions() {
+    for (table, local) in [(LocalMsg::MESSAGES, true), (RemoteMsg::MESSAGES, false)] {
         let codes: BTreeSet<_> = table.iter().map(|m| m.code).collect();
         let names: BTreeSet<_> = table.iter().map(|m| m.name).collect();
         assert_eq!(codes.len(), table.len());
         assert_eq!(names.len(), table.len());
-        for m in table {
-            assert!(
-                m.classes
-                    .iter()
-                    .all(|c| c.is_local_to_remote() == table[0].classes[0].is_local_to_remote())
-            );
+        for c in table.iter().flat_map(|m| m.classes) {
+            assert_eq!(c.is_local_to_remote(), local);
         }
     }
+}
+
+/// A message's code by name, so the tests follow the table.
+fn code(table: &[docs::MessageInfo], name: &str) -> u8 {
+    table.iter().find(|m| m.name == name).unwrap().code
 }
 
 #[test]
@@ -167,15 +140,15 @@ fn malformed_bodies_are_errors() {
     );
     // SIGNAL with an undefined signal number.
     assert_eq!(
-        LocalMsg::decode(0x09, &[3]),
+        LocalMsg::decode(code(LocalMsg::MESSAGES, "SIGNAL"), &[3]),
         Err(Error::InvalidValue {
             what: "SigNum",
             value: 3
         })
     );
-    // IO with a bool-like option tag of 2 in GETDIR's `cached`.
+    // An option tag of 2 in GETDIR's `cached`.
     assert_eq!(
-        RemoteMsg::decode(0x11, &[1, 1, 2]),
+        RemoteMsg::decode(code(RemoteMsg::MESSAGES, "GETDIR"), &[1, 1, 2]),
         Err(Error::InvalidValue {
             what: "option tag",
             value: 2
@@ -183,7 +156,10 @@ fn malformed_bodies_are_errors() {
     );
     // DIR with an entry count far above the bytes left.
     assert_eq!(
-        LocalMsg::decode(0x10, &[0, 1, 1, 0, 1, 0xff, 0x7f]),
+        LocalMsg::decode(
+            code(LocalMsg::MESSAGES, "DIR"),
+            &[0, 1, 1, 0, 1, 0xff, 0x7f]
+        ),
         Err(Error::Truncated)
     );
 }
@@ -210,7 +186,8 @@ fn names_borrow_from_the_buffer() {
 fn fuzz_body_on_random_streams() {
     let mut rng = Rng(7);
     for _ in 0..20_000 {
-        let len = (rng.next() % 256) as usize;
-        fuzz::decode_stream(&rng.bytes(len));
+        let n = rng.below(256);
+        let input = rng.bytes(n);
+        fuzz::decode_stream(&input);
     }
 }

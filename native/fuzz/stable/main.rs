@@ -7,30 +7,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
 
 use arbitrary::{Arbitrary, Unstructured};
-use rbuild_proto::{Frame, LocalMsg, RemoteMsg, fuzz};
-
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n.max(1) as u64) as usize
-    }
-
-    fn bytes(&mut self, n: usize) -> Vec<u8> {
-        (0..n).map(|_| self.next() as u8).collect()
-    }
-}
+use rbuild_proto::fuzz::{self, Counts, Rng};
+use rbuild_proto::{LocalMsg, Message, RemoteMsg};
 
 /// A stream of 1–8 valid frames of one direction, after the direction byte.
 fn valid_stream(rng: &mut Rng) -> Vec<u8> {
-    let dir = rng.next() as u8 & 1;
+    let dir = rng.next_u64() as u8 & 1;
     let mut out = vec![dir];
     for _ in 0..1 + rng.below(8) {
         let n = 16 + rng.below(1024);
@@ -77,32 +59,6 @@ fn mutate(rng: &mut Rng, data: &mut Vec<u8>) {
     }
 }
 
-#[derive(Default)]
-struct Counts {
-    inputs: u64,
-    frames_ok: u64,
-    frames_err: u64,
-}
-
-fn count(data: &[u8], c: &mut Counts) {
-    let Some((&dir, mut rest)) = data.split_first() else {
-        return;
-    };
-    while let Ok(Some((f, n))) = Frame::split(rest) {
-        let ok = if dir & 1 == 0 {
-            LocalMsg::decode_frame(f).is_ok()
-        } else {
-            RemoteMsg::decode_frame(f).is_ok()
-        };
-        if ok {
-            c.frames_ok += 1;
-        } else {
-            c.frames_err += 1;
-        }
-        rest = &rest[n..];
-    }
-}
-
 fn main() {
     let mut args = std::env::args().skip(1);
     let secs: u64 = args.next().map_or(600, |s| s.parse().expect("SECONDS"));
@@ -119,6 +75,7 @@ fn main() {
     eprintln!("stable fuzz of decode: {secs} s, seed {seed}");
     let mut rng = Rng(seed);
     let mut c = Counts::default();
+    let mut inputs = 0u64;
     let start = Instant::now();
     let mut report = start;
     while start.elapsed() < Duration::from_secs(secs) {
@@ -137,31 +94,32 @@ fn main() {
         if data.is_empty() {
             data.push(0);
         }
-        if catch_unwind(AssertUnwindSafe(|| fuzz::decode_stream(&data))).is_err() {
+        let Ok(n) = catch_unwind(AssertUnwindSafe(|| fuzz::decode_stream(&data))) else {
             std::fs::create_dir_all("crashes").unwrap();
-            let path = format!("crashes/crash-{seed}-{}", c.inputs);
+            let path = format!("crashes/crash-{seed}-{}", inputs);
             std::fs::write(&path, &data).unwrap();
-            eprintln!("panic on input {} (seed {seed}); saved to {path}", c.inputs);
+            eprintln!("panic on input {} (seed {seed}); saved to {path}", inputs);
             std::process::exit(1);
-        }
-        count(&data, &mut c);
-        c.inputs += 1;
+        };
+        c.ok += n.ok;
+        c.refused += n.refused;
+        inputs += 1;
         if report.elapsed() >= Duration::from_secs(60) {
             report = Instant::now();
             eprintln!(
                 "{:>4} s: {} inputs, {} frames decoded, {} refused",
                 start.elapsed().as_secs(),
-                c.inputs,
-                c.frames_ok,
-                c.frames_err
+                inputs,
+                c.ok,
+                c.refused
             );
         }
     }
     println!(
         "ok: {} s, seed {seed}, {} inputs, {} frames decoded, {} frames refused, no panic",
         start.elapsed().as_secs(),
-        c.inputs,
-        c.frames_ok,
-        c.frames_err
+        inputs,
+        c.ok,
+        c.refused
     );
 }

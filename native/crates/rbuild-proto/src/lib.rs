@@ -11,8 +11,10 @@ mod class;
 pub mod docs;
 mod error;
 mod frame;
+#[cfg(any(test, feature = "arbitrary"))]
 pub mod fuzz;
 pub mod hello;
+mod message;
 mod messages;
 pub mod wire;
 
@@ -22,6 +24,7 @@ mod tests;
 pub use class::Class;
 pub use error::{Error, Result};
 pub use frame::{Frame, MAX_FRAME, flags, header_len, put_header};
-pub use hello::{Agreed, Offer, PROTOCOL_VERSION, negotiate};
+pub use hello::{Agreed, PROTOCOL_VERSION, negotiate};
+pub use message::Message;
 pub use messages::*;
 pub use wire::NodeRef;

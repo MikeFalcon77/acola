@@ -2,9 +2,9 @@
 
 use std::fmt::Write;
 
-use crate::hello::{self, caps, cpu};
+use crate::hello::{self, CAPABILITIES, CPU_FEATURES};
 use crate::messages::{ENUMS, LocalMsg, RECORDS, RemoteMsg};
-use crate::{Class, MAX_FRAME};
+use crate::{Class, MAX_FRAME, Message, flags};
 
 pub struct EnumInfo {
     pub name: &'static str,
@@ -28,18 +28,15 @@ pub struct FieldInfo {
 pub struct MessageInfo {
     pub code: u8,
     pub name: &'static str,
-    pub variant: &'static str,
-    /// The body record's type as written in the table, e.g. `Dir < 'a >`.
+    /// The body record's name.
     pub body: &'static str,
+    pub body_doc: &'static str,
+    pub fields: fn() -> Vec<FieldInfo>,
     pub classes: &'static [Class],
     pub doc: &'static str,
 }
 
 impl MessageInfo {
-    pub fn body_record(&self) -> &'static str {
-        self.body.split('<').next().unwrap_or(self.body).trim()
-    }
-
     pub fn class_names(&self) -> String {
         let names: Vec<_> = self.classes.iter().map(|c| c.name()).collect();
         names.join(" or ")
@@ -55,15 +52,16 @@ fn text(doc: &str) -> String {
     doc.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn record(name: &str) -> &'static RecordInfo {
-    RECORDS
-        .iter()
-        .find(|r| r.name == name)
-        .expect("message body is a record")
+/// Writes a doc comment as a paragraph, if there is one.
+fn para(out: &mut String, doc: &str) {
+    let t = text(doc);
+    if !t.is_empty() {
+        let _ = writeln!(out, "{t}\n");
+    }
 }
 
-fn field_table(out: &mut String, r: &RecordInfo) {
-    let fields = (r.fields)();
+fn field_table(out: &mut String, fields: fn() -> Vec<FieldInfo>) {
+    let fields = fields();
     if fields.is_empty() {
         out.push_str("Empty body.\n\n");
         return;
@@ -75,7 +73,9 @@ fn field_table(out: &mut String, r: &RecordInfo) {
     out.push('\n');
 }
 
-const INTRO: &str = "\
+macro_rules! INTRO {
+    () => {
+        "\
 # rbuild wire protocol
 
 Generated from the message table in `crates/rbuild-proto/src/messages.rs`; do not edit.
@@ -87,15 +87,15 @@ Generated from the message table in `crates/rbuild-proto/src/messages.rs`; do no
 
 Each lane and direction is a stream of frames:
 
-```
+```text
 len varint | type u8 | flags u8 | body
 ```
 
 - `len` counts the type, flags and body bytes, so it is at least 2. A `len` above
-  MAX_FRAME bytes is an error as soon as it is read.
+  {max_frame} bytes ({max_mib} MiB) is an error as soon as it is read.
 - `type` is the message code from the tables below; codes are per direction. An unknown code
   is an error.
-- `flags` bits: `0x01` the body is a flush of the lane's zstd stream, `0x02` the body is
+- `flags` bits: `{zstd:#04x}` the body is a flush of the lane's zstd stream, `{fast:#04x}` the body is
   compressed with the fast codec (D6). At most one of them; other bits are reserved and must be
   zero. Messages are decoded from uncompressed bodies only: the link decompresses first.
 - `body` is the message's fields, in table order, with no tags or padding.
@@ -122,16 +122,24 @@ A message gains fields only at its end, each sent only under a capability both H
 A decoder ignores bytes after the fields it knows. Records inside lists never change. A new
 message type is sent only under a capability.
 
-";
+"
+    };
+}
 
 /// The whole of `protocol.md`.
 pub fn protocol_md() -> String {
-    let mut out = INTRO.replace("MAX_FRAME", &format!("{MAX_FRAME} (16 MiB)"));
+    let mut out = format!(
+        INTRO!(),
+        max_frame = MAX_FRAME,
+        max_mib = MAX_FRAME >> 20,
+        zstd = flags::ZSTD,
+        fast = flags::FAST,
+    );
 
     out.push_str("## Versions and capabilities\n\n");
     out.push_str(
-        "Both HELLOs start with `version`, `min_version`, `release` and `capabilities`; these \
-         four never move, so a peer reads them before the rest of the body. Two peers are \
+        "Both HELLOs start with `HelloHead` (`version`, `min_version`, `release`, `capabilities`), \
+         whose layout never changes, so a peer reads it before the rest of the body. Two peers are \
          compatible when each one's `version` is at least the other's `min_version`; the \
          session then speaks the lower `version` and uses the capabilities both offered. \
          Otherwise the session ends with an error naming both releases and versions.\n\n",
@@ -144,30 +152,14 @@ pub fn protocol_md() -> String {
     )
     .unwrap();
     out.push_str("| Capability bit | Name | Meaning |\n|---|---|---|\n");
-    for (bit, name, what) in [
-        (
-            caps::ZSTD,
-            "ZSTD",
-            "zstd stream per lane and direction (D6)",
-        ),
-        (caps::FAST_CODEC, "FAST_CODEC", "the fast codec (D6)"),
-        (caps::LANES, "LANES", "bulk lanes (D4)"),
-        (
-            caps::METADATA_CACHE,
-            "METADATA_CACHE",
-            "remote metadata cache (D11)",
-        ),
-        (caps::KEPT_OUTPUTS, "KEPT_OUTPUTS", "kept outputs (D25)"),
-    ] {
-        writeln!(out, "| `{bit:#x}` | {name} | {what} |").unwrap();
+    for (bit, name, what) in CAPABILITIES {
+        let _ = writeln!(out, "| `{bit:#x}` | {name} | {what} |");
     }
     out.push_str("\n| CPU bit | Name | Meaning |\n|---|---|---|\n");
-    writeln!(
-        out,
-        "| `{:#x}` | AES | AES instructions (D20) |\n",
-        cpu::AES
-    )
-    .unwrap();
+    for (bit, name, what) in CPU_FEATURES {
+        let _ = writeln!(out, "| `{bit:#x}` | {name} | {what} |");
+    }
+    out.push('\n');
 
     out.push_str("## Priority classes\n\n");
     out.push_str(
@@ -206,49 +198,36 @@ pub fn protocol_md() -> String {
         writeln!(out, "## Messages, {title}\n").unwrap();
         out.push_str("| Code | Message | Class | Body |\n|---|---|---|---|\n");
         for m in table {
-            let body = m.body_record();
-            writeln!(
+            let _ = writeln!(
                 out,
-                "| `{:#04x}` | {} | {} | `{body}` |",
+                "| `{:#04x}` | {} | {} | `{}` |",
                 m.code,
                 m.name,
-                m.class_names()
-            )
-            .unwrap();
+                m.class_names(),
+                m.body
+            );
         }
         out.push('\n');
         for m in table {
-            let r = record(m.body_record());
-            bodies.push(r.name);
-            writeln!(out, "### {:#04x} {}\n", m.code, m.name).unwrap();
-            for doc in [r.doc, m.doc] {
-                let t = text(doc);
-                if !t.is_empty() {
-                    writeln!(out, "{t}").unwrap();
-                }
-            }
-            writeln!(out, "Class {}, body `{}`.\n", m.class_names(), r.name).unwrap();
-            field_table(&mut out, r);
+            bodies.push(m.body);
+            let _ = writeln!(out, "### {:#04x} {}\n", m.code, m.name);
+            para(&mut out, &format!("{} {}", m.body_doc, m.doc));
+            let _ = writeln!(out, "Class {}, body `{}`.\n", m.class_names(), m.body);
+            field_table(&mut out, m.fields);
         }
     }
 
     out.push_str("## Records\n\nRecords appear inside messages, encoded field by field.\n\n");
     for r in RECORDS.iter().filter(|r| !bodies.contains(&r.name)) {
-        writeln!(out, "### {}\n", r.name).unwrap();
-        let t = text(r.doc);
-        if !t.is_empty() {
-            writeln!(out, "{t}\n").unwrap();
-        }
-        field_table(&mut out, r);
+        let _ = writeln!(out, "### {}\n", r.name);
+        para(&mut out, r.doc);
+        field_table(&mut out, r.fields);
     }
 
     out.push_str("## Enums\n\nOne byte each.\n\n");
     for e in ENUMS {
-        writeln!(out, "### {}\n", e.name).unwrap();
-        let t = text(e.doc);
-        if !t.is_empty() {
-            writeln!(out, "{t}\n").unwrap();
-        }
+        let _ = writeln!(out, "### {}\n", e.name);
+        para(&mut out, e.doc);
         out.push_str("| Value | Name | Notes |\n|---|---|---|\n");
         for (v, name, doc) in e.values {
             writeln!(out, "| {v} | {name} | {} |", text(doc)).unwrap();
@@ -292,12 +271,5 @@ mod tests {
             have == want,
             "native/docs/protocol.md is stale; run RBUILD_BLESS=1 cargo test -p rbuild-proto"
         );
-    }
-
-    #[test]
-    fn every_body_is_a_record() {
-        for m in LocalMsg::MESSAGES.iter().chain(RemoteMsg::MESSAGES) {
-            record(m.body_record());
-        }
     }
 }

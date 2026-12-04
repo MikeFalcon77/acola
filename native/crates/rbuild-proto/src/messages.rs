@@ -1,9 +1,8 @@
 //! The message table: every field enum, record and message of both directions. Codecs, property
 //! tests, the fuzz target and `native/docs/protocol.md` are generated from it.
 //!
-//! Rules (D5): fields are encoded in the order listed; a message gains fields only at its end,
-//! each behind a capability agreed in HELLO; records inside lists never change. Times are
-//! nanoseconds since the Unix epoch. Errno values are Linux's.
+//! Fields are encoded in the order listed; the encoding and evolution rules are in
+//! `protocol.md`. A row with two classes `[reply | push]` uses the first when its `req` is set.
 
 use crate::wire::NodeRef;
 
@@ -154,6 +153,19 @@ protocol! {
             value: u64,
         }
 
+        /// What a peer offers; the first field of both HELLOs, so a peer reads it even when the
+        /// rest of the HELLO has another layout.
+        HelloHead<'a> {
+            /// Protocol version spoken.
+            version: u32,
+            /// Oldest peer protocol version accepted.
+            min_version: u32,
+            /// Release, e.g. `0.1.0`, for error messages.
+            release: &'a [u8],
+            /// Capability bits offered (`hello::CAPABILITIES`).
+            capabilities: u64,
+        }
+
         // ---- shared bodies ----
         /// Bytes received on a lane, every 16 KiB or 5 ms (D8).
         Ack {
@@ -180,14 +192,8 @@ protocol! {
 
         // ---- local → remote bodies ----
         LocalHello<'a> {
-            /// Protocol version spoken. Never moves: read before anything else (D5).
-            version: u32,
-            /// Oldest peer protocol version accepted. Never moves.
-            min_version: u32,
-            /// Release, e.g. `0.1.0`, for error messages. Never moves.
-            release: &'a [u8],
-            /// Capability bits offered (`caps`). Never moves.
-            capabilities: u64,
+            /// Never moves: read before the rest (D5).
+            head: HelloHead<'a>,
             /// Identifies the session to its lanes (D4).
             session_token: [u8; 32],
             /// Tree id (D24).
@@ -293,14 +299,8 @@ protocol! {
 
         // ---- remote → local bodies ----
         RemoteHello<'a> {
-            /// Protocol version spoken. Never moves.
-            version: u32,
-            /// Oldest peer protocol version accepted. Never moves.
-            min_version: u32,
-            /// Release, e.g. `0.1.0`. Never moves.
-            release: &'a [u8],
-            /// Capability bits offered (`caps`). Never moves.
-            capabilities: u64,
+            /// Never moves: read before the rest (D5).
+            head: HelloHead<'a>,
             /// `uname -s` (D23).
             system: &'a [u8],
             /// `uname -m`.
@@ -449,15 +449,13 @@ protocol! {
         0x0b INVAL Inval(Inval<'a>) [C0];
         0x0c APPLIED Applied(Applied<'a>) [C0];
         /// C1 when it answers a GETDIR, C3 when pushed.
-        0x10 DIR Dir(Dir<'a>) [C1 | C3]
-            |m| if m.req.is_some() { crate::Class::C1 } else { crate::Class::C3 };
+        0x10 DIR Dir(Dir<'a>) [C1 | C3];
         0x11 ENTRY Entry(EntryReply<'a>) [C1];
         0x12 ATTR Attr(AttrReply<'a>) [C1];
         0x13 VALID Valid(Valid) [C1];
         0x14 ERR Err(ErrReply) [C1];
         /// C2 when it answers a READ, C4 when pushed (the predictor may demote it to C5).
-        0x18 DATA Data(Data<'a>) [C2 | C4]
-            |m| if m.req.is_some() { crate::Class::C2 } else { crate::Class::C4 };
+        0x18 DATA Data(Data<'a>) [C2 | C4];
         0x20 PLAN Plan(Plan) [C3];
     }
 

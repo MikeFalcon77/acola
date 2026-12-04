@@ -32,24 +32,9 @@ impl Class {
         Class::U4,
     ];
 
-    /// Rank within its direction: 0 is sent first.
-    pub fn rank(self) -> u8 {
-        match self {
-            Class::C0 | Class::U0 => 0,
-            Class::C1 | Class::U1 => 1,
-            Class::C2 | Class::U2 => 2,
-            Class::C3 | Class::U3 => 3,
-            Class::C4 | Class::U4 => 4,
-            Class::C5 => 5,
-        }
-    }
-
     /// Local → remote classes are C, remote → local ones U.
     pub fn is_local_to_remote(self) -> bool {
-        matches!(
-            self,
-            Class::C0 | Class::C1 | Class::C2 | Class::C3 | Class::C4 | Class::C5
-        )
+        self < Class::U0
     }
 
     /// Bulk classes are paced by the bulk window and may use the extra lanes (D4, D8).
@@ -61,19 +46,10 @@ impl Class {
     }
 
     pub fn name(self) -> &'static str {
-        match self {
-            Class::C0 => "C0",
-            Class::C1 => "C1",
-            Class::C2 => "C2",
-            Class::C3 => "C3",
-            Class::C4 => "C4",
-            Class::C5 => "C5",
-            Class::U0 => "U0",
-            Class::U1 => "U1",
-            Class::U2 => "U2",
-            Class::U3 => "U3",
-            Class::U4 => "U4",
-        }
+        const NAMES: [&str; 11] = [
+            "C0", "C1", "C2", "C3", "C4", "C5", "U0", "U1", "U2", "U3", "U4",
+        ];
+        NAMES[self as usize]
     }
 
     pub fn description(self) -> &'static str {

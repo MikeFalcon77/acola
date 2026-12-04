@@ -3,15 +3,18 @@
 //! classes, `Arbitrary` for property tests and fuzzing, and the registries `protocol.md` is
 //! generated from.
 
-/// A message's priority class: a constant, or an expression over the message `m`.
+/// A message's priority class: one class, or `reply | push` chosen by whether `req` is set.
 macro_rules! class_of {
-    ($m:ident; [$c:ident]) => {
+    ($m:ident; $c:ident) => {
         $crate::Class::$c
     };
-    ($m:ident; [$($c:ident)+]; |$b:ident| $e:expr) => {{
-        let $b = $m;
-        $e
-    }};
+    ($m:ident; $reply:ident | $push:ident) => {
+        if $m.req.is_some() {
+            $crate::Class::$reply
+        } else {
+            $crate::Class::$push
+        }
+    };
 }
 
 macro_rules! protocol {
@@ -37,8 +40,8 @@ macro_rules! protocol {
             messages $dir:ident ($dirname:literal) {
                 $(
                     $(#[doc = $md:literal])*
-                    $code:literal $wire:ident $var:ident ($body:ty)
-                        [$($cls:ident)|+] $(|$b:ident| $cexpr:expr)? ;
+                    $code:literal $wire:ident $var:ident ($body:ident $(<$blt:lifetime>)?)
+                        [$cls:ident $(| $push:ident)?] ;
                 )*
             }
         )*
@@ -128,6 +131,8 @@ macro_rules! protocol {
             }
 
             impl $(<$rlt>)? $rname $(<$rlt>)? {
+                const DOC: &'static str = concat!($($rd, "\n"),*);
+
                 fn doc_fields() -> Vec<$crate::docs::FieldInfo> {
                     vec![$(
                         $crate::docs::FieldInfo {
@@ -153,7 +158,7 @@ macro_rules! protocol {
         pub(crate) const RECORDS: &[$crate::docs::RecordInfo] = &[$(
             $crate::docs::RecordInfo {
                 name: stringify!($rname),
-                doc: concat!($($rd, "\n"),*),
+                doc: $rname::DOC,
                 fields: $rname::doc_fields,
             },
         )*];
@@ -163,82 +168,75 @@ macro_rules! protocol {
             $(#[doc = $dd])*
             #[derive(Debug, Clone, PartialEq, Eq)]
             pub enum $dir<'a> {
-                $( $(#[doc = $md])* $var($body), )*
+                $( $(#[doc = $md])* $var($body $(<$blt>)?), )*
             }
 
-            impl<'a> $dir<'a> {
-                /// Which way these messages travel.
-                pub const DIRECTION: &'static str = $dirname;
+            impl<'a> $crate::Message<'a> for $dir<'a> {
+                const DIRECTION: &'static str = $dirname;
 
-                /// Every message of this direction, in table order.
-                pub const MESSAGES: &'static [$crate::docs::MessageInfo] = &[$(
+                const MESSAGES: &'static [$crate::docs::MessageInfo] = &[$(
                     $crate::docs::MessageInfo {
                         code: $code,
                         name: stringify!($wire),
-                        variant: stringify!($var),
                         body: stringify!($body),
-                        classes: &[$($crate::Class::$cls),+],
+                        body_doc: $body::DOC,
+                        fields: $body::doc_fields,
+                        classes: &[$crate::Class::$cls $(, $crate::Class::$push)?],
                         doc: concat!($($md, "\n"),*),
                     },
                 )*];
 
-                /// The frame type code.
-                pub fn ty(&self) -> u8 {
-                    match self { $( Self::$var(_) => $code, )* }
+                fn info(&self) -> &'static $crate::docs::MessageInfo {
+                    #[allow(dead_code)]
+                    enum Ix { $($var),* }
+                    let i = match self { $( Self::$var(_) => Ix::$var as usize, )* };
+                    &Self::MESSAGES[i]
                 }
 
-                /// The message's name in the protocol, e.g. `"DIR"`.
-                pub fn name(&self) -> &'static str {
-                    match self { $( Self::$var(_) => stringify!($wire), )* }
-                }
-
-                /// The priority class the sender queues this message in (D7).
-                pub fn priority(&self) -> $crate::Class {
+                fn priority(&self) -> $crate::Class {
                     match self {
-                        $( Self::$var(_m) => class_of!(_m; [$($cls)+] $(; |$b| $cexpr)?), )*
+                        $( Self::$var(_m) => class_of!(_m; $cls $(| $push)?), )*
                     }
                 }
 
-                /// Bytes of the encoded body.
-                pub fn body_len(&self) -> usize {
+                fn body_len(&self) -> usize {
                     use $crate::wire::Wire;
                     match self { $( Self::$var(m) => m.encoded_len(), )* }
                 }
 
-                pub fn encode_body(&self, out: &mut Vec<u8>) {
+                fn encode_body(&self, out: &mut Vec<u8>) {
                     use $crate::wire::Wire;
                     match self { $( Self::$var(m) => m.encode(out), )* }
                 }
 
-                /// Appends the whole frame, uncompressed.
-                pub fn encode_frame(&self, out: &mut Vec<u8>) -> $crate::Result<()> {
-                    $crate::frame::put_header(out, self.ty(), 0, self.body_len())?;
-                    self.encode_body(out);
-                    Ok(())
+                #[cfg(any(test, feature = "arbitrary"))]
+                fn round_trips(&self, buf: &mut Vec<u8>) -> bool {
+                    buf.clear();
+                    if self.encode_frame(buf).is_err() {
+                        return false;
+                    }
+                    match $crate::Frame::split(buf) {
+                        Ok(Some((f, n))) if n == buf.len() && f.ty == self.ty() => {
+                            $dir::decode_frame(f).is_ok_and(|m| &m == self)
+                        }
+                        _ => false,
+                    }
                 }
 
-                /// Decodes a body; bytes after the known fields are ignored (D5).
-                pub fn decode(ty: u8, body: &'a [u8]) -> $crate::Result<Self> {
+                fn decode(ty: u8, body: &'a [u8]) -> $crate::Result<Self> {
                     use $crate::wire::Wire;
                     let mut r = $crate::wire::Reader::new(body);
                     match ty {
-                        $( $code => Ok(Self::$var(<$body>::decode(&mut r)?)), )*
+                        $( $code => Ok(Self::$var(<$body $(<$blt>)?>::decode(&mut r)?)), )*
                         _ => Err($crate::Error::UnknownType { direction: $dirname, ty }),
                     }
-                }
-
-                /// Decodes an uncompressed frame.
-                pub fn decode_frame(frame: $crate::Frame<'a>) -> $crate::Result<Self> {
-                    if frame.flags & $crate::flags::KNOWN != 0 {
-                        return Err($crate::Error::Compressed(frame.flags));
-                    }
-                    Self::decode(frame.ty, frame.body)
                 }
             }
 
             #[cfg(any(test, feature = "arbitrary"))]
             impl<'a> arbitrary::Arbitrary<'a> for $dir<'a> {
                 fn arbitrary(u: &mut arbitrary::Unstructured<'a>) -> arbitrary::Result<Self> {
+                    use $crate::Message;
                     let mut _i = u.choose_index(Self::MESSAGES.len())?;
                     $(
                         if _i == 0 {

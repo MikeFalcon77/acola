@@ -105,7 +105,7 @@ macro_rules! unsigned {
         }
     )*};
 }
-unsigned!(u16, u32, u64);
+unsigned!(u32, u64);
 
 macro_rules! signed {
     ($($t:ty),*) => {$(
@@ -243,7 +243,9 @@ impl<'a, T: Wire<'a>> Wire<'a> for Vec<T> {
         if n > r.remaining() as u64 {
             return Err(Error::Truncated);
         }
-        let mut v = Vec::with_capacity(n as usize);
+        // A small first reservation: a malformed count must not reserve
+        // `remaining × size_of::<T>()` before failing.
+        let mut v = Vec::with_capacity((n as usize).min(64));
         for _ in 0..n {
             v.push(T::decode(r)?);
         }

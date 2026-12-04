@@ -9,12 +9,12 @@ Generated from the message table in `crates/rbuild-proto/src/messages.rs`; do no
 
 Each lane and direction is a stream of frames:
 
-```
+```text
 len varint | type u8 | flags u8 | body
 ```
 
 - `len` counts the type, flags and body bytes, so it is at least 2. A `len` above
-  16777216 (16 MiB) bytes is an error as soon as it is read.
+  16777216 bytes (16 MiB) is an error as soon as it is read.
 - `type` is the message code from the tables below; codes are per direction. An unknown code
   is an error.
 - `flags` bits: `0x01` the body is a flush of the lane's zstd stream, `0x02` the body is
@@ -46,7 +46,7 @@ message type is sent only under a capability.
 
 ## Versions and capabilities
 
-Both HELLOs start with `version`, `min_version`, `release` and `capabilities`; these four never move, so a peer reads them before the rest of the body. Two peers are compatible when each one's `version` is at least the other's `min_version`; the session then speaks the lower `version` and uses the capabilities both offered. Otherwise the session ends with an error naming both releases and versions.
+Both HELLOs start with `HelloHead` (`version`, `min_version`, `release`, `capabilities`), whose layout never changes, so a peer reads it before the rest of the body. Two peers are compatible when each one's `version` is at least the other's `min_version`; the session then speaks the lower `version` and uses the capabilities both offered. Otherwise the session ends with an error naming both releases and versions.
 
 This build: protocol 1, accepting peers from 1.
 
@@ -60,7 +60,7 @@ This build: protocol 1, accepting peers from 1.
 
 | CPU bit | Name | Meaning |
 |---|---|---|
-| `0x1` | AES | AES instructions (D20) |
+| `0x1` | AES | AES instructions: AES-NI, ARMv8 AES (D20) |
 
 ## Priority classes
 
@@ -110,10 +110,7 @@ Class C0, body `LocalHello`.
 
 | Field | Encoding | Notes |
 |---|---|---|
-| `version` | u32 | Protocol version spoken. Never moves: read before anything else (D5). |
-| `min_version` | u32 | Oldest peer protocol version accepted. Never moves. |
-| `release` | bytes | Release, e.g. `0.1.0`, for error messages. Never moves. |
-| `capabilities` | u64 | Capability bits offered (`caps`). Never moves. |
+| `head` | [`HelloHead`](#hellohead) | Never moves: read before the rest (D5). |
 | `session_token` | [u8; 32] | Identifies the session to its lanes (D4). |
 | `tree_id` | [u8; 16] | Tree id (D24). |
 | `cache_key` | [u8; 32] | Per-tree key of the metadata cache and kept outputs (D11, D25); AES-128-GCM uses its first 16 bytes. |
@@ -124,6 +121,7 @@ Class C0, body `LocalHello`.
 ### 0x02 ACK
 
 Bytes received on a lane, every 16 KiB or 5 ms (D8).
+
 Class C0, body `Ack`.
 
 | Field | Encoding | Notes |
@@ -154,6 +152,7 @@ Class C0, body `Pong`.
 ### 0x05 BYE
 
 End of the session.
+
 Class C0, body `Bye`.
 
 Empty body.
@@ -161,6 +160,7 @@ Empty body.
 ### 0x06 CONNECT
 
 First frame on a direct socket (D17).
+
 Class C0, body `Connect`.
 
 | Field | Encoding | Notes |
@@ -171,6 +171,7 @@ Class C0, body `Connect`.
 ### 0x07 AUTH
 
 `tcp-plain` only: the client's signature over both nonces and both keys (D17).
+
 Class C0, body `LocalAuth`.
 
 | Field | Encoding | Notes |
@@ -180,6 +181,7 @@ Class C0, body `LocalAuth`.
 ### 0x08 RUN
 
 The command (D21).
+
 Class C0, body `Run`.
 
 | Field | Encoding | Notes |
@@ -199,6 +201,7 @@ Class C0, body `Signal`.
 ### 0x0a CACHE_DELTA
 
 Invalidations since the token the remote confirmed (D11).
+
 Class C0, body `CacheDelta`.
 
 | Field | Encoding | Notes |
@@ -228,8 +231,8 @@ Class C0, body `Applied`.
 
 ### 0x10 DIR
 
-A directory listing, or one page of it (D1).
-C1 when it answers a GETDIR, C3 when pushed.
+A directory listing, or one page of it (D1). C1 when it answers a GETDIR, C3 when pushed.
+
 Class C1 or C3, body `Dir`.
 
 | Field | Encoding | Notes |
@@ -244,6 +247,7 @@ Class C1 or C3, body `Dir`.
 ### 0x11 ENTRY
 
 Answer to LOOKUP.
+
 Class C1, body `EntryReply`.
 
 | Field | Encoding | Notes |
@@ -256,6 +260,7 @@ Class C1, body `EntryReply`.
 ### 0x12 ATTR
 
 Answer to GETATTR.
+
 Class C1, body `AttrReply`.
 
 | Field | Encoding | Notes |
@@ -267,6 +272,7 @@ Class C1, body `AttrReply`.
 ### 0x13 VALID
 
 Answer to VALIDATE.
+
 Class C1, body `Valid`.
 
 | Field | Encoding | Notes |
@@ -286,6 +292,7 @@ Class C1, body `ErrReply`.
 ### 0x18 DATA
 
 C2 when it answers a READ, C4 when pushed (the predictor may demote it to C5).
+
 Class C2 or C4, body `Data`.
 
 | Field | Encoding | Notes |
@@ -344,10 +351,7 @@ Class U0, body `RemoteHello`.
 
 | Field | Encoding | Notes |
 |---|---|---|
-| `version` | u32 | Protocol version spoken. Never moves. |
-| `min_version` | u32 | Oldest peer protocol version accepted. Never moves. |
-| `release` | bytes | Release, e.g. `0.1.0`. Never moves. |
-| `capabilities` | u64 | Capability bits offered (`caps`). Never moves. |
+| `head` | [`HelloHead`](#hellohead) | Never moves: read before the rest (D5). |
 | `system` | bytes | `uname -s` (D23). |
 | `arch` | bytes | `uname -m`. |
 | `cpu` | u32 | CPU crypto features (`cpu` bits, D20). |
@@ -358,6 +362,7 @@ Class U0, body `RemoteHello`.
 ### 0x02 ACK
 
 Bytes received on a lane, every 16 KiB or 5 ms (D8).
+
 Class U0, body `Ack`.
 
 | Field | Encoding | Notes |
@@ -388,6 +393,7 @@ Class U0, body `Pong`.
 ### 0x05 BYE
 
 End of the session.
+
 Class U0, body `Bye`.
 
 Empty body.
@@ -395,6 +401,7 @@ Empty body.
 ### 0x07 AUTH
 
 `tcp-plain` only: the listener's nonce and signature (D17).
+
 Class U0, body `RemoteAuth`.
 
 | Field | Encoding | Notes |
@@ -405,6 +412,7 @@ Class U0, body `RemoteAuth`.
 ### 0x08 EXIT
 
 The build's end; sent after the last IO frame (D21).
+
 Class U0, body `Exit`.
 
 | Field | Encoding | Notes |
@@ -417,6 +425,7 @@ Class U0, body `Exit`.
 ### 0x10 IO
 
 Build output, at most 16 KiB per frame (D21).
+
 Class U1, body `Io`.
 
 | Field | Encoding | Notes |
@@ -469,8 +478,8 @@ Class U1, body `Read`.
 
 ### 0x15 PROMOTE
 
-Items of earlier PLANs.
-Announced items needed now: the local side sends them at demand priority (D9).
+Items of earlier PLANs. Announced items needed now: the local side sends them at demand priority (D9).
+
 Class U1, body `PlanRefs`.
 
 | Field | Encoding | Notes |
@@ -496,8 +505,8 @@ Class U2, body `Touch`.
 
 ### 0x21 HAVE
 
-Items of earlier PLANs.
-Announced items the remote already holds.
+Items of earlier PLANs. Announced items the remote already holds.
+
 Class U2, body `PlanRefs`.
 
 | Field | Encoding | Notes |
@@ -506,8 +515,8 @@ Class U2, body `PlanRefs`.
 
 ### 0x22 DECLINE
 
-Items of earlier PLANs.
-Announced items the remote does not want.
+Items of earlier PLANs. Announced items the remote does not want.
+
 Class U2, body `PlanRefs`.
 
 | Field | Encoding | Notes |
@@ -517,6 +526,7 @@ Class U2, body `PlanRefs`.
 ### 0x30 CREATE
 
 CREATE and MKDIR.
+
 Class U3, body `NewNode`.
 
 | Field | Encoding | Notes |
@@ -530,6 +540,7 @@ Class U3, body `NewNode`.
 ### 0x31 MKDIR
 
 CREATE and MKDIR.
+
 Class U3, body `NewNode`.
 
 | Field | Encoding | Notes |
@@ -566,6 +577,7 @@ Class U3, body `NewLink`.
 ### 0x34 UNLINK
 
 UNLINK and RMDIR.
+
 Class U3, body `Remove`.
 
 | Field | Encoding | Notes |
@@ -577,6 +589,7 @@ Class U3, body `Remove`.
 ### 0x35 RMDIR
 
 UNLINK and RMDIR.
+
 Class U3, body `Remove`.
 
 | Field | Encoding | Notes |
@@ -789,6 +802,17 @@ A named counter in EXIT's statistics (D15).
 |---|---|---|
 | `name` | bytes |  |
 | `value` | u64 |  |
+
+### HelloHead
+
+What a peer offers; the first field of both HELLOs, so a peer reads it even when the rest of the HELLO has another layout.
+
+| Field | Encoding | Notes |
+|---|---|---|
+| `version` | u32 | Protocol version spoken. |
+| `min_version` | u32 | Oldest peer protocol version accepted. |
+| `release` | bytes | Release, e.g. `0.1.0`, for error messages. |
+| `capabilities` | u64 | Capability bits offered (`hello::CAPABILITIES`). |
 
 ## Enums
 

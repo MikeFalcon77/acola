@@ -1,13 +1,13 @@
 //! Version and capability negotiation in HELLO (D5, task 2.3).
 //!
-//! Both HELLOs start with the same four fields, which never move: `version`, `min_version`,
-//! `release` and `capabilities`. A peer reads them with [`Offer::peek`] before decoding the rest,
-//! so a peer whose HELLO has a different layout still gets an error naming both versions.
+//! Both HELLOs start with a [`HelloHead`], whose layout never changes. A peer decodes it before
+//! the rest, so a peer whose HELLO has a different layout still gets an error naming both
+//! versions.
 
 use std::fmt;
 
 use crate::error::{Error, Result};
-use crate::messages::{LocalHello, RemoteHello};
+use crate::messages::HelloHead;
 use crate::wire::{Reader, Wire};
 
 /// Protocol version spoken by this build.
@@ -22,37 +22,43 @@ pub const RELEASE: &str = env!("CARGO_PKG_VERSION");
 /// Capability bits in HELLO. A feature is used only when both sides offer it; a field added to
 /// the end of a message is sent only under its capability (D5).
 pub mod caps {
-    /// zstd stream per lane and direction (D6).
     pub const ZSTD: u64 = 1 << 0;
-    /// The fast codec (D6).
     pub const FAST_CODEC: u64 = 1 << 1;
-    /// Bulk lanes (D4).
     pub const LANES: u64 = 1 << 2;
-    /// Remote metadata cache (D11).
     pub const METADATA_CACHE: u64 = 1 << 3;
-    /// Kept outputs (D25).
     pub const KEPT_OUTPUTS: u64 = 1 << 4;
 }
 
+/// Every capability bit: value, name, meaning.
+pub const CAPABILITIES: &[(u64, &str, &str)] = &[
+    (
+        caps::ZSTD,
+        "ZSTD",
+        "zstd stream per lane and direction (D6)",
+    ),
+    (caps::FAST_CODEC, "FAST_CODEC", "the fast codec (D6)"),
+    (caps::LANES, "LANES", "bulk lanes (D4)"),
+    (
+        caps::METADATA_CACHE,
+        "METADATA_CACHE",
+        "remote metadata cache (D11)",
+    ),
+    (caps::KEPT_OUTPUTS, "KEPT_OUTPUTS", "kept outputs (D25)"),
+];
+
 /// CPU feature bits in the remote HELLO (D20).
 pub mod cpu {
-    /// AES instructions (AES-NI, ARMv8 AES).
     pub const AES: u32 = 1 << 0;
 }
 
-/// What a peer offers: the fixed head of its HELLO.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Offer<'a> {
-    pub version: u32,
-    pub min_version: u32,
-    pub release: &'a [u8],
-    pub capabilities: u64,
-}
+/// Every CPU feature bit: value, name, meaning.
+pub const CPU_FEATURES: &[(u32, &str, &str)] =
+    &[(cpu::AES, "AES", "AES instructions: AES-NI, ARMv8 AES (D20)")];
 
-impl<'a> Offer<'a> {
+impl<'a> HelloHead<'a> {
     /// This build's offer.
-    pub fn ours(capabilities: u64) -> Offer<'static> {
-        Offer {
+    pub fn ours(capabilities: u64) -> HelloHead<'static> {
+        HelloHead {
             version: PROTOCOL_VERSION,
             min_version: MIN_PEER_VERSION,
             release: RELEASE.as_bytes(),
@@ -60,37 +66,9 @@ impl<'a> Offer<'a> {
         }
     }
 
-    /// Reads the fixed head of a HELLO body of either direction, ignoring the rest.
+    /// Reads the head of a HELLO body of either direction, ignoring the rest.
     pub fn peek(body: &'a [u8]) -> Result<Self> {
-        let mut r = Reader::new(body);
-        Ok(Offer {
-            version: u32::decode(&mut r)?,
-            min_version: u32::decode(&mut r)?,
-            release: <&[u8]>::decode(&mut r)?,
-            capabilities: u64::decode(&mut r)?,
-        })
-    }
-}
-
-impl<'a> From<&LocalHello<'a>> for Offer<'a> {
-    fn from(h: &LocalHello<'a>) -> Self {
-        Offer {
-            version: h.version,
-            min_version: h.min_version,
-            release: h.release,
-            capabilities: h.capabilities,
-        }
-    }
-}
-
-impl<'a> From<&RemoteHello<'a>> for Offer<'a> {
-    fn from(h: &RemoteHello<'a>) -> Self {
-        Offer {
-            version: h.version,
-            min_version: h.min_version,
-            release: h.release,
-            capabilities: h.capabilities,
-        }
+        Self::decode(&mut Reader::new(body))
     }
 }
 
@@ -109,46 +87,58 @@ impl Agreed {
     }
 }
 
+/// One side's versions, for [`VersionMismatch`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Side {
+    pub version: u32,
+    pub min_version: u32,
+    pub release: String,
+}
+
+impl From<&HelloHead<'_>> for Side {
+    fn from(h: &HelloHead<'_>) -> Self {
+        Side {
+            version: h.version,
+            min_version: h.min_version,
+            release: String::from_utf8_lossy(h.release).into_owned(),
+        }
+    }
+}
+
+impl fmt::Display for Side {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "rbuild {} speaks protocol {} (accepts {}-{})",
+            self.release, self.version, self.min_version, self.version
+        )
+    }
+}
+
 /// Both sides' versions, when they do not overlap.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionMismatch {
-    pub local_version: u32,
-    pub local_min: u32,
-    pub local_release: String,
-    pub remote_version: u32,
-    pub remote_min: u32,
-    pub remote_release: String,
+    pub local: Side,
+    pub remote: Side,
 }
 
 impl fmt::Display for VersionMismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "incompatible protocol versions: local rbuild {} speaks protocol {} (accepts {}-{}), \
-             remote rbuild {} speaks protocol {} (accepts {}-{}); install the same release on \
+            "incompatible protocol versions: local {}, remote {}; install the same release on \
              both sides (rbuild --install HOST)",
-            self.local_release,
-            self.local_version,
-            self.local_min,
-            self.local_version,
-            self.remote_release,
-            self.remote_version,
-            self.remote_min,
-            self.remote_version,
+            self.local, self.remote
         )
     }
 }
 
 /// Settles the session's version and capabilities. Symmetric: both sides get the same result.
-pub fn negotiate(local: &Offer<'_>, remote: &Offer<'_>) -> Result<Agreed> {
+pub fn negotiate(local: &HelloHead<'_>, remote: &HelloHead<'_>) -> Result<Agreed> {
     if remote.version < local.min_version || local.version < remote.min_version {
         return Err(Error::IncompatibleVersion(Box::new(VersionMismatch {
-            local_version: local.version,
-            local_min: local.min_version,
-            local_release: String::from_utf8_lossy(local.release).into_owned(),
-            remote_version: remote.version,
-            remote_min: remote.min_version,
-            remote_release: String::from_utf8_lossy(remote.release).into_owned(),
+            local: local.into(),
+            remote: remote.into(),
         })));
     }
     Ok(Agreed {
@@ -160,15 +150,21 @@ pub fn negotiate(local: &Offer<'_>, remote: &Offer<'_>) -> Result<Agreed> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::messages::{Attr, Kind, LocalMsg, RemoteMsg};
-    use crate::{Frame, NodeRef};
+    use crate::messages::{Attr, Kind, LocalHello, LocalMsg, RemoteHello, RemoteMsg};
+    use crate::{Frame, Message, NodeRef};
 
-    fn remote_hello(version: u32, min_version: u32, release: &[u8], caps: u64) -> RemoteHello<'_> {
-        RemoteHello {
+    fn head(version: u32, min_version: u32, release: &[u8], caps: u64) -> HelloHead<'_> {
+        HelloHead {
             version,
             min_version,
             release,
             capabilities: caps,
+        }
+    }
+
+    fn remote_hello(head: HelloHead<'_>) -> RemoteHello<'_> {
+        RemoteHello {
+            head,
             system: b"Linux",
             arch: b"x86_64",
             cpu: cpu::AES,
@@ -180,14 +176,14 @@ mod tests {
 
     #[test]
     fn same_version_agrees_on_common_capabilities() {
-        let local = Offer::ours(caps::ZSTD | caps::LANES);
-        let hello = remote_hello(
+        let local = HelloHead::ours(caps::ZSTD | caps::LANES);
+        let remote = head(
             PROTOCOL_VERSION,
             1,
             b"0.1.0",
             caps::ZSTD | caps::FAST_CODEC | 1 << 40,
         );
-        let agreed = negotiate(&local, &Offer::from(&hello)).unwrap();
+        let agreed = negotiate(&local, &remote).unwrap();
         assert_eq!(
             agreed,
             Agreed {
@@ -197,32 +193,22 @@ mod tests {
         );
         assert!(agreed.has(caps::ZSTD));
         assert!(!agreed.has(caps::LANES));
-        assert_eq!(negotiate(&Offer::from(&hello), &local).unwrap(), agreed);
+        assert_eq!(negotiate(&remote, &local).unwrap(), agreed);
     }
 
     #[test]
     fn overlapping_versions_use_the_lower() {
-        let new = Offer {
-            version: 3,
-            min_version: 1,
-            release: b"0.3.0",
-            capabilities: 0,
-        };
-        let old = Offer {
-            version: 2,
-            min_version: 2,
-            release: b"0.2.0",
-            capabilities: 0,
-        };
+        let new = head(3, 1, b"0.3.0", 0);
+        let old = head(2, 2, b"0.2.0", 0);
         assert_eq!(negotiate(&new, &old).unwrap().version, 2);
         assert_eq!(negotiate(&old, &new).unwrap().version, 2);
     }
 
     #[test]
     fn incompatible_versions_name_both() {
-        // A newer agent with a HELLO layout this build cannot decode past its fixed head.
+        // A newer agent with a HELLO layout this build cannot decode past its head.
         let mut body = Vec::new();
-        remote_hello(9, 7, b"0.9.0", 0).encode(&mut body);
+        remote_hello(head(9, 7, b"0.9.0", 0)).encode(&mut body);
         body.truncate(12);
         body.extend_from_slice(&[0xff; 4]);
         let mut frame = Vec::new();
@@ -239,9 +225,10 @@ mod tests {
             RemoteMsg::decode_frame(f).is_err(),
             "the full HELLO does not decode"
         );
-        let theirs = Offer::peek(f.body).unwrap();
-        let err = negotiate(&Offer::ours(0), &theirs).unwrap_err();
-        let text = err.to_string();
+        let theirs = HelloHead::peek(f.body).unwrap();
+        let text = negotiate(&HelloHead::ours(0), &theirs)
+            .unwrap_err()
+            .to_string();
         for want in [
             format!("local rbuild {RELEASE} speaks protocol {PROTOCOL_VERSION}"),
             "remote rbuild 0.9.0 speaks protocol 9 (accepts 7-9)".into(),
@@ -250,14 +237,14 @@ mod tests {
         }
 
         // And the other way round: an old agent below our minimum.
-        let mut ours = Offer::ours(0);
-        ours.version = 5;
-        ours.min_version = 4;
-        let old = remote_hello(2, 1, b"0.2.0", 0);
-        let text = negotiate(&ours, &Offer::from(&old))
+        let ours = head(5, 4, b"0.5.0", 0);
+        let text = negotiate(&ours, &head(2, 1, b"0.2.0", 0))
             .unwrap_err()
             .to_string();
-        assert!(text.contains("speaks protocol 5 (accepts 4-5)"), "{text}");
+        assert!(
+            text.contains("local rbuild 0.5.0 speaks protocol 5 (accepts 4-5)"),
+            "{text}"
+        );
         assert!(
             text.contains("remote rbuild 0.2.0 speaks protocol 2"),
             "{text}"
@@ -276,11 +263,8 @@ mod tests {
             birth: None,
             target: b"",
         };
-        let hello = LocalHello {
-            version: 4,
-            min_version: 2,
-            release: b"x",
-            capabilities: caps::KEPT_OUTPUTS,
+        let local = LocalHello {
+            head: head(4, 2, b"x", caps::KEPT_OUTPUTS),
             session_token: [1; 32],
             tree_id: [2; 16],
             cache_key: [3; 32],
@@ -288,11 +272,17 @@ mod tests {
             root_attr: attr,
             journal: None,
         };
-        let mut frame = Vec::new();
-        LocalMsg::Hello(hello.clone())
-            .encode_frame(&mut frame)
+        let remote = remote_hello(head(5, 3, b"y", caps::LANES));
+        let mut frames = Vec::new();
+        LocalMsg::Hello(local.clone())
+            .encode_frame(&mut frames)
             .unwrap();
-        let (f, _) = Frame::split(&frame).unwrap().unwrap();
-        assert_eq!(Offer::peek(f.body).unwrap(), Offer::from(&hello));
+        RemoteMsg::Hello(remote.clone())
+            .encode_frame(&mut frames)
+            .unwrap();
+        let (f, n) = Frame::split(&frames).unwrap().unwrap();
+        assert_eq!(HelloHead::peek(f.body).unwrap(), local.head);
+        let (f, _) = Frame::split(&frames[n..]).unwrap().unwrap();
+        assert_eq!(HelloHead::peek(f.body).unwrap(), remote.head);
     }
 }
