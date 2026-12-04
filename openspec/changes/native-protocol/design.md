@@ -578,9 +578,7 @@ predictor and applier are the same code everywhere:
   data.
 - Names travel as UTF-8. The layer converts Windows' UTF-16 names and reports names it cannot
   convert (windows-client).
-- Watchman, where it runs and watches the tree, is an optional journal on every platform: its
-  clock is the token, and its "since" query gives the changes. rbuild never starts or installs it.
-  Its history ends when its daemon restarts, which is then a gap.
+- No Watchman: rbuild does not depend on an external watcher daemon, even where one runs.
 - Rejected: one portable stat-scan of the whole tree at every start. It costs a full local walk
   before the first compile (1M entries: seconds), which D2 rules out.
 
