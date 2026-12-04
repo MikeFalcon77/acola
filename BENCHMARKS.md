@@ -23,32 +23,33 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 
 ## Build times
 
+- **Mac**: the tree on the WAN client (Mac), built there directly, for comparison.
 - **Local**: the tree on the builder's own disk, built there directly.
 - **LAN sshfs**: the tree on the client VM, built on the builder through the prototype
   (`sshfs/acola`).
 - **LAN acola**: the tree on the client VM, built on the builder through native acola.
 - **WAN acola**: the tree on the Mac, built on the builder through native acola.
 
-| Project | Build | Local | LAN sshfs | LAN acola | WAN acola |
-|---|---|---|---|---|---|
-| acola PoC (`native/`) | `cargo build --release` | … | … | … | … |
-| curl | configure, make | 23.4 s | 31.5 s | … | … |
-| git | make | 12.4 s | 21.9 s | … | … |
-| Protocol Buffers | CMake | 56.0 s | 78.6 s | … | … |
-| Nushell | Cargo | 183.4 s | failed¹ | … | … |
-| Prometheus | `go build` | 52.0 s | 55.3 s | … | … |
-| Apache Maven | Maven, `-T 1C` | 23.4 s | failed² | … | … |
-| JUnit 5 | Gradle, `--parallel` | 59.2 s | 74.4 s³ | … | … |
-| TypeScript | npm, hereby | 21.7 s | 25.4 s | … | … |
-| TypeScript | Bun, hereby | … | … | … | … |
-| Mattermost webapp (v12.1.1) | Bun | … | … | … | … |
-| Mattermost webapp (v12.1.1) | npm | … | … | … | … |
-| pydantic-core | maturin wheel | 104.8 s | 115.7 s | … | … |
-| Jellyfin | .NET SDK 11 | 9.1–9.8 s | 39.8 s | … | … |
-| Linux 7.3.7 | `defconfig` | 105.2 s | … | … | … |
-| FreeBSD CURRENT | `buildworld` through `make.py`, objdir `obj-world` | 1420.1 s | — | — | — |
-| FreeBSD CURRENT | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | … | … | … | … |
-| FreeBSD CURRENT | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | … | … | … | … |
+| Project | Build | Mac | Local | LAN sshfs | LAN acola | WAN acola |
+|---|---|---|---|---|---|---|
+| acola PoC (`native/`) | `cargo build --release` | 96.8 s | … | … | … | … |
+| curl | configure, make | — | 23.4 s | 31.5 s | … | … |
+| git | make | — | 12.4 s | 21.9 s | … | … |
+| Protocol Buffers | CMake | — | 56.0 s | 78.6 s | … | … |
+| Nushell | Cargo | — | 183.4 s | failed¹ | … | … |
+| Prometheus | `go build` | — | 52.0 s | 55.3 s | … | … |
+| Apache Maven | Maven, `-T 1C` | — | 23.4 s | failed² | … | … |
+| JUnit 5 | Gradle, `--parallel` | — | 59.2 s | 74.4 s³ | … | … |
+| TypeScript | npm, hereby | — | 21.7 s | 25.4 s | … | … |
+| TypeScript | Bun, hereby | — | … | … | … | … |
+| Mattermost webapp (v12.1.1) | Bun | — | … | … | … | … |
+| Mattermost webapp (v12.1.1) | npm | — | … | … | … | … |
+| pydantic-core | maturin wheel | — | 104.8 s | 115.7 s | … | … |
+| Jellyfin | .NET SDK 11 | — | 9.1–9.8 s | 39.8 s | … | … |
+| Linux 7.3.7 | `defconfig` | — | 105.2 s | … | … | … |
+| FreeBSD CURRENT | `buildworld` through `make.py`, objdir `obj-world` | — | 1420.1 s | — | — | — |
+| FreeBSD CURRENT | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … |
+| FreeBSD CURRENT | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … |
 
 `buildworld` includes `make.py` bootstrapping its own bmake. An earlier `buildkernel` in
 `buildworld`'s objdir, with its toolchain already built, took 96.6 s.
