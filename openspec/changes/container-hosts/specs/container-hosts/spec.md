@@ -1,9 +1,10 @@
 ## ADDED Requirements
 
 ### Requirement: Builders started on demand
-A host entry with `provider = "docker"`, `"podman"` or `"kubernetes"` SHALL need nothing running
-beforehand: the first build SHALL start a container or pod from the entry's image, copy the agent
-into it and build there, with the same command, output and exit code as on an ssh host.
+A host entry with `launcher = "docker"`, `"podman"` or `"kubernetes"`, or with `start` and
+`connect` commands, SHALL need nothing running beforehand: the first build SHALL start the builder,
+install the agent in it and build there, with the same command, output and exit code as on an ssh
+host.
 
 #### Scenario: First build with Docker
 - **WHEN** no rbuild container exists and the user runs `rbuild dock -- cargo build`
@@ -14,22 +15,27 @@ into it and build there, with the same command, output and exit code as on an ss
 - **WHEN** the user runs `rbuild k8s -- make` with a `kubernetes` entry and no pod running
 - **THEN** a pod starts in the entry's namespace with the entry's limits, and the build runs in it
 
+#### Scenario: Own start command
+- **WHEN** a host entry sets `start` and `connect` and the host is not reachable
+- **THEN** rbuild runs `start`, waits until a connect succeeds, and runs the build there
+
 ### Requirement: Reuse and removal
 A running builder SHALL be reused by later builds of the same host entry while its settings are
-unchanged, and SHALL be removed after `idle` without builds; with `idle = "0"` it SHALL be removed
-when the build ends.
+unchanged, and SHALL end when its agent reaches the entry's idle limit; with `idle = "0"` it SHALL
+end when the build ends.
 
 #### Scenario: Warm builder
 - **WHEN** a second build runs within the idle time
 - **THEN** it uses the same container, and no new container is created
 
 #### Scenario: Idle builder
-- **WHEN** the idle time has passed since the last build and `rbuild --gc` runs
-- **THEN** the container or pod no longer exists
+- **WHEN** the idle time has passed since the last build
+- **THEN** the container or pod no longer exists, with no client command run
 
 ### Requirement: Work directories survive the builder
-A tree's work directory SHALL live in a volume per host entry and tree when the provider allows
-one, so that a new builder keeps the tree's scratch, metadata cache and kept outputs.
+A launched builder's agent home SHALL live in a volume per host entry when the launcher allows
+one, so that a new builder keeps the tree's scratch, metadata cache, kept outputs and installed
+environments.
 
 #### Scenario: Incremental build after a restart
 - **WHEN** a builder is removed and a new one is started for the next build of the same tree

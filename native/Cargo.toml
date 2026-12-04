@@ -11,9 +11,6 @@ repository = "https://github.com/soylent-io/rbuild"
 
 [workspace.dependencies]
 rbuild-proto = { path = "crates/rbuild-proto" }
-rbuild-link = { path = "crates/rbuild-link" }
-rbuild-local = { path = "crates/rbuild-local" }
-rbuild-remote = { path = "crates/rbuild-remote" }
 aws-lc-rs = "1.19"
 
 [profile.release]

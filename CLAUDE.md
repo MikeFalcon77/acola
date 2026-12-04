@@ -2,7 +2,7 @@
 
 # Claude Code
 
-- Workflow simplify step: `/simplify`. Review step: `/code-review medium --max-findings 32` on the diff, repeated with fixes until it reports no new real findings (at most 5 rounds, then ask the maintainer whether to continue; rejected findings with a recorded reason don't count again).
+- Workflow simplify step: `/simplify`. Review step: `/code-review medium --max-findings 32`.
 - Start each larger change in a fresh session, or `/compact` between changes.
 
 ## Subagent models

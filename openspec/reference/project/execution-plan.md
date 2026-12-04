@@ -73,7 +73,7 @@ specs are read, not documents. So the order lives here, in `openspec/reference/`
 | S14 | Windows client | windows-client 1.1–4.2 | S5; 4.1 also S11 | the smoke suite from Windows 11 | 3.1's corpus comparison, and 4.1 for persistent mode | a Windows 11 machine; until then the step waits, and blocks nothing |
 | S15 | Tool integration: presets, shims, persistent scratch, scratch stores, checks and scans, kernel and FreeBSD builds | tool-integration 1.1–4.4 | S5; group 4 also S7 and S16's task 2.2 | every example builds through rbuild and its shim (3.4) | 3.4's timing of the corpus's checks; 4.2 and 4.3 for large trees | a Linux kernel and a FreeBSD src checkout on a case-sensitive local volume |
 | S16 | Build environments: images, packages, toolchains, cross targets | build-environments 1.1–4.6 | S5; 4.4 also S12 | every cross example builds through rbuild (4.6) | — | — |
-| S17 | Container hosts: Docker, Podman and Kubernetes builders on demand | container-hosts 1.1–4.2 | S5; 4.1 also S16's E1 | the smoke suite through each provider (4.2) | — | a cluster and namespace for group 3, and whether its pods can get `/dev/fuse` |
+| S17 | Container hosts: Docker, Podman and Kubernetes builders on demand | container-hosts 1.1–4.2 | S5; 4.1 also S16's E1 | the smoke suite through each launcher (4.2) | — | a cluster and namespace for group 3, and whether its pods can get `/dev/fuse` |
 | X | Checks across modes, and the README | project-requirements 1.1–2.1 | at the gates below | below | 1.4 (older profile) | — |
 
 Critical path: S1 → S2 → S3 → S5 → S6 → S7 → S11 → S12 → S13. S4 runs beside S3.

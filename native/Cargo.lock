@@ -115,10 +115,7 @@ name = "rbuild"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
- "rbuild-link",
- "rbuild-local",
  "rbuild-proto",
- "rbuild-remote",
 ]
 
 [[package]]

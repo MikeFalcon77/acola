@@ -171,34 +171,17 @@ the specs state what each backend must guarantee. No backend needs root.
   `userns` where the kernel restricts it (Ubuntu 24.04).
 - `rbuild-server init` writes the unit, the configuration and the server's key. rbuild never
   installs packages.
-- Scratch stores the host offers (D10): fscrypt support and dm-crypt under the work directory.
 - Without cgroup delegation the Linux server still starts, with `RLIMIT_*` limits and a session
   holder as reaper (`PR_SET_CHILD_SUBREAPER`) instead; `check` and `/readyz` say limits are weak.
 
 ### D10. Scratch stores on a server
 
-Scratch stores (tool-integration T10) apply per client and tree, with the server choosing within
-what its host allows:
-
-| Store | On a server | Root needed |
-|---|---|---|
-| `disk` | plain files under the client's work directory | no |
-| `encrypted` (fscrypt) | a v2 policy per client and tree, the key derived from that client's tree key; the server adds it to the file system's keyring when a session of that tree starts and removes it when the last one ends, so one client's scratch stays ciphertext while only another client builds | once, to turn on the file system's `encrypt` feature |
-| `encrypted` (dm-crypt) | the work directories on a LUKS volume the administrator sets up and unlocks at boot (`crypttab`), with the host's key | once, to make and unlock the volume |
-| `tmpfs` | inside the session's namespaces, counted against the client's memory limit (D3) | no |
-
-- fscrypt and dm-crypt protect against different things. fscrypt keys are per client and loaded
-  only while that client builds, so a stolen disk, a snapshot or a backup shows ciphertext for
-  every client not building at that moment. dm-crypt covers the whole volume with one host key:
-  everything is plaintext to the running host, and ciphertext only when the volume is off (a
-  stolen disk or a detached snapshot). The two stack: fscrypt per client on top of a dm-crypt
-  volume.
-- `rbuild-server check` reports which stores the host offers: fscrypt support on the work
-  directory's file system, and whether that directory is on dm-crypt (`/sys/block/*/dm/uuid`
-  with a `CRYPT-` prefix, as for swap). A client asking for a store the server cannot give gets
-  `scratch_store_fallback` and a one-line notice.
-- Neither store hides a client's files from the host's root while that client builds (tool-
-  integration T10).
+- Tool-integration T10 applies per client and tree work directory (D2); `tmpfs` counts against the
+  client's memory limit (D3).
+- fscrypt keys are per client: a client's keys are loaded only while that client builds, so a
+  stolen disk, a snapshot or a backup shows ciphertext for every client not building at that
+  moment. A dm-crypt volume under the work directories adds the host's key below them.
+- `rbuild-server check` reports the stores the host offers with T10's probe.
 
 ## Risks / Trade-offs
 

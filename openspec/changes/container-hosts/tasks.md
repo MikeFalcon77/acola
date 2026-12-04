@@ -1,25 +1,24 @@
 # Tasks
 
 Needs native-protocol's M1 (step S17 in `openspec/reference/project/execution-plan.md`); C7 also
-build-environments' E1. Function is checked with the smoke suite (native-protocol task 1.7);
-corpus runs wait for the user's confirmation.
+build-environments' E1.
 
 ## 1. Groundwork
 
-- [ ] 1.1 Provider interface in the client (create, find by name, exec stream, copy, remove, volumes) over the `docker`, `podman` and `kubectl` CLIs; verify with a fake CLI in tests
+- [ ] 1.1 Launchers (design.md C1): `start` and `stop` per host entry, the `docker`, `podman` and `kubernetes` presets over their CLIs, and `--install` and `--pair` over any connect stream; verify with a fake CLI in tests and the "Own start command" scenario
 
 ## 2. Docker and Podman
 
 - [ ] 2.1 FUSE in containers (design.md C5): the agent mounts inside rootful Docker (Docker Desktop on the development Mac) and rootless Podman (a Linux host); record the flags each needs in C5 with [v]
-- [ ] 2.2 Docker/Podman provider: naming and labels, `docker cp` of the agent, exec stream as the connect command, idle removal, `rbuild --gc`, `rbuild warm`; verify the "First build with Docker", "Warm builder" and "Idle builder" scenarios, and record start times in C2
-- [ ] 2.3 Volumes per tree (C6); verify the "Incremental build after a restart" scenario
+- [ ] 2.2 Docker/Podman presets: naming and labels, the agent as main process from the volume, exec stream as the connect command, idle exit (C2), `rbuild --gc`, `rbuild warm`; verify the "First build with Docker", "Warm builder" and "Idle builder" scenarios, and record start times in C2
+- [ ] 2.3 The volume as the agent's home (C6); verify the "Incremental build after a restart" scenario
 
 ## 3. Kubernetes
 
-- [ ] 3.1 Pod manifest: limits, node selector, init container or exec copy of the agent, `activeDeadlineSeconds`; verify on the cluster the user names
+- [ ] 3.1 Pod manifest: limits, node selector, the agent from the volume or an init container, `activeDeadlineSeconds`; verify on the cluster the user names
 - [ ] 3.2 FUSE in pods (C5): device plugin, user-namespaced pods, privileged only when set; `rbuild --explain` with a probe pod; verify the "Pod without /dev/fuse" scenario
 - [ ] 3.3 Data path (C4): exec stream, then a forwarded port and the pod's address to the agent's listener; verify the "Pod on Kubernetes" scenario and record the link rate of each path in C4
-- [ ] 3.4 PersistentVolumeClaims per tree (C6); verify the "Incremental build after a restart" scenario on the cluster
+- [ ] 3.4 PersistentVolumeClaims per host entry (C6), node-local where the cluster has them, and fscrypt on the volume where the driver allows; verify the "Incremental build after a restart" scenario on the cluster and record the attach time in C2
 
 ## 4. Environments and gate
 

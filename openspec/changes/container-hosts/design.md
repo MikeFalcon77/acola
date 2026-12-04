@@ -6,86 +6,94 @@ Numbers marked "est." are estimates to be replaced by measurements.
 ## Context
 
 native-protocol already reaches hosts through connect commands such as `docker exec -i` and
-`kubectl exec -i`, and through forwarded ports (D26), but the container must exist first and hold
-the agent. build-environments runs OCI images on a host without a daemon (E3). This change starts
-the container itself, wherever the user already runs containers.
+`kubectl exec -i`, and through forwarded ports (D26), but the host must exist first and hold the
+agent. build-environments runs OCI images on a host without a daemon (E3). This change lets rbuild
+start the host itself, wherever the user already runs containers, by adding start and stop
+commands to D26's connect commands, with presets for Docker, Podman and Kubernetes.
 
 ## Goals / Non-Goals
 
 Goals: `rbuild dock -- make` and `rbuild k8s -- make` with nothing running beforehand; the same
-results as an ssh host; containers that cost nothing while no build runs; incremental builds
-across container restarts.
+results as an ssh host; builders that cost nothing while no build runs; incremental builds across
+builder restarts.
 
 Non-goals: managing clusters or node pools (autoscalers do that); a scheduler of rbuild's own
 (cluster-mode is for fleets of rbuild servers); Windows containers.
 
 ## Decisions
 
-### C1. Configuration
+### C1. Launchers
 
 ```toml
 [hosts.dock]
-provider = "docker"            # or "podman"; the CLI found on PATH, or `cli = [...]`
-image = "rust:1-bookworm"      # or the tree's [env] base (build-environments E1)
+launcher = "docker"            # or "podman", "kubernetes"
+image = "rust:1-bookworm"      # or the tree's [env] base (C7)
 cpus = 8
 memory = "16g"
-idle = "30m"                   # removed after this long without a build; "0" = one-shot
+idle = "30m"                   # the agent's idle limit (C2); "0" = one-shot
 
 [hosts.k8s]
-provider = "kubernetes"
+launcher = "kubernetes"
 context = "dev"                # kubectl context; default the current one
 namespace = "builds"
 image = "rust:1-bookworm"
 cpus = 16
 memory = "32Gi"
 node_selector = { "kubernetes.io/arch" = "amd64" }
-idle = "30m"
+
+[hosts.vm]                     # any other launcher: the commands themselves
+start = ["virtctl", "start", "-n", "builds", "vm1"]
+stop = ["virtctl", "stop", "-n", "builds", "vm1"]
+connect = ["virtctl", "ssh", "-n", "builds", "vmi/vm1", "--local-ssh=false", "--command"]
 ```
 
-- The provider CLIs are run as the user has them: their contexts, credentials and config files.
-  rbuild links no Docker or Kubernetes client library.
-- `docker_host`/`DOCKER_HOST` and remote Docker contexts work as with `docker` itself, so a Docker
-  daemon on another machine is a host too.
+- A launcher extends native-protocol D26: next to `connect` and `forward`, a host entry may set
+  `start` (run before the first connect when the host is not reachable; rbuild waits until a
+  connect succeeds) and `stop` (run on `rbuild --gc` or `--forget`). `docker`, `podman` and
+  `kubernetes` are presets that fill in all four from `image`, the limits and the name (C2), so
+  Nomad, LXD, a cloud VM or a KubeVirt VM need no code of their own.
+- The CLIs run as the user has them: their contexts, credentials and config files. rbuild links no
+  Docker or Kubernetes client library. `DOCKER_HOST` and remote Docker contexts work as with
+  `docker` itself, so a daemon on another machine is a host too.
+- `rbuild --install HOST` (D14) and `rbuild --pair HOST` (D17) run over any connect stream, not
+  only over ssh, so a launched host gets the agent and the keys the same way as any other.
 
 ### C2. Lifecycle
 
 - Name: `rbuild-<user>-<host entry>-<short hash of the settings>`, labelled
   `rbuild.dev/owner=<user>` and `rbuild.dev/host=<entry>`. A changed image or limit gives a new
-  name, so a stale container is never reused.
-- First build: create and start the container (Docker: `docker run -d` with the image and
-  `sleep infinity` as the command; Kubernetes: a bare Pod, `restartPolicy: Never`, command
-  `sleep infinity`), wait until it runs, copy the agent in (C3), then connect as to any host.
-- Warm: later builds find it by name and connect at once. Several builds share it, each in its own
-  session (native-protocol), as on any host.
-- Idle: the agent records the end of its last session; a build that finds the container idle past
-  `idle` removes it first and starts a new one, and `rbuild --gc` removes idle ones. Kubernetes
-  pods also get `activeDeadlineSeconds` as a cap (default 24 h), so a forgotten pod ends.
-- `idle = "0"`: one-shot, the container is removed when the build ends.
+  name, so a stale builder is never reused.
+- The agent is the builder's main process: a persistent agent (persistent-mode D9) with the
+  entry's `idle` as its idle limit. When it exits, the builder ends (Docker `--rm`; a bare Pod
+  with `restartPolicy: Never`). Idle removal is D9's, with nothing on the client.
+- First build: create the builder, put the agent in (C3), start it, then connect as to any host.
+  Later builds find it by name and connect at once.
+- `idle = "0"`: one-shot, the agent exits when the build ends.
+- Backstops for builders whose agent never started or hangs: `rbuild --gc` removes the entry's
+  builders that hold no session, and pods get `activeDeadlineSeconds` (default 24 h).
 - Start times: Docker about 1 s with a local image (est.), Kubernetes 2–30 s depending on
-  scheduling and the image pull [?] tasks 2.2 and 3.3; `rbuild --stats` shows the start as its own
-  phase, and `rbuild warm HOST` starts one ahead.
+  scheduling and the image pull, plus the volume's attach (C6) [?] tasks 2.2 and 3.3.
+  `rbuild --stats` shows the start and the attach as their own phases, and `rbuild warm HOST`
+  starts one ahead.
 
 ### C3. The agent in any image
 
 - The agent is the static musl binary (native-protocol D14), so it runs in any Linux image,
   whatever its libc, with no shell needed in the image.
-- Docker: `docker cp` of the binary into the container's `/tmp/rbuild/`. Kubernetes: an init
-  container from a tiny rbuild image copies it into an `emptyDir`, or, where no rbuild image is
-  allowed, `kubectl exec -i` writes it through `cat` when the image has a shell [?] task 3.1.
-- Architecture: the agent matches the node's (`uname -m` through exec, or the node's
-  `kubernetes.io/arch`).
+- It is kept in the volume (C6) by version and architecture and copied only when missing, as
+  `--install` does (C1): Docker `docker create`, `docker cp`, `docker start`; a local Docker daemon
+  bind-mounts the binary read-only instead. Kubernetes runs it from the volume, and an init
+  container from a tiny rbuild image copies it there when it is missing [?] task 3.1.
+- Architecture: by `uname -sm` as `--install` picks it, or the node's `kubernetes.io/arch` before
+  the pod exists.
 
 ### C4. The data path
 
-- Default: the provider's exec stream as the connect command (native-protocol D26):
-  `docker exec -i <name> /tmp/rbuild/rbuild agent`, `kubectl exec -i <pod> -c build -- ...`.
-  Lanes open more exec streams.
-- Faster: the agent's listener in the container (native-protocol D17) behind a forwarded port
-  (`kubectl port-forward`, or a published Docker port bound to loopback), with keys exchanged
-  through the exec stream at start. `kubectl port-forward` goes through the API server; for large
-  builds a Service or the pod's IP reached directly is faster [?] task 3.3.
-- The tree is never copied into the image or the volume: the agent serves it through FUSE as on
-  any host.
+- Default: the launcher's exec stream as the connect command (native-protocol D26):
+  `docker exec -i <name> ...`, `kubectl exec -i <pod> -c build -- ...`. Lanes open more streams.
+- Faster: the agent's listener (D17) through D26's `forward` (`kubectl port-forward`, or a
+  published Docker port bound to loopback). `kubectl port-forward` goes through the API server;
+  for large builds the pod's IP reached directly is faster [?] task 3.3.
 
 ### C5. FUSE in containers
 
@@ -102,44 +110,39 @@ idle = "30m"
 - `rbuild --explain HOST` starts a probe container and lists what is missing, with the flags or
   the manifest fields that add it.
 
-### C6. Volumes for work directories
+### C6. A volume as the agent's home
 
-- The tree's work directory (`~/.rbuild/work/<tree id>/`: scratch, metadata cache, kept outputs;
-  native-protocol D24, D25) is a volume per host entry and tree: a Docker volume, or a
-  PersistentVolumeClaim with `storage_class` and `storage` from the host entry. A new container
-  mounts it, so incremental builds survive restarts.
-- Scratch stores (tool-integration T10) apply: `tmpfs` is an in-memory `emptyDir` or `--tmpfs`;
-  `encrypted` needs fscrypt on the volume's file system, which few CSI drivers give [?].
-- Without a volume class (a cluster that allows none), the work directory lives in the pod's
-  `emptyDir` and is lost with the pod; rbuild says so.
-- `rbuild --forget HOST` deletes the tree's volume.
+- One volume per host entry is mounted as the agent's `~/.rbuild/`: work directories (scratch,
+  metadata cache, kept outputs), the environment store (build-environments E6) and agent binaries
+  (C3). The builder is then a host with a persistent home: D24's expiry, D25's cap and
+  `rbuild --forget` apply unchanged.
+- A Docker volume, or a PersistentVolumeClaim with `storage_class` and `storage` from the host
+  entry. A node-local volume avoids the attach time of a network volume, which can exceed the pod
+  start [?] task 3.4.
+- Scratch stores (tool-integration T10) apply inside the container as on any host; `encrypted`
+  needs fscrypt on the volume's file system, which few CSI drivers give [?] task 3.4.
+- Without a volume class, the home lives in the pod's `emptyDir` and is lost with the pod; rbuild
+  says so.
 
 ### C7. Environments
 
-- The image is the build environment. With an `[env]` declaration (build-environments E1), the
-  provider uses its base image, and its packages and toolchains are installed as in E3/E4 inside
-  the container into the volume's store, keyed by environment id, so the next container reuses
-  them.
+- Launched hosts are a column of build-environments E2: `base = "image:..."` is satisfied by
+  starting the builder from that image; otherwise the entry's `image` runs, and E3/E4 apply inside
+  it, installing into the volume's store (E6) so the next builder reuses them.
 - An image built ahead (`rbuild env image` writing an OCI image with the environment baked in) is a
   later option.
 
 ## Risks / Trade-offs
 
-- [Containers left running cost money] → idle removal, `activeDeadlineSeconds`, labels for
-  `kubectl delete -l rbuild.dev/owner=...`, and `rbuild --gc`.
-- [FUSE needs privileges clusters often refuse] → the probe names the missing piece; user-
-  namespaced pods with a device plugin keep the pod unprivileged.
-- [Exec streams through the API server are slow] → forwarded ports or direct pod addresses for the
-  lanes (C4).
-- [Cold starts] → warm containers, `rbuild warm`, and image pulls cached on nodes.
+- [Builders left running cost money] → C2.
+- [FUSE needs privileges clusters often refuse] → C5's probe; user-namespaced pods.
+- [Exec streams through the API server are slow] → C4.
+- [Cold starts] → C2's `rbuild warm`, C6's node-local volumes.
 
 ## Migration Plan
 
-1. Docker and Podman provider on the development Mac (Docker Desktop) and on a Linux host with
-   rootless Podman.
-2. Kubernetes provider on a cluster the user names.
-3. Volumes, environments, idle removal.
-4. Gate: the smoke suite through each provider.
+The order of tasks.md groups 2–4: Docker and Podman, then Kubernetes, then environments and the
+gate.
 
 ## Open Questions
 

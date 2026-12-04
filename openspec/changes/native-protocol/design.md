@@ -267,24 +267,19 @@ Remote → local:
 - Content lives in a RAM store, by default min(25% of RAM, 4 GiB), with LRU eviction; pushed
   content nobody used is evicted first. Pushed data for an inode the kernel already knows may go
   straight into the page cache (FUSE notify store) [?] task 1.2.
-- FUSE init asks for every performance option the kernel offers and runs without any it does
-  not: an option the kernel (or macFUSE, FreeBSD's `fusefs`, `fuser`) lacks is skipped, listed
-  once in `rbuild --explain` and in `--stats`, and never fails the mount. Requested, where
-  offered:
-  - `ASYNC_READ`, `PARALLEL_DIROPS`, `ASYNC_DIO`;
-  - `DO_READDIRPLUS` always (not `READDIRPLUS_AUTO`), `CACHE_SYMLINKS`;
-  - `NO_OPEN_SUPPORT` and `NO_OPENDIR_SUPPORT`, so `open` and `opendir` never reach rbuild;
-  - `MAX_PAGES` at the kernel's maximum (256 pages, 1 MiB), the largest `max_write` and
-    `max_readahead`, and `max_background` raised to the dispatch threads' queue depth;
-  - `WRITEBACK_CACHE` for small writes, with rbuild keeping the build's mtimes as the kernel
-    reports them;
-  - `SPLICE_READ`, `SPLICE_WRITE`, `SPLICE_MOVE` (D28);
-  - `EXPLICIT_INVAL_DATA`, since rbuild invalidates itself (D10's notify messages), instead of
-    `AUTO_INVAL_DATA`, which would cost a GETATTR per open;
-  - `PASSTHROUGH` (Linux 6.9+, D28) and FUSE over io_uring once `fuser` has it (D14).
-- An option that turns out to change results is turned off by default and named in D10, not
-  silently dropped: the smoke suite (task 1.7) runs with all of them on, and task 1.2 records which
-  each host offers [?] task 1.2.
+- FUSE init requests the performance options the kernel offers and runs without the rest: an
+  option the kernel (or macFUSE, FreeBSD's `fusefs`, `fuser`) lacks is skipped, listed once in
+  `rbuild --explain` and in `--stats`, and never fails the mount. The list lives in the code, and
+  task 1.2 records which each host offers [?] task 1.2. Performance options: async reads and
+  direct I/O, parallel dirops, READDIRPLUS always, cached symlinks, `MAX_PAGES` and the largest
+  `max_write`, `max_readahead` and `max_background`.
+- Options that change behaviour are decided where that behaviour is, each with its fallback:
+  - `NO_OPEN_SUPPORT` and `NO_OPENDIR_SUPPORT` only while passthrough is off, since passthrough's
+    backing file and `FOPEN_KEEP_CACHE` travel in the open reply; whether the kernel keeps the
+    page cache across opens without open replies [?] task 1.2.
+  - `EXPLICIT_INVAL_DATA`, not `AUTO_INVAL_DATA` (a GETATTR per open): rbuild invalidates itself
+    with the notify messages above.
+  - Writeback cache: D13. Passthrough, `splice` and FUSE over io_uring: D28.
 - One dispatch thread at first [?] task 1.2. `fuser` has several event loops per session
   (`Config::n_threads`) and cloned descriptors (`FUSE_DEV_IOC_CLONE`) [v] D14. Cloned `/dev/fuse`
   queues, one per CPU,
@@ -812,17 +807,13 @@ In order of what they remove, all without root:
 | FUSE over io_uring: requests through shared rings, one queue per CPU | the system call per request, wake-ups | Linux 6.14+ with the `fuse` module's `enable_uring` set by root; not in `fuser` (D14) (task 9.2) |
 | `splice` on `/dev/fuse` (`FUSE_SPLICE_READ`, `SPLICE_WRITE`, `SPLICE_MOVE`): write data and read replies pass through a pipe as page references | the copy of each read and write body through the agent's buffers | Linux; `fuser` support [?] task 9.2; pays off only for large bodies, so not for files passthrough already serves |
 
-- `splice` also fits the data path, as a Linux fast path behind the platform layer (D22, D23):
-  raw DATA frames from the socket into the content store, and staged outputs from disk to the
-  socket (with `sendfile` where one end is a file, as task 8.7 plans for `tcp-plain`). It applies
-  only to bytes rbuild does not touch: never to frames that are compressed, hashed or encrypted in
-  user space, so over ssh and rustls not at all, and over TLS only with kTLS. macOS has only its
-  own `sendfile` and FreeBSD has no `splice`; there the plain copy stays. At builder's ~6 MB/s the
-  copies cost nothing that shows; task 11.4 measures them on a LAN host.
 - What reaches rbuild then is mostly the first `open` of a file not yet fetched, and misses, which
   wait on the network anyway. Task 9.6 measures how many requests and how much time per corpus
   build go to rbuild after a warm start; the alternatives below are prototyped only if that time
   is a real share of the build.
+- On the data path, `splice` and `sendfile` carry only raw frames rbuild does not compress, hash
+  or encrypt in user space (D18's zero copy; never over ssh or rustls), on Linux behind D22; task
+  11.4 measures them.
 
 Without any user-space hop, considered (each needs root, so a host where the user has root, never
 an ordinary account):

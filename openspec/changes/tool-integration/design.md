@@ -124,8 +124,10 @@ setting `scratch_store` per host or tree picks the store:
 
 - `encrypted` on Linux uses fscrypt (ext4 and f2fs) with a v2 policy on the tree's scratch root.
   The key is derived from the tree key (native-protocol D11), which only the client holds; the
-  agent adds it to the file system's keyring at session start (`FS_IOC_ADD_ENCRYPTION_KEY`, no root
-  for v2 policies) and removes it at session end, after the session's processes have ended. File
+  agent adds it to the file system's keyring when the tree's first session starts
+  (`FS_IOC_ADD_ENCRYPTION_KEY`, no root for v2 policies) and removes it when the last one ends,
+  after its processes have ended; a persistent session lasts until its idle limit
+  (persistent-mode D9), so an edit-build loop keeps the scratch cache warm. File
   contents and names are then ciphertext on disk. It needs the file system's `encrypt` feature,
   which root turns on once (`tune2fs -O encrypt`); `rbuild --explain` names that step when it is
   missing. XFS and btrfs have no fscrypt [?] task 1.3.
@@ -141,8 +143,12 @@ setting `scratch_store` per host or tree picks the store:
 - `tmpfs` is mounted inside the session's user and mount namespaces: it is in no other mount
   table and no path reaches it, not even from the user's own processes outside the session (the
   PID namespace and Yama keep them from `/proc/<pid>/root`). It needs no root.
-  tmpfs has no encryption of its own; at rest it is exposed only through swap, which the agent
+- tmpfs has no encryption of its own; at rest it is exposed only through swap, which the agent
   checks (project-requirements P4).
+- A work directory on a dm-crypt volume (LUKS, made and unlocked by root) is ciphertext only while
+  the volume is off; it stacks with `encrypted`. One probe, used by `rbuild --explain` and
+  `rbuild-server check`, reports fscrypt support on the work directory's file system and dm-crypt
+  under it (project-requirements P4's `CRYPT-` check).
 - Where `encrypted` cannot be set up, rbuild falls back to the store named in
   `scratch_store_fallback` (default `disk`) and prints one line saying so.
 
