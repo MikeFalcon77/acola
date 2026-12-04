@@ -121,11 +121,20 @@ pub fn run(
     )?;
     let h = link.handle();
     let result = session(&h, &shared, &opts);
-    if let Err(e) = &result {
-        eprintln!("acola-agent: {e}");
-    }
     h.close();
-    let _ = link.join();
+    match &result {
+        Ok(()) => {
+            let _ = link.join();
+        }
+        // The client waits for EXIT, so its end of the stream never comes: exiting (the
+        // caller reports the error) ends the ssh channel, and with it the client's session.
+        Err(_) => {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !h.stopped() && Instant::now() < end {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
     result
 }
 

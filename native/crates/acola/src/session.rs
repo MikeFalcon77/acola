@@ -22,6 +22,9 @@ use acola_proto::{
     Stream,
 };
 
+/// The scheduler key that keeps pushed listings in order.
+const PUSH_KEY: u64 = u64::MAX;
+
 /// What to run where.
 pub struct Params {
     pub tree: Arc<Tree>,
@@ -58,6 +61,8 @@ pub struct Outcome {
     /// Smoothed round-trip time and delivery rate in bytes per second, as the link measured them.
     pub rtt: Option<Duration>,
     pub rate: Option<f64>,
+    /// The session ended without waiting for the agent: the caller stops ssh.
+    pub gave_up: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,7 +132,11 @@ impl Out {
             t.note(">", msg);
         }
         self.counts.sent[msg.priority() as usize].fetch_add(1, Ordering::Relaxed);
-        self.h.send(Job::message(msg));
+        self.h.send(match msg {
+            // Pushed listings keep their order: a directory's after its parent's (D2).
+            LocalMsg::Dir(d) if d.req.is_none() => Job::ordered(msg, PUSH_KEY),
+            _ => Job::message(msg),
+        });
     }
 }
 
@@ -271,8 +280,12 @@ pub fn run(
         out.send(&LocalMsg::Bye(Bye {}));
     }
     h.close();
-    // Ends when the agent closes its side after BYE, or the connection goes; a link given up on
-    // ends when the caller stops ssh.
+    // Ends when the agent closes its side after BYE, or the connection goes; a signal now gives
+    // up waiting. A link given up on ends when the caller stops ssh.
+    while !gave_up && !link.finished() {
+        gave_up = signal().is_some();
+        std::thread::sleep(Duration::from_millis(20));
+    }
     if !gave_up {
         let _ = link.join();
     }
@@ -299,6 +312,7 @@ pub fn run(
         classes,
         rtt,
         rate,
+        gave_up,
     })
 }
 
@@ -452,7 +466,16 @@ mod tests {
         });
         let send = |m: RemoteMsg<'_>| h.send(Job::message(&m));
 
-        let body = next(&rx, "HELLO");
+        // RUN may overtake HELLO (both C0); what comes first is kept.
+        let recv = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let mut early = std::collections::VecDeque::new();
+        let body = loop {
+            let (ty, body) = recv();
+            if LocalMsg::decode(ty, &body).unwrap().name() == "HELLO" {
+                break body;
+            }
+            early.push_back((ty, body));
+        };
         let LocalMsg::Hello(hello) = decode("HELLO", &body) else {
             unreachable!()
         };
@@ -468,7 +491,7 @@ mod tests {
         // The listings down to the working directory, and RUN naming it.
         let (mut dirs, mut run_body) = (Vec::new(), None);
         while run_body.is_none() || dirs.len() < 2 {
-            let (ty, body) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            let (ty, body) = early.pop_front().unwrap_or_else(recv);
             match LocalMsg::decode(ty, &body).unwrap() {
                 LocalMsg::Dir(d) => {
                     dirs.push((d.dir, d.entries.iter().map(|e| e.node).collect::<Vec<_>>()))
@@ -531,6 +554,13 @@ mod tests {
             offset: 0,
             bytes: b"hello",
         }));
+        // As the agent does: EXIT once everything before it has left.
+        while [Class::U1, Class::U3, Class::U4]
+            .iter()
+            .any(|&c| h.queued(c) > 0)
+        {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         send(RemoteMsg::Exit(Exit {
             code: Some(3),
             signal: None,
@@ -560,6 +590,7 @@ mod tests {
             classes: Vec::new(),
             rtt: None,
             rate: None,
+            gave_up: false,
         };
         let exit = |code, signal| End::Exit { code, signal };
         assert_eq!(o(exit(Some(2), None), vec![]).code(), 2);

@@ -88,7 +88,9 @@ pub fn launch(l: &Launch) -> io::Result<Build> {
             Ok(())
         });
     }
-    let mut child = cmd.spawn()?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| io::Error::new(e.kind(), format!("starting unshare: {e}")))?;
     drop(theirs);
     let set = |opt, secs| {
         let tv = libc::timeval {
@@ -117,7 +119,7 @@ pub fn launch(l: &Launch) -> io::Result<Build> {
     }
 }
 
-/// `acola-agent --mount SRC`, inside the namespace: mounts FUSE on `src` and sends the
+/// `acola agent --mount SRC`, inside the namespace: mounts FUSE on `src` and sends the
 /// descriptor over fd 3.
 pub fn mount_helper(src: &Path) -> io::Result<()> {
     let dev = File::options().read(true).write(true).open("/dev/fuse")?;
@@ -141,7 +143,7 @@ pub fn mount_helper(src: &Path) -> io::Result<()> {
     send_fd(3, fd)
 }
 
-/// `acola-agent --exec CMD...`, inside the namespace: runs the build with every signal at its
+/// `acola agent --exec CMD...`, inside the namespace: runs the build with every signal at its
 /// default and none blocked. `unshare --fork` of util-linux before 2.39 leaves SIGINT and SIGTERM
 /// ignored, and a shell cannot trap a signal ignored when it started.
 pub fn exec_build(argv: &[OsString]) -> io::Error {

@@ -334,6 +334,28 @@ fn the_upload_waits_until_the_delay_after_the_last_close() {
 }
 
 #[test]
+fn opening_with_o_trunc_empties_the_file() {
+    let t = setup();
+    listed(&t, &[(b"f", 12, Kind::File, 10)]);
+    let f = ino(&t, ROOT, "f");
+    let open_trunc = || {
+        let (done, rx) = answer();
+        t.fs.open(f, true, true, done);
+        now(&rx).unwrap()
+    };
+    // Local content, then a staged file: both start empty.
+    for data in [&b"abc"[..], b"x"] {
+        let fh = open_trunc();
+        assert_eq!(t.fs.getattr(f).unwrap().size, 0);
+        t.fs.write(fh, 0, data).unwrap();
+        t.fs.release(fh);
+        assert_eq!(t.fs.getattr(f).unwrap().size, data.len() as u64);
+    }
+    let due = t.fs.take_due(true);
+    assert_eq!(due.iter().map(|d| d.size).collect::<Vec<_>>(), [1]);
+}
+
+#[test]
 fn a_hashed_output_waits_for_the_answer() {
     let t = setup();
     listed(&t, &[(b"lib.a", 12, Kind::File, 0)]);

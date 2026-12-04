@@ -14,7 +14,7 @@ mount -t tmpfs acola-run "$run"
 awk -F: -v OFS=: -v h="$HOME" '$3 == 0 { $6 = h } 1' /etc/passwd >"$run/passwd"
 mount --bind "$run/passwd" /etc/passwd
 
-"$agent" --mount "$src"
+"$agent" agent --mount "$src"
 exec 3>&-
 
 # .acola-scratch: one relative path per line, kept on this host's disk.
@@ -38,5 +38,5 @@ fi
 
 cd "$src/$cwd"
 rc=0
-"$agent" --exec "$@" </dev/null || rc=$?
+"$agent" agent --exec "$@" </dev/null || rc=$?
 exit "$rc"

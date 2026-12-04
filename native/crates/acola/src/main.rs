@@ -1,5 +1,6 @@
 mod session;
 
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -19,7 +20,8 @@ const USAGE: &str = "usage: acola [--stats] [--trace-out FILE] [-R] [--ssh CMD |
        acola --forget [--ssh CMD | --connect CMD] [--agent PATH] [HOST]
        acola --version
        acola bench-link [--ssh CMD | --connect CMD] [--agent PATH] [--secs N] [--idle-secs N] HOST
-       acola-agent session [--read-only] | forget TREE-ID | --bench-link | --bench-sink | --bench-source SECS";
+       acola-agent session [--read-only] | forget TREE-ID | --bench-link | --bench-sink | --bench-source SECS
+       acola agent ARGS                 (as acola-agent)";
 
 /// The agent's default path on the host, relative to the login directory.
 const AGENT: &str = ".acola/bin/acola-agent";
@@ -116,7 +118,7 @@ fn agent_mount(src: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
 /// `acola-agent --exec CMD...`: the build's command, as a shell would run it (126, 127).
 #[cfg(target_os = "linux")]
-fn agent_exec(argv: &[std::ffi::OsString]) -> ExitCode {
+fn agent_exec(argv: &[OsString]) -> ExitCode {
     let e = acola_remote::platform::exec_build(argv);
     let cmd = argv
         .first()
@@ -152,7 +154,7 @@ fn agent_mount(_: &Path) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn agent_exec(_: &[std::ffi::OsString]) -> ExitCode {
+fn agent_exec(_: &[OsString]) -> ExitCode {
     usage()
 }
 
@@ -262,11 +264,15 @@ fn pending_signal() -> Option<SigNum> {
     }
 }
 
-/// `acola HOST CMD`.
-fn run(args: &[String]) -> ExitCode {
+/// `acola HOST CMD`. Options and HOST are text; CMD goes to the host as it is.
+fn run(args: &[OsString]) -> ExitCode {
+    let text: Vec<String> = args
+        .iter()
+        .map_while(|a| a.to_str().map(str::to_string))
+        .collect();
     let mut reach = Reach::default();
     let (mut stats, mut trace, mut read_only) = (false, None, false);
-    let mut it = args.iter();
+    let mut it = text.iter();
     let host = loop {
         let Some(a) = it.next() else {
             return usage();
@@ -287,9 +293,9 @@ fn run(args: &[String]) -> ExitCode {
             _ => return usage(),
         }
     };
-    let mut argv: Vec<&String> = it.collect();
-    if argv.first().is_some_and(|a| *a == "--") {
-        argv.remove(0);
+    let mut argv = &args[text.len() - it.len()..];
+    if argv.first().is_some_and(|a| a == "--") {
+        argv = &argv[1..];
     }
     if argv.is_empty() {
         return usage();
@@ -297,7 +303,7 @@ fn run(args: &[String]) -> ExitCode {
     let Some(home) = home() else {
         return fail("acola", "HOME is not set");
     };
-    match run_build(&home, &host, &reach, &argv, stats, trace, read_only) {
+    match run_build(&home, &host, &reach, argv, stats, trace, read_only) {
         Ok(code) => ExitCode::from(code),
         Err(e) => fail("acola", e),
     }
@@ -307,7 +313,7 @@ fn run_build(
     home: &Path,
     host: &str,
     reach: &Reach,
-    argv: &[&String],
+    argv: &[OsString],
     stats: bool,
     trace: Option<String>,
     read_only: bool,
@@ -337,7 +343,7 @@ fn run_build(
         tree,
         entry,
         cwd: rel,
-        argv: argv.iter().map(|a| a.into()).collect(),
+        argv: argv.to_vec(),
         env,
         trace,
     };
@@ -349,10 +355,11 @@ fn run_build(
         Box::new(std::io::stderr()),
         pending_signal,
     )?;
-    if matches!(outcome.end, session::End::Lost(_)) {
+    if outcome.gave_up || matches!(outcome.end, session::End::Lost(_)) {
         let _ = child.child.kill();
     }
     let _ = child.child.wait();
+    ssh::stderr_done(child.stderr);
     for f in &outcome.failures {
         eprintln!("acola: not applied: {}", f.detail);
     }
@@ -588,20 +595,37 @@ fn run_bench(
     Ok(report)
 }
 
+/// The arguments as text, or None if one is not UTF-8.
+fn text(args: &[OsString]) -> Option<Vec<String>> {
+    args.iter()
+        .map(|a| a.to_str().map(str::to_string))
+        .collect()
+}
+
 fn main() -> ExitCode {
-    let os: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let os: Vec<OsString> = std::env::args_os().collect();
     let argv0 = os
         .first()
         .and_then(|a| Path::new(a).file_name())
         .and_then(|n| n.to_str());
-    if argv0 == Some("acola-agent") && os.get(1).is_some_and(|a| a == "--exec") {
-        return agent_exec(&os[2..]);
+    // `acola-agent ARGS` or `acola agent ARGS`; the namespace script uses the latter, as the
+    // agent's own path may have another name.
+    let agent_args = match (argv0, os.get(1)) {
+        (_, Some(a)) if a == "agent" => Some(&os[2..]),
+        (Some("acola-agent"), _) => Some(&os[1..]),
+        _ => None,
+    };
+    if let Some(a) = agent_args {
+        if a.first().is_some_and(|x| x == "--exec") {
+            return agent_exec(&a[1..]);
+        }
+        return text(a).map_or_else(usage, |a| agent(&a));
     }
-    let args: Vec<String> = std::env::args().collect();
-    if argv0 == Some("acola-agent") {
-        return agent(&args[1..]);
-    }
-    match args.get(1).map(String::as_str) {
+    let Some(first) = os.get(1) else {
+        return usage();
+    };
+    let rest = || text(&os[2..]);
+    match first.to_str() {
         Some("--version" | "-V") => match version() {
             Some(line) => {
                 println!("{line}");
@@ -612,11 +636,9 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Some("agent") => agent(&args[2..]),
-        Some("bench-link") => bench_link(&args[2..]),
-        Some("--install") => install(&args[2..]),
-        Some("--forget") => forget(&args[2..]),
-        Some(_) => run(&args[1..]),
-        None => usage(),
+        Some("bench-link") => rest().map_or_else(usage, |a| bench_link(&a)),
+        Some("--install") => rest().map_or_else(usage, |a| install(&a)),
+        Some("--forget") => rest().map_or_else(usage, |a| forget(&a)),
+        _ => run(&os[1..]),
     }
 }

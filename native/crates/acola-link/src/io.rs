@@ -141,6 +141,11 @@ impl Link {
         self.handle.clone()
     }
 
+    /// Both threads have ended: [`Link::join`] returns at once.
+    pub fn finished(&self) -> bool {
+        self.reader.is_finished() && self.writer.is_finished()
+    }
+
     /// Waits for both threads: after [`Handle::close`] and the peer's end of the stream.
     pub fn join(self) -> Result<()> {
         let w = self

@@ -209,6 +209,20 @@ pub struct Session {
     pub child: Child,
     pub stdin: ChildStdin,
     pub stdout: ChildStdout,
+    /// Copies the command's stderr to acola's (`Terminal::Session`); see [`stderr_done`].
+    pub stderr: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Waits up to a second, once the command has exited, for the rest of its stderr.
+pub fn stderr_done(copy: Option<std::thread::JoinHandle<()>>) {
+    let Some(t) = copy else { return };
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    while !t.is_finished() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    if t.is_finished() {
+        let _ = t.join();
+    }
 }
 
 /// How the launched command shares the terminal.
@@ -238,15 +252,18 @@ pub fn spawn(argv: &[String], terminal: Terminal) -> Result<Session> {
         }
     }
     let mut child = cmd.spawn().map_err(launch_error(argv))?;
-    if let Some(mut err) = child.stderr.take() {
-        std::thread::spawn(move || std::io::copy(&mut err, &mut std::io::stderr()));
-    }
+    let stderr = child.stderr.take().map(|mut err| {
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut err, &mut std::io::stderr());
+        })
+    });
     let stdin = child.stdin.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");
     Ok(Session {
         child,
         stdin,
         stdout,
+        stderr,
     })
 }
 

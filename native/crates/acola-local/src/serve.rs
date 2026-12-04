@@ -190,7 +190,15 @@ pub fn push_path(tree: &Tree, out: &dyn Transport, path: &Path) -> io::Result<No
         let name = name.as_os_str().as_bytes();
         dir = match get_dir(tree, out, None, dir, Some(name)) {
             Ok(Some(node)) => node,
-            Ok(None) => return Err(err(libc::ENOENT)),
+            Ok(None) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!(
+                        "{}: not a directory of the tree's file system",
+                        path.display()
+                    ),
+                ));
+            }
             Err(Fail::Tree(e) | Fail::Link(e)) => return Err(e),
         };
     }

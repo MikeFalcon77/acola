@@ -224,6 +224,7 @@ pub struct Due {
     content: u64,
     pub file: Arc<File>,
     pub size: u64,
+    mtime: i64,
 }
 
 type Retry = Box<dyn FnOnce(&mut State, &dyn Upstream) + Send>;
@@ -897,8 +898,20 @@ impl State {
         }
         match self.writable(up, ino, truncate.then_some(0)) {
             Err(e) => done(self, Err(e)),
-            Ok(Writable::Ready(_)) => {
-                let st = self.nodes.get_mut(&ino).unwrap().staged.as_mut().unwrap();
+            Ok(Writable::Ready(file)) => {
+                let n = self.nodes.get_mut(&ino).unwrap();
+                // O_TRUNC: the kernel sends no SETATTR after it (FUSE_ATOMIC_O_TRUNC).
+                if truncate && n.size > 0 {
+                    if let Err(e) = file.set_len(0) {
+                        return done(self, Err(io_errno(&e)));
+                    }
+                    let t = now_ns();
+                    (n.size, n.mtime, n.ctime) = (0, t, t);
+                }
+                let st = n.staged.as_mut().unwrap();
+                if truncate {
+                    st.dirty = true;
+                }
                 st.writers += 1;
                 let fh = self.handle(ino, true);
                 done(self, Ok(fh))
@@ -1769,6 +1782,7 @@ impl State {
                 content,
                 file: st.file.clone(),
                 size: n.size,
+                mtime: n.mtime,
             });
         }
         due
@@ -1779,7 +1793,7 @@ impl State {
         let Some(n) = self.nodes.get(&due.ino).filter(|n| !n.names.is_empty()) else {
             return;
         };
-        let (r, mtime) = (n.r, n.mtime);
+        let (r, mtime) = (n.r, due.mtime);
         // An earlier content of the same file is replaced by this one.
         let before = self.uploads.len();
         self.uploads.retain(|u| u.object != due.ino);

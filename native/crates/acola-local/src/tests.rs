@@ -1196,6 +1196,10 @@ fn upload_follows_its_file_and_is_never_listed() {
 
 #[test]
 fn failed_upload_is_reported_with_its_close_write() {
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } == 0 {
+        return; // root writes to a 0555 directory
+    }
     let t = TempDir::new();
     let ro = |mode| fs::set_permissions(t.path(), fs::Permissions::from_mode(mode)).unwrap();
     let (tree, mut a) = applier(&t);
