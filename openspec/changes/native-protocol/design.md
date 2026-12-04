@@ -312,12 +312,12 @@ Remote → local:
   from before a reset), FSEvents returns the history it has with no `MustScanSubDirs` or other
   flag. Hence:
   - A changed volume UUID drops the cache: a reset of the volume's history gives a new UUID [v].
-  - Coverage marker: before a token is taken (at the end of a session), the local side creates a
-    new file in its data directory and flushes the stream; the token's event id comes after it. The start reads
-    history for the tree's root and the marker's directory from just before the marker's id; a
-    delta counts only if that read returns the marker's record. Otherwise the cache is checked
-    with VALIDATE. This also covers history that fseventsd ages out while the UUID stays,
-    assuming it drops the oldest history first [?] task 6.2.
+  - Coverage marker: before a token is taken (at the end of a session), the local side creates a new
+    file in its data directory and flushes the stream; the token's event id comes after it. The
+    start reads history for the tree's root and the marker's directory from just before the marker's
+    id; a delta counts only if that read returns the marker's record. Otherwise the cache is checked
+    with VALIDATE. This also covers history that fseventsd ages out while the UUID stays, assuming
+    it drops the oldest history first [?] task 6.2.
   - The journal is used only for trees on the startup disk's volumes, where the data directory
     (and its marker) lives, and which are mounted and logged whenever the system runs. A volume
     mounted with `nobrowse` is not logged at all [v], and changes made then, or on another
@@ -338,11 +338,12 @@ Remote → local:
   its cache and the kernel's.
 - At the end, the local side creates the new token's marker, takes the token and sends it; the
   remote writes what it learned in the background, commits it with that token, and confirms in
-  EXIT; only then does the local side record the token. After a crash the old
-  token stays, and the next start sends a longer delta.
+  EXIT; only then does the local side record the token. After a crash the old token stays, and the
+  next start sends a longer delta.
 - Where the local side has no usable journal (Linux; a volume other than the startup disk's; a
   missing marker), cached entries start as suspect and are checked in bulk: the remote sends
-  (NodeRef, version) pairs in trace order (VALIDATE, batches of 4096), the local side `lstat`s them and returns the changed ones. That costs one round trip per batch, pipelined.
+  (NodeRef, version) pairs in trace order (VALIDATE, batches of 4096), the local side `lstat`s them
+  and returns the changed ones. That costs one round trip per batch, pipelined.
 - Size caps: 64 MiB per tree and 512 MiB in total, LRU by tree. With concurrent sessions of one
   tree the first holds the write lock and the others use the cache read-only.
 - Rejected: a plain-text cache (the tree's names and sizes at rest on the build host); a RAM-only
@@ -655,8 +656,9 @@ predictor and applier are the same code everywhere:
   there is none, VALIDATE is the portable path: a bulk `stat` check driven by the remote, one round
   trip per batch (D11). Persistent mode avoids it by watching between builds.
 - A watcher overflow never leaves stale data. On macOS the watcher reads history from the last
-  event id it handled, the same code as the start (D11) from another id. inotify's `IN_Q_OVERFLOW`
-  and a full ReadDirectoryChangesW buffer name no subtree, so the whole tree is checked with VALIDATE.
+  event id it handled, the same code as the start (D11) from another id. inotify's
+  `IN_Q_OVERFLOW` and a full ReadDirectoryChangesW buffer name no subtree, so the whole tree is
+  checked with VALIDATE.
 - A volume with no FSEvents UUID (mounted `nobrowse`) gets no events, live or history [v]; rbuild
   runs a tree there without the remote cache, with kernel timeouts of 1 s instead of D10's hour,
   and says so.
