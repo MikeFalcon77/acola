@@ -13,7 +13,7 @@ usage() {
 
 # Stable per-tree id: same remote path each run, so incremental builds work.
 root=$(pwd -P)
-id=$(basename "$root" | tr -c 'A-Za-z0-9._-\n' _)-$(printf '%s' "$root" | cksum | cut -d' ' -f1)
+id=$(basename "$root" | tr -c 'A-Za-z0-9._\n-' _)-$(printf '%s' "$root" | cksum | cut -d' ' -f1)
 
 if [ "${1-}" = --id ]; then
 	echo "$id"
