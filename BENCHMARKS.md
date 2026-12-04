@@ -40,23 +40,23 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | Project | Build | Mac | Local | LAN reverse sshfs | WAN reverse sshfs | LAN acola PoC | WAN acola PoC |
 |---|---|---|---|---|---|---|---|
 | acola PoC (`native/`) | `cargo build --release` | 96.8 s (+192%) | 33.2 s | 34.1 s (+3%) | … | ✅ 33.3 s (+0%) | 38.0 s (+14%) |
-| curl | configure, make | — | 23.4 s | 31.5 s (+35%) | … | … | … |
-| Protocol Buffers | CMake | — | 56.0 s | 78.6 s (+40%) | … | … | … |
-| Nushell | Cargo | — | 183.4 s | ❌ failed¹ | … | … | … |
-| Prometheus | `go build` | — | 52.0 s | 55.3 s (+6%) | … | … | … |
-| pydantic-core | maturin wheel | — | 104.8 s | 115.7 s (+10%) | … | … | … |
-| TypeScript | npm, hereby | — | 21.7 s | 25.4 s (+17%) | … | … | … |
-| TypeScript | Bun, hereby | — | 15.4 s | … | … | … | … |
+| curl (v8.23.0) | configure, make | — | 23.4 s | 31.5 s (+35%) | … | … | … |
+| Protocol Buffers (v36.2) | CMake | — | 56.0 s | 78.6 s (+40%) | … | … | … |
+| Nushell (v0.117.0) | Cargo | — | 183.4 s | ❌ failed¹ | … | … | … |
+| Prometheus (v3.16.0) | `go build` | — | 52.0 s | 55.3 s (+6%) | … | … | … |
+| pydantic-core (v2.41.5) | maturin wheel | — | 104.8 s | 115.7 s (+10%) | … | … | … |
+| TypeScript (v6.0.3) | npm, hereby | — | 21.7 s | 25.4 s (+17%) | … | … | … |
+| TypeScript (v6.0.3) | Bun, hereby | — | 15.4 s | … | … | … | … |
 | Mattermost webapp (v12.1.1) | Bun | — | ❌ failed⁴ | … | … | … | … |
 | Mattermost webapp (v12.1.1) | npm | — | 115.3 s | … | … | … | … |
 | **No local scratchdir** |  |  |  |  |  |  |  |
-| git | make | — | 12.4 s | 21.9 s (+77%) | … | … | … |
-| Apache Maven | Maven, `-T 1C` | — | 23.4 s | ❌ failed² | … | … | … |
-| JUnit 5 | Gradle, `--parallel` | — | 59.2 s | ⚠️ 74.4 s (+26%)³ | … | … | … |
-| Jellyfin | .NET SDK 11 | — | 9.1–9.8 s | 39.8 s (+321%) | … | … | … |
+| git (v2.56.1) | make | — | 12.4 s | 21.9 s (+77%) | … | … | … |
+| Apache Maven (v3.10.2) | Maven, `-T 1C` | — | 23.4 s | ❌ failed² | … | … | … |
+| JUnit 5 (v5.14.5) | Gradle, `--parallel` | — | 59.2 s | ⚠️ 74.4 s (+26%)³ | … | … | … |
+| Jellyfin (v12.4) | .NET SDK 11 | — | 9.1–9.8 s | 39.8 s (+321%) | … | … | … |
 | **Kernel/world** |  |  |  |  |  |  |  |
-| Linux 7.3.7 | `defconfig` | — | 105.2 s | … | … | … | … |
-| Linux 7.3.7 | `allmodconfig` | — | 1299.5 s | … | … | … | … |
+| Linux (v7.3.7) | `defconfig` | — | 105.2 s | … | … | … | … |
+| Linux (v7.3.7) | `allmodconfig` | — | 1299.5 s | … | … | … | … |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … | … |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … | … |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildworld` through `make.py`, objdir `obj-world` | — | … | … | … | … | … |
