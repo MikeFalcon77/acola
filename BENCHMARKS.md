@@ -32,7 +32,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 
 | Project | Build | Mac | Local | LAN sshfs | LAN acola | WAN acola |
 |---|---|---|---|---|---|---|
-| acola PoC (`native/`) | `cargo build --release` | 96.8 s | … | … | … | … |
+| acola PoC (`native/` @ 7cbc3a2, 2026-12-04) | `cargo build --release` | 96.8 s | 33.2 s | … | 33.3 s | 38.0 s |
 | curl | configure, make | — | 23.4 s | 31.5 s | … | … |
 | git | make | — | 12.4 s | 21.9 s | … | … |
 | Protocol Buffers | CMake | — | 56.0 s | 78.6 s | … | … |
@@ -49,7 +49,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | Linux 7.3.7 | `defconfig` | — | 105.2 s | … | … | … |
 | Linux 7.3.7 | `allmodconfig` | — | … | — | — | — |
 | FreeBSD CURRENT | `buildworld` through `make.py`, objdir `obj-world` | — | 1420.1 s | — | — | — |
-| FreeBSD CURRENT | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … |
+| FreeBSD CURRENT | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | 354.5 s⁴ | … | … | … |
 | FreeBSD CURRENT | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … |
 
 `make.py` builds its own bmake in each objdir, so `buildworld` (in `obj-world`) and
@@ -64,3 +64,5 @@ Linux `allmodconfig` and FreeBSD `buildworld` run only locally, as baselines.
    sshfs keeps for deleted files still open (the prototype mounts without `hard_remove`).
 3. After a second attempt: the first handed the build to a Gradle daemon left from the local run,
    outside the build's mount namespace, which saw an empty tree.
+4. From the build log's timestamps: the run's own timer was stopped to let the acola rows go
+   first.
