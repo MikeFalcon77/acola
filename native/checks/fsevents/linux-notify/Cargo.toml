@@ -1,0 +1,13 @@
+[package]
+name = "notify-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+notify = { version = "8", default-features = false }
+
+[profile.release]
+strip = true
+
+[workspace]
