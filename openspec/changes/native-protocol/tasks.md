@@ -95,6 +95,8 @@ When this change is archived, its open group-11 tasks move to
 
 - [ ] 9.5 overlayfs against staging (design.md D23): on builder, a write-heavy corpus build (the Rust workspace, cold) with rbuild's staging plus passthrough and with an overlayfs upper layer on the host's disk over rbuild's mount; check directory renames without `redirect_dir`, and appends to large files; record wall time and the findings in D23, and make overlayfs an opt-in Linux fast path only if it is faster with no failures
 
+- [ ] 9.6 Requests that reach rbuild: on builder, for each corpus project, a cold and a warm build with FUSE request counts and time in rbuild's handlers per opcode (counter: requests, handler time against wall time); check READDIRPLUS filling the kernel's entries; record in design.md D28, and whether the alternatives without a user-space hop are worth a prototype
+
 ## 10. Integration
 
 - [ ] 10.1 `rbuild --install HOST` installs the Linux binary and the agent; verify on a fresh account on builder
@@ -110,3 +112,4 @@ When this change is archived, its open group-11 tasks move to
 - [ ] 11.6 FreeBSD and macOS build hosts: host binaries for both, D23's columns (`fusefs` with `vfs.usermount`, macFUSE's FSKit backend or FUSE-T, the reaper, descendant tracking, invalidation support), `rbuild --install` by `uname -sm`; verify the smoke suite and task 5.9's comparison on each, and record D23's [?] facts
 - [ ] 11.7 Other clients and hosts: the Linux client (x86-64, arm64) and a Linux arm64 build host; verify the smoke suite and task 5.9's comparison on each (project-requirements task 1.5)
 - [ ] 11.8 A KubeVirt VM as a build host: through `connect` with `virtctl ssh`, and through `virtctl port-forward` as a ProxyCommand and as `forward`; verify the smoke suite on each path
+- [ ] 11.9 Kernel-only alternatives (design.md D28), on a host with root and Linux 6.14 or later: fanotify pre-content events on tmpfs with placeholders filled by the agent, against FUSE with passthrough and io_uring, on the corpus (counter: wall time, warm and cold); record in D28 and decide whether servers with root use it

@@ -612,10 +612,9 @@ has is a fast path behind this layer, never something the protocol depends on.
   - Syscall interception (`LD_PRELOAD`, ptrace, seccomp user notification): no mount at all, but
     static binaries such as Go's bypass `LD_PRELOAD`, ptrace costs a context switch per call, and
     seccomp notification is Linux-only. Rejected.
-  - Kernel lazy images (EROFS over fscache on demand, as Nydus does): page-cache speed without
-    FUSE, but it needs root and a fixed image, not a tree that changes. Rejected for now; worth a
-    look for a server that runs with root.
-  - So FUSE stays. Speed comes from fewer requests (D10–D12) and Linux's fast paths.
+  - Kernel-only paths without a user-space hop (EROFS over fscache, fanotify pre-content events,
+    a block device through ublk, virtiofs with DAX): D28.
+  - So FUSE stays. Speed comes from fewer requests (D10–D12) and Linux's fast paths (D28).
 - overlayfs on Linux, considered: rbuild's mount as the lower layer and the host's disk as the
   upper, so writes stay in the kernel at disk speed, without root in a user namespace (5.11+).
   Not the default: overlayfs leaves changes to the lower layer while mounted undefined, and
@@ -714,6 +713,7 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
 | Maven | Apache Maven | `mvn -DskipTests package` | — |
 | Gradle | JUnit 5 | `./gradlew assemble` | — |
 | npm, TypeScript | the TypeScript compiler | `npm ci && npx hereby local` | tsc, ESLint |
+| Bun | a Bun-built project, for example Elysia or Hono's monorepo | `bun install && bun run build` | `bun test` |
 | all | the whole corpus | — | Trivy, Semgrep |
 
 - Later, on hosts that can take them: the Linux kernel (`defconfig`, on builder and a many-core
@@ -721,6 +721,47 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   `make.py`) (tool-integration T6).
 - Dependencies (crates, Maven artifacts, npm packages, Go modules) come from the host's own caches
   and registries, warmed once before timing, so the corpus measures the tree's traffic.
+
+### D28. Keeping requests in the kernel
+
+FUSE costs a round trip from the kernel to rbuild and back for every request that reaches it
+(est. 5–20 µs, plus a context switch each way). The aim is that, once a file is known, the build's
+system calls never leave the kernel, and that the alternatives without any user-space hop are
+measured before they are ruled out.
+
+In order of what they remove, all without root:
+
+| Technique | What stays in the kernel | Where |
+|---|---|---|
+| Long entry and attribute timeouts with invalidation, negative entries (D10) | repeated `lookup`, `stat` | every FUSE |
+| READDIRPLUS with long timeouts: one listing fills the kernel's entries and attributes for a whole directory | the first `lookup` and `stat` of each listed name | Linux, FreeBSD [?] task 9.6 |
+| Notify store (D10): pushed content goes straight into the page cache | the first `read` of pushed files | Linux [?] task 1.2 |
+| `FOPEN_KEEP_CACHE`, `FOPEN_CACHE_DIR`, writeback cache | reads after open, `readdir`, small writes | Linux; macFUSE in part [?] task 11.6 |
+| Passthrough: an open file is backed by a file in tmpfs or staging, read and written by the kernel directly | every `read`, `write` and `mmap` of an open file | Linux 6.9+ (task 9.2) |
+| FUSE over io_uring: requests through shared rings, one queue per CPU | the system call per request, wake-ups | Linux 6.14+ (task 9.2) |
+
+- What reaches rbuild then is mostly the first `open` of a file not yet fetched, and misses, which
+  wait on the network anyway. Task 9.6 measures how many requests and how much time per corpus
+  build go to rbuild after a warm start; the alternatives below are prototyped only if that time
+  is a real share of the build.
+
+Without any user-space hop, considered (each needs root, so a shared server or a host where the
+user has root, never one-shot mode on an ordinary account):
+
+| Alternative | How it works | Against |
+|---|---|---|
+| fanotify pre-content events on a real file system (the "HSM" hooks) | the agent lays the tree out on ext4, XFS or tmpfs with empty placeholder files; the first access to a file blocks until the agent fills it; afterwards the kernel serves it natively | Linux 6.14+ [?] task 11.9; needs `CAP_SYS_ADMIN`; names must all exist up front (no hook for lookups), so the whole listing comes first, which D2 avoids; content lands on disk unless the file system is tmpfs |
+| EROFS over fscache on demand (Nydus's path) | rbuild writes an EROFS metadata image of the tree; data blobs are fetched by the agent on demand through cachefiles; the kernel serves everything from the page cache | root; one image per snapshot of the tree, so local edits mean a new image or an overlay on top; cachefiles keeps data on disk (encrypt or tmpfs) |
+| composefs (EROFS metadata, overlayfs, content-addressed backing files) | the tree as an image whose files point to content files fetched by id | root for EROFS mounts [?]; content files must be present before a file opens, so no lazy loading without fanotify |
+| ublk with a file-system image | a block device served by the agent over io_uring, with EROFS or ext4 on it; the kernel's file-system code does all metadata work, only missing blocks reach the agent | root to mount; the tree must be laid out as an image first |
+| virtiofs with DAX | builds in a microVM; the host's virtiofs daemon maps file pages into the guest's memory | a VM per build or session; the daemon is still user space, but the guest reads mapped pages without requests |
+| FUSE-BPF | BPF programs answer lookups and attributes in the kernel and pass I/O to backing files | not in mainline Linux (Android) [?] |
+
+- Verdict for now: FUSE with the techniques of the first table, everywhere. fanotify pre-content
+  on tmpfs is the strongest candidate for servers with root: placeholders cost nothing on tmpfs,
+  content stays in RAM, and the metadata cache makes the up-front listing cheap on warm starts.
+  Task 11.9 prototypes it on a host with root and a 6.14+ kernel, and compares it with FUSE on the
+  corpus.
 
 ## Messages
 

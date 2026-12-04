@@ -6,7 +6,7 @@ to builder; group 5 repeats them elsewhere and blocks no step.
 
 ## 1. Groundwork
 
-- [ ] 1.1 Example projects in `native/examples/` for Cargo, Go, Make, CMake, Maven, Gradle and npm, each with its usual command and the artifacts it should leave locally; verify each builds directly on builder
+- [ ] 1.1 Example projects in `native/examples/` for Cargo, Go, Make, CMake, Maven, Gradle, npm and Bun, each with its usual command and the artifacts it should leave locally; verify each builds directly on builder
 - [ ] 1.2 On builder: a private root of bind mounts plus a tmpfs, pivoted into inside user and mount namespaces, with a macOS-style path such as `/Users/<user>/work/x`; record whether it works without root in design.md T5
 
 ## 2. Presets, scratch and fetch

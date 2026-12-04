@@ -33,7 +33,7 @@ Native version (designed):
   go before predicted data and uploads, in both directions.
 - **Prediction**: metadata and files the build will read are pushed ahead, from traces of earlier
   runs and from what changed locally.
-- **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle and npm projects build without
+- **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm and Bun projects build without
   changes. With rbuild's shims on PATH, `RBUILD_HOST=builder cargo build` builds remotely and plain
   `cargo build` locally, as `CC=distcc` switches distcc. Presets keep bulky outputs (`target/`,
   `node_modules/`) on the host and bring artifacts back.

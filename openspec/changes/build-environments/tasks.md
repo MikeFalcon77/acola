@@ -16,7 +16,7 @@ repeats them elsewhere and blocks no step.
 
 ## 3. Toolchains
 
-- [ ] 3.1 Installers (E4) for rustup, Go, Zig, Node, Temurin, Maven, Gradle, CMake, Ninja, Bootlin GCC and the checkers and scanners, with checksums; verify the "First and second build" scenario for each, and that a corrupted download is refused
+- [ ] 3.1 Installers (E4) for rustup, Go, Zig, Node, Bun, Temurin, Maven, Gradle, CMake, Ninja, Bootlin GCC and the checkers and scanners, with checksums; verify the "First and second build" scenario for each, and that a corrupted download is refused
 
 ## 4. Cross-compilation and use
 

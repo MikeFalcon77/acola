@@ -58,7 +58,7 @@ without root) and windows-client.
 
 ### P7. Builds as they are
 
-- Most projects of the common tools (Cargo, Go, Make, CMake, Maven, Gradle, npm) build with no
+- Most projects of the common tools (Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun) build with no
   change: `rbuild HOST -- CMD`, or their usual command with `RBUILD_HOST` set and rbuild's shims on
   PATH (tool-integration T1, T2).
 - The tools come from the host or from a declared build environment, installed without root as

@@ -39,7 +39,7 @@ specs are read, not documents. So the order lives here, in `openspec/reference/`
 | S6 | Metadata cache and kept outputs (M2) | native-protocol 6.1–6.7 | S5 | 6.7 | — |
 | S7 | Predictive push (M3, M4) | native-protocol 7.1–7.7 | S6 | 7.3 (M3) and 7.5 | — |
 | S8 | Sockets without ssh, trusted mode, LAN profile (M5) | native-protocol 8.1–8.9 | S5 | 8.1–8.6 and 8.8, over an ssh-forwarded port to builder | — |
-| S9 | Scale-out where gates call for it, overlayfs check, QUIC decision (M6) | native-protocol 9.1–9.5 | S5; 9.3 and 9.4 also S8 | 9.1–9.5 on builder | — |
+| S9 | Scale-out where gates call for it, overlayfs check, QUIC decision (M6) | native-protocol 9.1–9.6 | S5; 9.3 and 9.4 also S8 | 9.1–9.6 on builder | — |
 | S10 | Integration: native by default, the future of `sshfs/` | native-protocol 10.1–10.2 | S7 | 10.2, then native-protocol is archived | — |
 | S11 | Persistent mode | persistent-mode 1.1–5.2 | S7; 4.3 also S8 | 5.2 | the JVM build tool and project (1.1) |
 | S12 | Multi-tenant server (Linux backend) | multi-tenant-server 1.1–5.2 | S11; 3.3 also S8 | 5.1 and 5.2 on builder | builder set up by the user as root (service account, subordinate ids, sshd block) |
@@ -76,6 +76,7 @@ a task here starts when its environment exists, which the user provides.
 | A many-core host | native-protocol 11.5; multi-tenant-server 6.1; tool-integration 5.1 |
 | FreeBSD and macOS build hosts | native-protocol 11.6; persistent-mode 6.3; multi-tenant-server 6.2, 6.3; tool-integration 5.2; build-environments 5.2 |
 | A KubeVirt VM | native-protocol 11.8 |
+| A host with root and Linux 6.14+ | native-protocol 11.9 |
 | Linux client, Linux arm64 build host | native-protocol 11.7; build-environments 5.1 |
 | A fleet of three hosts | cluster-mode 5.1 |
 | Windows 11 machine | windows-client (step S14) |

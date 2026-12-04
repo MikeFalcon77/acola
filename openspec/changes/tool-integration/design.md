@@ -33,7 +33,7 @@ source trees work.
 ### T2. The switch: shims on PATH
 
 - `rbuild shims` installs symlinks to `rbuild` named `cargo`, `go`, `make`, `gmake`, `cmake`,
-  `ninja`, `mvn`, `gradle`, `npm`, `npx`, `yarn` and `pnpm`, and the checkers and scanners of T9,
+  `ninja`, `mvn`, `gradle`, `npm`, `npx`, `yarn`, `pnpm`, `bun` and `bunx`, and the checkers and scanners of T9,
   in its shim directory and prints the
   line that puts it first in PATH. ccache's masquerade directory works the same way.
 - A shim run with `RBUILD_HOST` set (or `host` in the tree's `.rbuild.toml` and `RBUILD=1`) runs
@@ -62,6 +62,7 @@ every item, and `.rbuild-scratch` keeps working.
 | Maven | `pom.xml` | `target/` in each module | `*.jar`, `*.war` and `*.ear` in `target/` | `~/.m2` |
 | Gradle | `build.gradle`, `build.gradle.kts` | `.gradle/`, `build/` | `build/libs/`, `build/distributions/` | `~/.gradle` |
 | npm, yarn, pnpm | `package.json` | `node_modules/` | everything else the build writes (`dist/`, `build/`) | the tool's cache |
+| Bun | `bun.lock` or `bun.lockb` (before `package.json`'s preset) | `node_modules/` | everything else the build writes, including `bun build --compile` executables | `~/.bun/install/cache` |
 | Linux kernel | `Kbuild` and `MAINTAINERS` | `$RBUILD_SCRATCH/linux` as `KBUILD_OUTPUT` | the images named in `fetch` (default: `arch/*/boot/*Image`) | — |
 | FreeBSD src | `Makefile.inc1` and `sys/conf` | `$RBUILD_SCRATCH/obj` as `MAKEOBJDIRPREFIX` | the files named in `fetch` | — |
 
@@ -145,7 +146,7 @@ every item, and `.rbuild-scratch` keeps working.
 | `go vet`, golangci-lint, staticcheck | `go` shim; `golangci-lint`, `staticcheck` shims | Go caches, golangci-lint's cache in the host user's home | output, report files |
 | govulncheck | `govulncheck` shim | module cache, vulnerability database | output, `-format sarif` or `json` files |
 | `cargo check`, `cargo clippy`, cargo-audit, cargo-deny | `cargo` shim | `target/` (scratch), advisory database | output |
-| tsc (`--noEmit`), ESLint | `npx`, `npm`, `tsc` and `eslint` shims | `node_modules/` (scratch), ESLint's cache in scratch | output, report files |
+| tsc (`--noEmit`), ESLint, `bun test` | `npx`, `npm`, `bunx`, `bun`, `tsc` and `eslint` shims | `node_modules/` (scratch), ESLint's cache in scratch | output, report files |
 | mypy, Ruff, Pylint | `mypy`, `ruff`, `pylint` shims | `.mypy_cache/`, `.ruff_cache/` as scratch | output |
 | clang-tidy, cppcheck | `clang-tidy`, `cppcheck` shims | the build directory with the host's `compile_commands.json` | output, fix files |
 | Trivy, Grype, Semgrep, gitleaks, ShellCheck, hadolint | a shim each | vulnerability and rule databases in the host user's cache | output, SARIF and JSON reports |

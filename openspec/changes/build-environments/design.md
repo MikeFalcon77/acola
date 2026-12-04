@@ -78,7 +78,7 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 ### E4. Toolchains as the agent's user
 
 - Installers built into rbuild fetch official releases and check them against upstream checksums
-  or signatures: rustup (with components and targets), Go, Zig, Node, a JDK (Eclipse Temurin),
+  or signatures: rustup (with components and targets), Go, Zig, Node, Bun, a JDK (Eclipse Temurin),
   Maven, Gradle, CMake, Ninja, cross GCC toolchains (Bootlin's for Linux targets), and the
   checkers and scanners of tool-integration T9 (golangci-lint, govulncheck, staticcheck, Trivy,
   Grype, Semgrep, gitleaks, ShellCheck) [?] task 3.1.
@@ -99,6 +99,7 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 | Linux kernel | `ARCH` and `CROSS_COMPILE` from a cross GCC, or `LLVM=1` with clang from the environment |
 | FreeBSD src | LLVM tools for `tools/build/make.py` (`--cross-bindir`) |
 | Maven, Gradle | nothing: the JVM is the target |
+| Bun | `bun build --compile --target=bun-<os>-<arch>` needs no toolchain; native modules as for npm |
 | npm | native modules for another target: `npm_config_arch` and `npm_config_platform` with the target's compilers [?] task 4.3 |
 
 - Sysroots: Zig carries its own libc headers for glibc and musl targets; a Debian image provides

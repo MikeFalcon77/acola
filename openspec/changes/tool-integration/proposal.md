@@ -12,9 +12,9 @@ case, out-of-tree output directories, and tens of thousands of files read per bu
 ## What Changes
 
 - Builds with no change to the project for Rust/Cargo, Go, C/C++ with Make and CMake, Maven and
-  npm (also yarn, pnpm and Gradle): `rbuild HOST -- CMD`.
+  npm (also yarn, pnpm, Bun and Gradle): `rbuild HOST -- CMD`.
 - A switch like `CC=distcc`: shims for `cargo`, `go`, `make`, `cmake`, `ninja`, `mvn`, `gradle`,
-  `npm` and friends on PATH; with `RBUILD_HOST` set they build remotely, without it they run the
+  `npm`, `bun` and friends on PATH; with `RBUILD_HOST` set they build remotely, without it they run the
   local tool.
 - Presets per tool, detected from the tree: what stays on the host as scratch, which artifacts come
   back, which caches live in the host user's home.
