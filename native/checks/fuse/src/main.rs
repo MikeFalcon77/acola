@@ -72,6 +72,32 @@ struct Fs {
     want: InitFlags,
 }
 
+/// What to ask for: the wanted options the kernel offers. D10: no NO_OPEN(DIR)_SUPPORT with
+/// passthrough, whose backing file travels in the open reply.
+fn request(want: InitFlags, offered: InitFlags) -> InitFlags {
+    let ask = want & offered;
+    if ask.contains(InitFlags::FUSE_PASSTHROUGH) {
+        ask - InitFlags::FUSE_NO_OPEN_SUPPORT - InitFlags::FUSE_NO_OPENDIR_SUPPORT
+    } else {
+        ask
+    }
+}
+
+/// D10's options changed by `+FLAG` and `-FLAG` arguments.
+fn parse_flags(args: &[String]) -> Result<InitFlags, String> {
+    let mut want = D10_OPTIONS;
+    for a in args {
+        let (on, name) = match (a.strip_prefix('+'), a.strip_prefix('-')) {
+            (Some(n), _) => (true, n),
+            (_, Some(n)) => (false, n),
+            _ => return Err(format!("{a:?}: expected +FLAG or -FLAG")),
+        };
+        let flag = InitFlags::from_name(name).ok_or(format!("{a:?}: unknown flag"))?;
+        want.set(flag, on);
+    }
+    Ok(want)
+}
+
 fn names(f: InitFlags) -> String {
     f.iter_names().map(|(n, _)| n).collect::<Vec<_>>().join(" ")
 }
@@ -128,7 +154,7 @@ impl Filesystem for Fs {
         let offered = cfg.capabilities();
         println!("init: kernel ABI {:?}", cfg.kernel_abi());
         println!("init: kernel offers {}", names(offered));
-        let mut ask = self.want & offered;
+        let mut ask = request(self.want, offered);
         let refused = cfg
             .add_capabilities(ask)
             .err()
@@ -318,8 +344,22 @@ fn reads(c: &Counters, ino: u64) -> u64 {
     c.reads[ino as usize].load(Relaxed)
 }
 
+static FAILED: AtomicBool = AtomicBool::new(false);
+
 fn verdict(ok: bool) -> &'static str {
-    if ok { "PASS" } else { "FAIL" }
+    if ok {
+        "PASS"
+    } else {
+        FAILED.store(true, Relaxed);
+        "FAIL"
+    }
+}
+
+/// utime + stime in clock ticks from a /proc/*/stat line.
+fn stat_cpu_ticks(stat: &str) -> Option<f64> {
+    // fields after "(comm) ": state is [0], utime [11], stime [12]; comm may hold spaces
+    let f: Vec<&str> = stat.rsplit_once(") ")?.1.split(' ').collect();
+    Some(f.get(11)?.parse::<f64>().ok()? + f.get(12)?.parse::<f64>().ok()?)
 }
 
 /// CPU seconds of this process's threads whose name starts with `prefix`.
@@ -336,13 +376,7 @@ fn thread_cpu(prefix: &str) -> f64 {
             continue;
         }
         let stat = fs::read_to_string(e.path().join("stat")).unwrap_or_default();
-        let rest = stat.rsplit_once(") ").map(|(_, r)| r).unwrap_or("");
-        let f: Vec<&str> = rest.split(' ').collect();
-        // fields after "(comm) ": state is [0], utime [11], stime [12]
-        if f.len() > 12 {
-            total +=
-                (f[11].parse::<f64>().unwrap_or(0.0) + f[12].parse::<f64>().unwrap_or(0.0)) / tick;
-        }
+        total += stat_cpu_ticks(&stat).unwrap_or(0.0) / tick;
     }
     total
 }
@@ -395,11 +429,10 @@ fn main() {
     );
     let threads: usize = args.get(2).map_or(1, |s| s.parse().unwrap());
     let secs: u64 = args.get(3).map_or(3, |s| s.parse().unwrap());
-    let mut want = D10_OPTIONS;
-    for a in args.iter().skip(4) {
-        let flag = InitFlags::from_name(&a[1..]).unwrap_or_else(|| panic!("unknown flag {a}"));
-        want.set(flag, a.starts_with('+'));
-    }
+    let want = parse_flags(args.get(4..).unwrap_or(&[])).unwrap_or_else(|e| {
+        eprintln!("fuse-check: {e}");
+        std::process::exit(2)
+    });
     fs::create_dir_all(&mnt).unwrap();
 
     let c = Arc::new(Counters::default());
@@ -555,5 +588,45 @@ fn main() {
     match session.umount_and_join() {
         Ok(()) => println!("unmounted"),
         Err(e) => println!("unmount: {e}"),
+    }
+    if FAILED.load(Relaxed) {
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn flags_from_arguments() {
+        let w = parse_flags(&args(&["+FUSE_READDIRPLUS_AUTO", "-FUSE_ASYNC_DIO"])).unwrap();
+        assert!(w.contains(InitFlags::FUSE_READDIRPLUS_AUTO));
+        assert!(!w.contains(InitFlags::FUSE_ASYNC_DIO));
+        assert!(w.contains(InitFlags::FUSE_ASYNC_READ));
+        assert!(parse_flags(&args(&["FUSE_ASYNC_DIO"])).is_err());
+        assert!(parse_flags(&args(&[""])).is_err());
+        assert!(parse_flags(&args(&["+NOPE"])).is_err());
+        assert_eq!(parse_flags(&[]).unwrap(), D10_OPTIONS);
+    }
+
+    #[test]
+    fn no_open_only_without_passthrough() {
+        let no_open = InitFlags::FUSE_NO_OPEN_SUPPORT | InitFlags::FUSE_NO_OPENDIR_SUPPORT;
+        let without = request(D10_OPTIONS, no_open | InitFlags::FUSE_ASYNC_READ);
+        assert_eq!(without, no_open | InitFlags::FUSE_ASYNC_READ);
+        let with = request(D10_OPTIONS, no_open | InitFlags::FUSE_PASSTHROUGH);
+        assert_eq!(with, InitFlags::FUSE_PASSTHROUGH);
+    }
+
+    #[test]
+    fn cpu_ticks_from_stat() {
+        let line = "42 (fuser bg) S 1 42 42 0 -1 4194560 100 0 0 0 7 5 0 0 20 0 1 0";
+        assert_eq!(stat_cpu_ticks(line), Some(12.0));
+        assert_eq!(stat_cpu_ticks("42 (x) S 1"), None);
     }
 }

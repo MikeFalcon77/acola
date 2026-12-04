@@ -112,11 +112,13 @@ fn local(reps: usize, cmd: &[String]) {
     let mut w = child.stdin.take().unwrap();
     let mut r = child.stdout.take().unwrap();
     // a pty may echo or add bytes before the far end has set raw mode: skip to the ready frame
-    let mut window = Vec::new();
-    let mut b = [0u8; 1];
-    while !window.ends_with(READY) {
-        r.read_exact(&mut b).unwrap();
-        window.push(b[0]);
+    let mut window = [0u8; READY.len()];
+    while window != READY {
+        window.rotate_left(1);
+        if r.read_exact(&mut window[READY.len() - 1..]).is_err() {
+            eprintln!("ssh-nagle: the far end ended before it was ready");
+            std::process::exit(1);
+        }
     }
     let pause = || thread::sleep(Duration::from_millis(400));
     let ms = |d: Duration| d.as_secs_f64() * 1e3;
@@ -175,10 +177,45 @@ fn main() {
         Some("remote") => remote(),
         Some("proxy") => proxy(&a[2], &a[3], a.get(4).is_some_and(|s| s == "nagle")),
         Some("local") => {
-            let reps = a[2].parse().unwrap();
-            let i = a.iter().position(|s| s == "--").unwrap();
-            local(reps, &a[i + 1..]);
+            let reps = a
+                .get(2)
+                .and_then(|s| s.parse::<usize>().ok())
+                .filter(|&n| n > 0);
+            let cmd = a.iter().position(|s| s == "--").map(|i| &a[i + 1..]);
+            match (reps, cmd) {
+                (Some(reps), Some(cmd)) if !cmd.is_empty() => local(reps, cmd),
+                _ => usage(),
+            }
         }
-        _ => eprintln!("usage: ssh-nagle local REPS -- CMD... | remote | proxy HOST PORT [nagle]"),
+        _ => usage(),
+    }
+}
+
+fn usage() {
+    eprintln!("usage: ssh-nagle local REPS(>0) -- CMD... | remote | proxy HOST PORT [nagle]");
+    std::process::exit(2);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_round_trip() {
+        let mut bytes = frame(b'B', &[7u8; 70000]);
+        bytes.extend_from_slice(&frame(b'Q', &[]));
+        let mut r = &bytes[..];
+        assert_eq!(read_frame(&mut r), Some((b'B', vec![7u8; 70000])));
+        assert_eq!(read_frame(&mut r), Some((b'Q', vec![])));
+        assert_eq!(read_frame(&mut r), None);
+        assert_eq!(frame(b'H', b"ready"), READY);
+    }
+
+    #[test]
+    fn stats_median_min_max() {
+        assert_eq!(
+            stats(vec![3.0, 1.0, 2.0]),
+            "median    2.0 ms, min    1.0, max    3.0"
+        );
     }
 }

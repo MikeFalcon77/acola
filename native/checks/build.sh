@@ -1,8 +1,10 @@
 #!/bin/sh
 # Build a check as a static musl binary for x86-64 Linux in a container, the way
-# native/scripts/build-linux.sh builds rbuild: build.sh NAME -> NAME/dist/<binary>-linux-x86_64
+# native/scripts/build-linux.sh builds rbuild, after its unit tests:
+# build.sh NAME -> NAME/dist/<binary>-linux-x86_64
 set -eu
 name=${1:?usage: build.sh NAME}
+name=${name%/}
 dir=$(cd "$(dirname "$0")/$name" && pwd)
 bin=$(sed -n 's/^name = "\(.*\)"/\1/p' "$dir/Cargo.toml" | head -n 1)
 exec docker run --rm --platform linux/amd64 \
@@ -12,5 +14,6 @@ exec docker run --rm --platform linux/amd64 \
   -e CARGO_TARGET_DIR=/src/target-linux \
   rust:1-alpine sh -c '
     apk add --no-cache musl-dev >/dev/null &&
+    cargo test --release --locked -q &&
     cargo build --release --locked &&
     mkdir -p dist && cp "target-linux/release/$1" "dist/$1-linux-x86_64"' sh "$bin"
