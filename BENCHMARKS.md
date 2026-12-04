@@ -56,9 +56,9 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | Jellyfin (v12.4) | .NET SDK 11 | — | 9.1–9.8 s | 39.8 s (+321%) | … | … | … |
 | **Kernel/world** |  |  |  |  |  |  |  |
 | Linux (v7.3.7) | `defconfig` | — | 105.2 s | … | … | … | … |
-| Linux (v7.3.7) | `allmodconfig` | — | 1299.5 s | … | … | … | … |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … | … |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … | … |
+| Linux (v7.3.7) | `allmodconfig` | — | 1299.5 s | … | … | … | … |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildworld` through `make.py`, objdir `obj-world` | — | … | … | … | … | … |
 
 `make.py` builds its own bmake in each objdir, so `buildworld` (in `obj-world`) and
