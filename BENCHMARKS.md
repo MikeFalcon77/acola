@@ -103,13 +103,14 @@ builder's disk: `node_modules/` and `built/` for TypeScript.
    `sys/vm/uma_align_mask.h`, `sys/sys/_task.h`) under the 32-job build, after 20.4 s. The first
    attempt failed earlier, in `make.py`'s bmake bootstrap, because the prototype ran builds with
    SIGINT ignored (fixed in e3f25a3).
-3. After 640 s, the compiler could not open dependency files under `oss-fuzz/.depend/` ("Too many
-   open files"). Which side ran out of descriptors is not yet known.
+3. make finished, but the client could not write the built `git` binary back into the Mac's tree
+   ("not applied: git: Stale NFS file handle", 148 times; git's built-in commands are hard links
+   to it). The tree was left with an empty `git`, and acola exited with 70 after 683.0 s.
 4. The warm-up (`mvn -T 1C -DskipTests package`, which fills the download cache) failed in
    `maven-core`: the compiler plugin could not write `target/maven-status/.../createdFiles.lst`
-   ("Too many open files"), the same error as 3.
+   ("Too many open files").
 5. Gradle could not create a generated Kotlin accessor under `plugins/common/build/` ("Too many
-   open files"), the error of 3 and 4: over the LAN after 65.0 s, and over the WAN already in the
+   open files"): over the LAN after 65.0 s, and over the WAN already in the
    warm-up (`gradlew --parallel assemble`, which fills the download cache).
 6. The clean step's `git checkout .` could not recreate 1,639 files ("Too many open files"), the
    same count over the LAN and the WAN.
