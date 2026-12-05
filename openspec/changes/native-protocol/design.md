@@ -679,6 +679,11 @@ Scheduling:
   - A result that cannot be applied makes acola exit 70 with the list, even if the build succeeded
     (for example two names that differ only in case, on a case-insensitive Mac).
   - A lost connection exits 255; files already applied are whole.
+  - A build ended by signal N exits 128 + N, or 255 for a signal of 127 or more. A code in EXIT
+    outside 0–255, or neither a code nor a signal, exits 255.
+    - [v] Fixed 2026-12-06: the code in EXIT was truncated to 8 bits, so a code of 256 from a
+      broken agent made acola exit 0. Test: codes and signals in and out of range, with and
+      without failures (`acola` tests).
 - With `-R`, writes fail with EROFS on the remote and nothing goes upstream.
 - Applier (`acola-local`): journal operations apply in sequence order from 1. A file does not
   hold up the journal while its content arrives: the applier keeps its names, mode and times as

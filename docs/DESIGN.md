@@ -166,7 +166,7 @@ streams in class U1, in the order the agent read them; acola writes them to its 
 stderr. The agent stops reading the build's pipes while 1 MiB of output waits, as a slow terminal
 would. EXIT, with the exit code and the statistics, leaves only after the last output frame and
 the last result. acola's exit code is the build's, 128 + N for signal N, 70 when a result could
-not be applied, 255 when the connection was lost.
+not be applied, 255 when the connection was lost or EXIT carries a code outside 0–255 (or none).
 
 ## Results: copying back
 

@@ -86,7 +86,8 @@ struct Counts {
 
 impl Outcome {
     /// acola's exit status (D13, D21): 255 for a lost connection, 70 when results failed to
-    /// apply, else the build's status, 128 + N for signal N.
+    /// apply, else the build's status, 128 + N for signal N; 255 for a status outside 0–255
+    /// or none.
     pub fn code(&self) -> u8 {
         match self.end {
             End::Lost(_) => 255,
@@ -94,7 +95,7 @@ impl Outcome {
             End::Exit {
                 code: Some(c),
                 signal: _,
-            } => c as u8,
+            } => u8::try_from(c).unwrap_or(255),
             End::Exit {
                 code: None,
                 signal: Some(s),
@@ -611,6 +612,18 @@ mod tests {
             errno: 5,
             detail: "x".into(),
         };
-        assert_eq!(o(exit(Some(0), None), vec![f]).code(), 70);
+        assert_eq!(o(exit(Some(0), None), vec![f.clone()]).code(), 70);
+        assert_eq!(o(exit(Some(0), None), vec![]).code(), 0);
+        assert_eq!(o(exit(Some(1), None), vec![]).code(), 1);
+        assert_eq!(o(exit(Some(255), None), vec![]).code(), 255);
+        // Out of range: not truncated (256 would read as success).
+        assert_eq!(o(exit(Some(256), None), vec![]).code(), 255);
+        assert_eq!(o(exit(Some(-1), None), vec![]).code(), 255);
+        assert_eq!(o(exit(None, None), vec![]).code(), 255);
+        assert_eq!(o(exit(None, Some(1)), vec![]).code(), 129);
+        assert_eq!(o(exit(None, Some(127)), vec![]).code(), 255);
+        assert_eq!(o(exit(None, Some(200)), vec![]).code(), 255);
+        assert_eq!(o(End::Lost("x".into()), vec![f.clone()]).code(), 255);
+        assert_eq!(o(exit(None, Some(9)), vec![f]).code(), 70);
     }
 }
