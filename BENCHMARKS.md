@@ -70,9 +70,9 @@ In the remote columns, `.acola-scratch` keeps build outputs and installed packag
 builder's disk: `node_modules/` and `built/` for TypeScript.
 
 1. apache-rat failed `maven-settings` with 4 unapproved files in its `target/`: `.plxarc`,
-   `checkstyle-cachefile`, `checkstyle-result.xml` and `spotless-index`. The same 4 under the
-   sshfs prototype and native acola; a local build passes. `.git` and `.gitignore` (`**/target/**`)
-   are visible on the build host in both, so the cause is not yet known.
+   `checkstyle-cachefile`, `checkstyle-result.xml` and `spotless-index` (native acola; the sshfs
+   prototype's run also counted 4). A local build passes. `.git` and `.gitignore`
+   (`**/target/**`) are visible on the build host, so the cause is not yet known.
 2. clang could not open headers in the tree over sshfs ("Operation not permitted", e.g.
    `sys/vm/uma_align_mask.h`, `sys/sys/_task.h`) under the 32-job build, after 20.4 s. The first
    attempt failed earlier, in `make.py`'s bmake bootstrap, because the prototype ran builds with
