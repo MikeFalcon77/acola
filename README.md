@@ -11,11 +11,12 @@ acola buildhost -- make        # or cargo build, mvn package, npm run build, ./b
 
 ## How it compares
 
-Distributed compilers (distcc, icecream, sccache-dist) send single compile steps; remote-execution
-systems (Bazel, Buildbarn, BuildBuddy) need the build declared in their terms; sync tools (mutagen,
-rsync) copy the tree to the host. acola runs the whole, unchanged build on the host's toolchain
-against the live local tree. The full comparison is in
-[openspec/reference/project/requirements.md](openspec/reference/project/requirements.md).
+Distributed compilers (distcc, icecream, sccache-dist) send compilation units one at a time, a
+model that fits C and C++ but not Go, Java, C#, Rust and others, whose compilers work on whole
+packages, modules or crates; remote-execution systems (Bazel, Buildbarn, BuildBuddy) need the
+build declared in their terms; sync tools (mutagen, rsync) copy the tree to the host. acola runs
+the whole, unchanged build on the host's toolchain against the live local tree. The full
+comparison is in [openspec/reference/project/requirements.md](openspec/reference/project/requirements.md).
 
 `sshfs/` is a naïve proof of concept, not acola: POSIX sh with `sftp-server` and `sshfs`, written
 to show that an unchanged build can run against a tree served over ssh, and not meant for real
