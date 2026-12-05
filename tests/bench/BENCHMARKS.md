@@ -24,6 +24,16 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | WAN: Mac → builder | ssh through the cluster's API server (`virtctl ssh`) | 113 ms (median of 20 one-byte echoes) | … |
 | LAN: client VM → builder | an SR-IOV VF on each VM, one port of a Mellanox (mlx5) NIC | 0.077 ms idle, 0.022 ms under load (ping) | … |
 
+## Conclusions
+
+- Over the WAN, Linux's config step (`make defconfig` or `allmodconfig`) takes ~400 s against
+  7–9 s over the LAN: `conf` reads ~1,800 Kconfig files one after another, each a round trip.
+  Predictive push (a Kconfig reference scanner or trace replay) would take it to seconds.
+- More jobs than CPUs do not help: `make -j64` takes as long as `-j32` over the WAN, because the
+  compile is bound by the builder's CPUs, not by the link.
+
+The analysis is in [linux-wan.md](linux-wan.md).
+
 ## Benchmark results
 
 - **Mac**: the tree on the WAN client (Mac), built there directly, for comparison.

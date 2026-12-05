@@ -1,0 +1,70 @@
+# Linux over the WAN: where the time goes
+
+The Linux rows of [BENCHMARKS.md](BENCHMARKS.md) over the WAN (the Mac to the builder, 113 ms
+round trip), split into the config step and `make` (seconds):
+
+| `allmodconfig` | config | make | total |
+|---|---:|---:|---:|
+| Local | not recorded | not recorded | 1299.5 |
+| LAN acola PoC, `-j32` | 7 | 1446 | 1453.0 |
+| WAN acola PoC, `-j32` (7cbc3a2) | 416 | 1637 | 2053.0 |
+| WAN acola PoC, `-j64` (cab9733, v26.12.0-rc0) | 402 | 1635 | 2037.0 |
+
+`defconfig` over the WAN: 398 + 232 = 630 s, against 8 + 110 over the LAN.
+
+## More jobs than CPUs
+
+`make -j64` takes as long as `make -j32` over the WAN (1635 s against 1637 s). The compile is
+bound by the builder's CPUs, not by the link:
+
+- Over the WAN, make takes 13% longer than over the LAN, although the round trip is about 1,500
+  times longer (113 ms against 0.077 ms). Over the LAN, make takes about 12% longer than Local,
+  which is the cost of the FUSE file system on the builder, not of the link.
+- `-j32` already keeps the builder's 32 vCPUs (16 cores × 2 threads) busy. At `-j64` the load
+  average was 43 during make, with a peak of 56: about 11 jobs at a time waited for a CPU, not
+  for a file.
+- Memory in use peaked at 10.7 GiB at `-j64` (2.1 GiB idle), so memory is not a limit either.
+
+No serialization in acola shows here: extra jobs help only where CPUs sit idle waiting for reads,
+and they do not. The remaining ~190 s that make takes over the WAN against the LAN is probably
+in make's own single-threaded stretches (`make prepare`, which generates headers and builds
+`objtool` and the host tools, then `modpost` and the `vmlinux` link), each a smaller chain of
+dependent reads like the config step. That is an inference; it is not measured.
+
+## The config step
+
+`conf --allmodconfig` (and `defconfig`) parses `Kconfig`, which pulls in about 1,800 more files
+through `source "…/Kconfig"` lines. Each file's name is known only after the file that sources
+it has been parsed, so the reads form one chain, and each waits a full round trip:
+
+- 400 s ÷ 113 ms is about 3,500 round trips, about 2 per Kconfig file: a listing of its new
+  directory and the file itself.
+- `defconfig` parses the same Kconfig tree and its config step takes the same ~400 s.
+- Over the LAN the same step takes 7–9 s, so the client is not the limit: even 2 ms of client
+  work per request would add 7 s over 3,500 requests.
+- The link's rate is not the limit: the Kconfig files are a few MB, about a second at its rate.
+
+The client serves requests with 16 I/O threads on the Mac (2 × its 8 hardware threads,
+`Pool::default_threads`), plus a reader and a writer for the link and the session's main thread;
+ssh runs as its own process. During the config step only one request is in flight, so the
+thread count does not matter; during make, 16 threads are enough.
+
+## What would shorten it
+
+These are in native-protocol's design and tasks:
+
+1. A reference scanner for Kconfig (task 7.6, predictive push): when the client sends a Kconfig
+   file, it parses its `source` lines and pushes the files they name, recursively. The whole
+   Kconfig tree crosses the link in a few round trips and the bandwidth it needs, instead of
+   ~3,500 round trips: the step would take seconds. Kconfig joins the languages task 7.6 already
+   lists.
+2. Trace replay (task 7.3): a repeated build pushes what the previous run read, in its order;
+   the same gain without a scanner.
+3. File contents with a new directory's listing: a small file in a directory that was just
+   listed would cost no extra round trip, about halving the step without prediction. Whether D1
+   already sends small files with the listing, or only on a read, is to be checked.
+4. The metadata cache (M2): directory listings kept on the builder between runs remove the
+   listing round trip from later runs.
+
+A run of `make allmodconfig` alone through acola with `--stats --trace-out` (about 7 minutes)
+would confirm the round trips per Kconfig file and show which of 1 and 3 to do first.
