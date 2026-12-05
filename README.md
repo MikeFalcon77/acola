@@ -65,11 +65,8 @@ More in [docs/usage.md](docs/usage.md#output-directories).
 
 ## Features
 
-Each group is an OpenSpec change; its `proposal.md` says why, `design.md` how, and `tasks.md` how
-far it is. The milestones are in the
-[execution plan](openspec/reference/project/execution-plan.md#milestones). ✅ marks what is
-done, ⏳ what is in progress, 🗓️ what is planned; in a group that is in progress, each feature has
-its own mark.
+✅ marks what is done, ⏳ what is in progress, 🗓️ what is planned; in a group that is in progress,
+each feature has its own mark.
 
 ⏳ **acola.fuse**: the file system on the build host, part of native-protocol
 ([design](openspec/changes/native-protocol/design.md); D-numbers are its decisions). On a LAN
