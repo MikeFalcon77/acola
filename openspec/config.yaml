@@ -33,6 +33,10 @@ context: |
     VM, as do performance gates.
   Facts recorded on an earlier 2-CPU Ubuntu build host (kernel 6.8, 121 ms, ~6 MB/s) stay.
   Never install packages on build hosts; ask the user.
+  Toolchains on a build host or VM go in the user's home, never system-wide: `g` for Go, `rustup`
+  for Rust, `n` for Node.js and `uv` for Python, with the managers and the tools they install in
+  ~/.acola/env/bin and their data under ~/.acola/env. OS packages (sshfs, fuse3) come from the
+  system package manager, only in the VMs, where root is allowed.
   Hardware profiles: modern machines (Apple Silicon Macs, modern Intel machines) and older ones,
   like the development Mac: every feature works on both, defaults follow measurements of each
   class, and acola is never slower than the sshfs prototype.
