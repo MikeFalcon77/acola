@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use acola_proto::{
-    Class, CloseWrite, GetDir, Kind, LocalMsg, NewLink, NewNode, NewSymlink, NodeRef, Read,
-    RemoteMsg, Remove, Rename, SetAttr,
+    Class, CloseWrite, GetDir, Kind, LocalMsg, NAME_MAX, NewLink, NewNode, NewSymlink, NodeRef,
+    Read, RemoteMsg, Remove, Rename, SetAttr,
 };
 
 use crate::staging::{Blob, Staging};
@@ -38,6 +38,15 @@ pub const UPLOAD_DELAY: Duration = Duration::from_millis(100);
 pub const HASH_MIN: u64 = 1 << 20;
 /// The sequential readahead window grows up to this many chunks (D1).
 const MAX_WINDOW: u64 = 32;
+
+/// ENAMETOOLONG for a name longer than [`NAME_MAX`]: the client could not make it.
+fn check_name(name: &[u8]) -> Result<(), Errno> {
+    if name.len() > NAME_MAX {
+        return Err(libc::ENAMETOOLONG);
+    }
+    Ok(())
+}
+
 /// WDATA is read and queued in pieces of this size.
 pub const UPLOAD_PIECE: usize = 1 << 20;
 
@@ -57,6 +66,7 @@ pub struct Attr {
     /// Permission bits.
     pub mode: u32,
     pub size: u64,
+    pub atime: i64,
     pub mtime: i64,
     pub ctime: i64,
     pub nlink: u32,
@@ -159,8 +169,12 @@ struct Node {
     kind: Kind,
     mode: u32,
     size: u64,
+    /// Set by the build; else the mtime.
+    atime: Option<i64>,
     mtime: i64,
     ctime: i64,
+    /// The client's count, then changed by the build's links, unlinks and subdirectories.
+    nlink: u32,
     /// The local version (D3) of the content in the store.
     version: u64,
     target: Box<[u8]>,
@@ -186,9 +200,10 @@ impl Node {
             kind: self.kind,
             mode: self.mode,
             size: self.size,
+            atime: self.atime.unwrap_or(self.mtime),
             mtime: self.mtime,
             ctime: self.ctime,
-            nlink: self.names.len().max(1) as u32,
+            nlink: self.nlink,
         }
     }
 }
@@ -582,8 +597,11 @@ impl State {
             kind,
             mode,
             size: 0,
+            atime: None,
             mtime: t,
             ctime: t,
+            // A new object's first name, or a directory's `.`, adds one.
+            nlink: (kind == Kind::Dir).into(),
             version: 0,
             target: Box::default(),
             names: Vec::new(),
@@ -618,6 +636,7 @@ impl State {
         let ino = self.new_ino();
         let mut n = State::new_node(r, a.kind, a.mode);
         (n.size, n.mtime, n.ctime, n.version) = (a.size, a.mtime, a.ctime, a.ctime as u64);
+        n.nlink = a.nlink;
         n.target = a.target.into();
         self.nodes.insert(ino, n);
         self.by_ref.insert(r, ino);
@@ -849,6 +868,9 @@ impl State {
         name: Box<[u8]>,
         done: Then<Option<Attr>>,
     ) {
+        if let Err(e) = check_name(&name) {
+            return done(self, Err(e));
+        }
         // A name in a page that has arrived needs no more of the listing (D1).
         if let Ok(n) = self.node(parent)
             && let Some(l) = &n.listing
@@ -1268,7 +1290,8 @@ impl State {
     }
 
     /// Checks that the build may change `parent`, and that `name` is a valid new name there.
-    fn changeable(&self, parent: Ino) -> Result<(), Errno> {
+    fn changeable(&self, parent: Ino, name: &[u8]) -> Result<(), Errno> {
+        check_name(name)?;
         if self.read_only {
             return Err(libc::EROFS);
         }
@@ -1301,11 +1324,13 @@ impl State {
     }
 
     fn link_name(&mut self, ino: Ino, parent: Ino, name: Box<[u8]>) {
-        self.nodes
-            .get_mut(&ino)
-            .unwrap()
-            .names
-            .push((parent, name.clone()));
+        let n = self.nodes.get_mut(&ino).unwrap();
+        n.names.push((parent, name.clone()));
+        n.nlink += 1;
+        n.ctime = now_ns();
+        if n.kind == Kind::Dir {
+            self.add_links(parent, 1);
+        }
         let l = self
             .nodes
             .get_mut(&parent)
@@ -1324,10 +1349,23 @@ impl State {
         self.touch(parent);
         let n = self.nodes.get_mut(&ino).unwrap();
         n.names.retain(|(p, nm)| !(*p == parent && **nm == *name));
-        if n.names.is_empty() {
+        n.ctime = now_ns();
+        let gone = n.names.is_empty();
+        if n.kind == Kind::Dir {
+            n.nlink = 0;
+            self.add_links(parent, -1);
+        } else {
+            self.add_links(ino, -1);
+        }
+        if gone {
             self.forget(ino);
         }
         Some(ino)
+    }
+
+    fn add_links(&mut self, ino: Ino, by: i32) {
+        let n = &mut self.nodes.get_mut(&ino).unwrap().nlink;
+        *n = n.saturating_add_signed(by);
     }
 
     /// An object without names: its staged content and uploads go.
@@ -1355,7 +1393,7 @@ impl State {
         mode: u32,
         done: Then<(Attr, u64)>,
     ) {
-        if let Err(e) = self.changeable(parent) {
+        if let Err(e) = self.changeable(parent, &name) {
             return done(self, Err(e));
         }
         let wanted = name.clone();
@@ -1401,7 +1439,7 @@ impl State {
         mode: u32,
         done: Then<Attr>,
     ) {
-        if let Err(e) = self.changeable(parent) {
+        if let Err(e) = self.changeable(parent, &name) {
             return done(self, Err(e));
         }
         let wanted = name.clone();
@@ -1435,7 +1473,7 @@ impl State {
         target: Box<[u8]>,
         done: Then<Attr>,
     ) {
-        if let Err(e) = self.changeable(parent) {
+        if let Err(e) = self.changeable(parent, &name) {
             return done(self, Err(e));
         }
         let wanted = name.clone();
@@ -1470,7 +1508,7 @@ impl State {
         name: Box<[u8]>,
         done: Then<Attr>,
     ) {
-        if let Err(e) = self.changeable(parent) {
+        if let Err(e) = self.changeable(parent, &name) {
             return done(self, Err(e));
         }
         let wanted = name.clone();
@@ -1504,7 +1542,7 @@ impl State {
         dir: bool,
         done: Then<()>,
     ) {
-        if let Err(e) = self.changeable(parent) {
+        if let Err(e) = self.changeable(parent, &name) {
             return done(self, Err(e));
         }
         // The parent's listing, and a directory's own, to know it is empty.
@@ -1596,7 +1634,10 @@ impl State {
         flags: u32,
         done: Then<()>,
     ) {
-        if let Err(e) = self.changeable(parent).and(self.changeable(new_parent)) {
+        if let Err(e) = self
+            .changeable(parent, &name)
+            .and(self.changeable(new_parent, &new_name))
+        {
             return done(self, Err(e));
         }
         if flags & !acola_proto::rename_flags::NOREPLACE != 0 {
@@ -1674,6 +1715,11 @@ impl State {
                 (*p, *nm) = (new_parent, new_name.into());
             }
         }
+        n.ctime = now_ns();
+        if src_dir && parent != new_parent {
+            self.add_links(parent, -1);
+            self.add_links(new_parent, 1);
+        }
         let l = self
             .nodes
             .get_mut(&new_parent)
@@ -1714,7 +1760,9 @@ impl State {
             Ok(n) => n.kind,
             Err(e) => return done(self, Err(e)),
         };
-        if self.read_only && (set.mode.is_some() || set.size.is_some() || set.mtime.is_some()) {
+        let changes =
+            set.mode.is_some() || set.size.is_some() || set.atime.is_some() || set.mtime.is_some();
+        if self.read_only && changes {
             return done(self, Err(libc::EROFS));
         }
         if let Some(size) = set.size {
@@ -1749,10 +1797,13 @@ impl State {
         if let Some(m) = set.mode {
             n.mode = m & 0o7777;
         }
+        if let Some(a) = set.atime {
+            n.atime = Some(a);
+        }
         if let Some(m) = set.mtime {
             n.mtime = m;
         }
-        if set.mode.is_some() || set.size.is_some() || set.mtime.is_some() {
+        if changes {
             n.ctime = t;
         }
         // A file whose CLOSE_WRITE is still to come gets its mtime with it.

@@ -44,6 +44,9 @@ pub fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
 /// Files up to this size move whole; larger ones in chunks of it (D1).
 pub const CHUNK: u64 = 256 << 10;
 
+/// The longest name, in bytes, either side takes: what Linux and macOS file systems take.
+pub const NAME_MAX: usize = 255;
+
 /// RENAME's flags, by their Linux `renameat2` values.
 pub mod rename_flags {
     pub const NOREPLACE: u32 = 1;

@@ -432,6 +432,15 @@ Remote → local:
   `HAS_INODE_DAX`; neither offers `HAS_RESEND`, `ALLOW_IDMAP` or `REQUEST_TIMEOUT` [v].
 - READDIRPLUS always, not `READDIRPLUS_AUTO`: with AUTO the kernel went back to READDIR after the
   first batch when no lookups followed, and 975 of 1000 later `stat`s went upstream [v].
+- Attributes: the link count is the client's, changed by the build's links, unlinks and
+  subdirectories, 0 for an open file without names; links, unlinks and renames change the
+  ctime; an atime the build sets is kept, else it is the mtime. A name over 255 bytes (statfs's
+  `namelen`) fails with ENAMETOOLONG, since the client could not make it.
+  - [v] Fixed 2026-12-05: the link count was the number of names the remote had seen, at least
+    1; ctime ignored links, unlinks and renames; atime was the mtime; long names were accepted and
+    failed to apply (exit 70). Test: link counts of a file with names unseen, an unlinked open
+    file and nested directories; ENAMETOOLONG for each operation; ctime after link, unlink and
+    rename; a set atime is kept (`acola-remote` tests).
 - A directory handle lists the names as they were at its open, but READDIRPLUS looks each name
   up when the page is read: its object and attributes now, and nothing for a name gone since.
   - [v] Fixed 2026-12-05: READDIRPLUS gave the attributes of the open. Under a parallel build,
@@ -624,8 +633,31 @@ Scheduling:
   then drops it, and later WDATA for it is ignored. APPLIED's sequence is the last operation
   applied with no earlier file still waiting for content. Listings and lookups leave the
   temporary files out. An upload that fails, and a file still waiting at the end, fail with the
-  CLOSE_WRITE (or the CREATE) that made them wait. A rewritten file is a new object: its other
-  hard links keep the old content.
+  CLOSE_WRITE (or the CREATE) that made them wait. A rewritten file with one name is a new
+  object. One with other hard links on disk, names the journal may never have seen, is written
+  in place once all its content is there, so every name gets it; read-only, it is made writable
+  for the write. A local error part way through leaves it partial. It goes when its last name
+  does.
+  - [v] Fixed 2026-12-05: a rewrite of a hard-linked file took one name of the object, the one
+    last linked, and renamed the content over it alone, so the name written kept the old content
+    and removing the other name lost the new one, with exit 0. Pre-existing links were split.
+    Test: a rewrite reaches the name written after `ln a b; … ; rm b`, and every name of a
+    read-only file with three names in two directories (`acola-local` tests).
+  - [v] Fixed 2026-12-05: a file on disk that the build rewrote is placed as a new file, but the
+    remote keeps the old file id for it, so its next CLOSE_WRITE or SETATTR failed with ESTALE
+    (exit 70): Maven's `dependencies.lst` and copied resources in a second build, and Gradle's
+    `buildLogic.lock`, 8 times, over the WAN. The applier now finds the new file by the old id.
+    Test: a file rewritten, placed, then rewritten and changed again (`acola-local` tests); a lock
+    file rewritten 8 times from the Mac in three sessions to the development host applies.
+  - [v] Fixed 2026-12-05: a result that could not be applied could be listed as `?<id>` or
+    `unknown object <id>`, not by path. A file gone from disk is named by its last known name,
+    and an operation on a file the build removed before its content arrived has nothing to do.
+    Test: SETATTR on a file deleted outside acola names its path; a chmod through the descriptor
+    of a removed file is not a failure (`acola-local` tests).
+  - [v] Fixed 2026-12-05: on macOS, `fchmodat` with setgid fails with EPERM where the file's
+    group is not one of the user's, while `fchmod` drops the bit; both now drop it, as Linux does.
+    Test: a new file's 2755 and an existing file's 6555 give 0755 and 4555 under /private/tmp
+    (`acola-local` tests).
 - A case collision is found when a create or rename meets EEXIST, or a rename's target exists:
   another entry of the directory with the same file id under another name. Only a volume that
   ignores case is checked (`_PC_CASE_SENSITIVE` on macOS); Linux file systems are taken to be

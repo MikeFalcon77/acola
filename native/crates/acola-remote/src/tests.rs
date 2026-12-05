@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use acola_proto::{
     Applied, Attr as WireAttr, Class, Data, Dir, Entry, ErrReply, HashAnswer, Kind, LocalMsg,
-    Message, NodeRef, RemoteMsg,
+    Message, NAME_MAX, NodeRef, RemoteMsg,
 };
 
 use crate::fs::{Attr, Done, Errno, Fs, ROOT, SetAttrs, Upstream};
@@ -112,6 +112,13 @@ fn now<V>(rx: &Receiver<Result<V, Errno>>) -> Result<V, Errno> {
     rx.recv_timeout(Duration::from_secs(1)).expect("answered")
 }
 
+/// Runs an operation and waits for its answer.
+fn op<V: Send + 'static>(f: impl FnOnce(Done<V>)) -> Result<V, Errno> {
+    let (done, rx) = answer();
+    f(done);
+    now(&rx)
+}
+
 fn pending<V: std::fmt::Debug>(rx: &Receiver<Result<V, Errno>>) {
     assert!(rx.try_recv().is_err(), "not answered yet");
 }
@@ -135,6 +142,10 @@ fn dir_reply(fs: &Fs, req: u64, dir: NodeRef, entries: &[(&[u8], u64, Kind, u64)
             attr: attr(kind, size),
         })
         .collect();
+    dir_entries(fs, req, dir, entries);
+}
+
+fn dir_entries(fs: &Fs, req: u64, dir: NodeRef, entries: Vec<Entry<'_>>) {
     fs.on_msg(&LocalMsg::Dir(Dir {
         req: Some(req),
         dir,
@@ -601,4 +612,122 @@ fn hard_links_are_one_inode_and_paths_resolve() {
     let path = t.fs.path_of(NodeRef(42)).unwrap();
     assert_eq!(path, [b"src".to_vec().into(), b"lib".to_vec().into()]);
     assert_eq!(t.fs.path_of(NodeRef(2)).unwrap(), Vec::<Box<[u8]>>::new());
+}
+
+fn attr_of(t: &T, ino: u64) -> Attr {
+    t.fs.getattr(ino).unwrap()
+}
+
+#[test]
+fn nlink_is_the_objects_count() {
+    let t = setup();
+    // A file with three names on the client, two of them in this directory.
+    let rx = lookup(&t.fs, ROOT, "x");
+    let req = req_of(&t.up.take(), "GETDIR");
+    let linked = WireAttr {
+        nlink: 3,
+        ..attr(Kind::File, 1)
+    };
+    let entries = [&b"a"[..], b"b"]
+        .map(|name| Entry {
+            name,
+            node: NodeRef(40),
+            attr: linked.clone(),
+        })
+        .to_vec();
+    dir_entries(&t.fs, req, NodeRef(2), entries);
+    now(&rx).unwrap();
+    assert_eq!(attr_of(&t, ino(&t, ROOT, "a")).nlink, 3);
+    let root = attr_of(&t, ROOT).nlink;
+
+    let (f, fh) = write_file(&t, "f", b"x");
+    assert_eq!(attr_of(&t, f).nlink, 1);
+    op(|d| t.fs.link(f, ROOT, b"g", d)).unwrap();
+    assert_eq!(attr_of(&t, f).nlink, 2);
+    op(|d| t.fs.unlink(ROOT, b"f", false, d)).unwrap();
+    assert_eq!(attr_of(&t, f).nlink, 1);
+    // Still open after its last name goes.
+    op(|d| t.fs.unlink(ROOT, b"g", false, d)).unwrap();
+    assert_eq!(attr_of(&t, f).nlink, 0);
+    t.fs.release(fh);
+
+    // A directory: `.`, its name and its subdirectories' `..`.
+    let d = op(|done| t.fs.mkdir(ROOT, b"d", 0o755, done)).unwrap().ino;
+    assert_eq!(
+        (attr_of(&t, d).nlink, attr_of(&t, ROOT).nlink),
+        (2, root + 1)
+    );
+    let e = op(|done| t.fs.mkdir(d, b"e", 0o755, done)).unwrap().ino;
+    assert_eq!((attr_of(&t, d).nlink, attr_of(&t, e).nlink), (3, 2));
+    op(|done| t.fs.rename(d, b"e", ROOT, b"e", 0, done)).unwrap();
+    assert_eq!(attr_of(&t, d).nlink, 2);
+    assert_eq!(attr_of(&t, ROOT).nlink, root + 2);
+    op(|done| t.fs.unlink(ROOT, b"e", true, done)).unwrap();
+    assert_eq!(attr_of(&t, ROOT).nlink, root + 1);
+}
+
+#[test]
+fn names_longer_than_name_max_are_refused() {
+    let t = setup();
+    listed(&t, &[(b"f", 40, Kind::File, 1)]);
+    let f = ino(&t, ROOT, "f");
+    let long = vec![b'a'; NAME_MAX + 1];
+    let max = vec![b'a'; NAME_MAX];
+    let too_long = Err(libc::ENAMETOOLONG);
+    let lookup: Result<Option<Attr>, Errno> = op(|d| t.fs.lookup(ROOT, &long, d));
+    assert_eq!(lookup.map(drop), too_long);
+    assert_eq!(
+        op(|d| t.fs.create(ROOT, &long, 0o644, d)).map(drop),
+        too_long
+    );
+    assert_eq!(
+        op(|d| t.fs.mkdir(ROOT, &long, 0o755, d)).map(drop),
+        too_long
+    );
+    assert_eq!(
+        op(|d| t.fs.symlink(ROOT, &long, b"f", d)).map(drop),
+        too_long
+    );
+    assert_eq!(op(|d| t.fs.link(f, ROOT, &long, d)).map(drop), too_long);
+    assert_eq!(op(|d| t.fs.unlink(ROOT, &long, false, d)), too_long);
+    assert_eq!(op(|d| t.fs.rename(ROOT, b"f", ROOT, &long, 0, d)), too_long);
+    assert!(t.up.take().is_empty());
+    op(|d| t.fs.rename(ROOT, b"f", ROOT, &max, 0, d)).unwrap();
+}
+
+#[test]
+fn link_unlink_and_rename_change_the_ctime() {
+    let t = setup();
+    listed(&t, &[(b"f", 40, Kind::File, 1)]);
+    let f = ino(&t, ROOT, "f");
+    let mut last = attr_of(&t, f).ctime;
+    // Each change a clock tick apart.
+    let tick = || std::thread::sleep(Duration::from_millis(2));
+    tick();
+    let mut changed = |what: &str| {
+        let c = attr_of(&t, f).ctime;
+        assert!(c > last, "{what}");
+        last = c;
+        tick();
+    };
+    op(|d| t.fs.rename(ROOT, b"f", ROOT, b"g", 0, d)).unwrap();
+    changed("rename");
+    op(|d| t.fs.link(f, ROOT, b"h", d)).unwrap();
+    changed("link");
+    op(|d| t.fs.unlink(ROOT, b"g", false, d)).unwrap();
+    changed("unlink");
+}
+
+#[test]
+fn atime_is_kept() {
+    let t = setup();
+    listed(&t, &[(b"f", 40, Kind::File, 1)]);
+    let f = ino(&t, ROOT, "f");
+    let set = SetAttrs {
+        atime: Some(1_000_000_000_000_000_000),
+        ..SetAttrs::default()
+    };
+    let a = op(|d| t.fs.setattr(f, set, d)).unwrap();
+    assert_eq!((a.atime, a.mtime), (1_000_000_000_000_000_000, 1_000));
+    assert_eq!(attr_of(&t, f).atime, 1_000_000_000_000_000_000);
 }

@@ -62,7 +62,7 @@ pub fn valid_name(name: &[u8]) -> bool {
     !name.is_empty()
         && name != b"."
         && name != b".."
-        && name.len() <= 255
+        && name.len() <= acola_proto::NAME_MAX
         && !name.iter().any(|&b| b == b'/' || b == 0)
 }
 

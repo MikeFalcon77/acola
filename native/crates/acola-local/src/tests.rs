@@ -977,6 +977,224 @@ fn rewrite_with_the_same_content_keeps_the_file() {
     assert!(a.finish().is_empty());
 }
 
+fn link(seq: u64, parent: NodeRef, name: &str, obj: NodeRef) -> Op {
+    Op {
+        seq,
+        kind: OpKind::Link {
+            parent,
+            name: name.into(),
+            object: obj,
+        },
+    }
+}
+
+fn unlink(seq: u64, parent: NodeRef, name: &str) -> Op {
+    Op {
+        seq,
+        kind: OpKind::Unlink {
+            parent,
+            name: name.into(),
+        },
+    }
+}
+
+fn chmod(seq: u64, obj: NodeRef, mode: u32) -> Op {
+    Op {
+        seq,
+        kind: OpKind::SetAttr {
+            object: obj,
+            mode: Some(mode),
+            size: None,
+            atime: None,
+            mtime: None,
+        },
+    }
+}
+
+#[test]
+fn a_rewrite_of_a_linked_file_reaches_the_name_written() {
+    let t = TempDir::new();
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let f = NodeRef(R | 1);
+    // printf one > a; ln a b; printf two >> a; rm b
+    a.journal(create(1, root, "a", 1));
+    a.journal(close(2, f, 1, 3));
+    a.data(1, 0, b"one");
+    a.journal(link(3, root, "b", f));
+    a.journal(close(4, f, 2, 6));
+    a.journal(unlink(5, root, "b"));
+    a.data(2, 0, b"onetwo");
+    assert_eq!(fs::read(t.path().join("a")).unwrap(), b"onetwo");
+    // printf three >> a, now its only name.
+    a.journal(close(6, f, 3, 11));
+    a.data(3, 0, b"onetwothree");
+    assert_eq!(fs::read(t.path().join("a")).unwrap(), b"onetwothree");
+    assert!(a.finish().is_empty());
+    assert_eq!(names(t.path()), ["a"]);
+}
+
+#[test]
+fn a_rewrite_of_a_hard_linked_file_reaches_every_name() {
+    use std::os::unix::fs::MetadataExt;
+    let t = TempDir::new();
+    let (d1, d2) = (t.path().join("d1"), t.path().join("d2"));
+    fs::create_dir(&d1).unwrap();
+    fs::create_dir(&d2).unwrap();
+    write(&d1.join("a"), "old");
+    fs::hard_link(d1.join("a"), d1.join("b")).unwrap();
+    fs::hard_link(d1.join("a"), d2.join("c")).unwrap();
+    fs::set_permissions(d1.join("a"), fs::Permissions::from_mode(0o444)).unwrap();
+    let ino = fs::metadata(d1.join("a")).unwrap().ino();
+    let (tree, mut a) = applier(&t);
+    let n1 = node(&tree, tree.root(), "d1");
+    let f = node(&tree, n1, "a");
+    // printf new >> d1/a; ln d1/a d1/new; rm d1/b
+    a.journal(close(1, f, 1, 6));
+    a.journal(link(2, n1, "new", f));
+    a.journal(unlink(3, n1, "b"));
+    a.data(1, 0, b"oldnew");
+    assert!(a.finish().is_empty());
+    for p in [d1.join("a"), d1.join("new"), d2.join("c")] {
+        assert_eq!(fs::read(&p).unwrap(), b"oldnew", "{p:?}");
+        let md = fs::metadata(&p).unwrap();
+        assert_eq!((md.ino(), md.mode() & 0o7777), (ino, 0o444));
+    }
+    assert_eq!(names(&d1), ["a", "new"]);
+    assert_eq!(names(t.path()), ["d1", "d2"]);
+}
+
+#[test]
+fn a_rewritten_file_is_found_again_after_it_was_placed() {
+    let t = TempDir::new();
+    write(&t.path().join("f"), "old");
+    let (tree, mut a) = applier(&t);
+    let f = node(&tree, tree.root(), "f");
+    // Placed as a new file, then changed again under the id the remote knows it by.
+    a.journal(close(1, f, 1, 3));
+    a.data(1, 0, b"one");
+    a.journal(Op {
+        seq: 2,
+        kind: OpKind::SetAttr {
+            object: f,
+            mode: None,
+            size: None,
+            atime: None,
+            mtime: Some(MTIME),
+        },
+    });
+    a.journal(close(3, f, 2, 3));
+    a.data(2, 0, b"two");
+    a.journal(chmod(4, f, 0o600));
+    assert!(a.finish().is_empty(), "{:?}", a.failures());
+    assert_eq!(fs::read(t.path().join("f")).unwrap(), b"two");
+    let md = fs::metadata(t.path().join("f")).unwrap();
+    assert_eq!(md.permissions().mode() & 0o7777, 0o600);
+}
+
+#[test]
+fn a_rewrite_in_place_goes_with_the_last_name() {
+    let t = TempDir::new();
+    write(&t.path().join("a"), "old");
+    fs::hard_link(t.path().join("a"), t.path().join("b")).unwrap();
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let f = node(&tree, root, "a");
+    node(&tree, root, "b");
+    a.journal(close(1, f, 1, 3));
+    a.journal(unlink(2, root, "a"));
+    a.journal(unlink(3, root, "b"));
+    a.data(1, 0, b"new");
+    assert_eq!(a.report().seq, 3);
+    assert!(a.finish().is_empty());
+    assert!(names(t.path()).is_empty());
+}
+
+#[test]
+fn a_change_to_a_removed_file_is_not_a_failure() {
+    let t = TempDir::new();
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    // An open file removed before its content arrived, then changed through its descriptor.
+    a.journal(create(1, root, "f", 1));
+    a.journal(close(2, NodeRef(R | 1), 1, 3));
+    a.journal(unlink(3, root, "f"));
+    a.journal(chmod(4, NodeRef(R | 1), 0o600));
+    a.data(1, 0, b"abc");
+    assert!(a.finish().is_empty());
+    assert!(names(t.path()).is_empty());
+}
+
+#[test]
+fn a_change_to_a_removed_file_on_disk_is_not_a_failure() {
+    let t = TempDir::new();
+    write(&t.path().join("f"), "old");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let f = node(&tree, root, "f");
+    a.journal(close(1, f, 1, 3));
+    a.journal(unlink(2, root, "f"));
+    a.journal(chmod(3, f, 0o600));
+    a.data(1, 0, b"new");
+    assert!(a.finish().is_empty(), "{:?}", a.failures());
+    assert!(names(t.path()).is_empty());
+}
+
+#[test]
+fn a_failure_on_a_file_gone_from_disk_names_its_path() {
+    let t = TempDir::new();
+    fs::create_dir(t.path().join("d")).unwrap();
+    write(&t.path().join("d/f"), "x");
+    let (tree, mut a) = applier(&t);
+    let d = node(&tree, tree.root(), "d");
+    let f = node(&tree, d, "f");
+    fs::remove_file(t.path().join("d/f")).unwrap();
+    a.journal(chmod(1, f, 0o600));
+    let failures = a.finish();
+    assert_eq!(failures.len(), 1);
+    assert!(
+        failures[0].detail.starts_with("d/f: "),
+        "{}",
+        failures[0].detail
+    );
+}
+
+/// On macOS, set-id bits in a directory whose group is not one of the user's: setgid is
+/// dropped, as Linux does, for a new file and an existing one alike.
+#[cfg(target_os = "macos")]
+#[test]
+fn setgid_outside_the_users_groups_is_dropped() {
+    use std::os::unix::fs::MetadataExt;
+    // /private/tmp's group is wheel, which new files there get.
+    let t = TempDir(
+        tempfile::Builder::new()
+            .prefix("acola-test-")
+            .tempdir_in("/private/tmp")
+            .unwrap(),
+    );
+    write(&t.path().join("pre"), "x");
+    let gid = fs::metadata(t.path().join("pre")).unwrap().gid();
+    let mut groups = vec![0 as libc::gid_t; 256];
+    // SAFETY: a buffer of the length given.
+    let n = unsafe { libc::getgroups(groups.len() as i32, groups.as_mut_ptr()) };
+    // SAFETY: no arguments.
+    if unsafe { libc::geteuid() } == 0 || groups[..n.max(0) as usize].contains(&gid) {
+        eprintln!("skipped: the file's group is one of the user's");
+        return;
+    }
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let pre = node(&tree, root, "pre");
+    a.journal(create(1, root, "new", 1));
+    a.journal(close(2, NodeRef(R | 1), 1, 1));
+    a.journal(chmod(3, NodeRef(R | 1), 0o2755));
+    a.data(1, 0, b"y");
+    a.journal(chmod(4, pre, 0o6555));
+    assert!(a.finish().is_empty(), "{:?}", a.failures());
+    let mode = |n| fs::metadata(t.path().join(n)).unwrap().mode() & 0o7777;
+    assert_eq!((mode("new"), mode("pre")), (0o755, 0o4555));
+}
+
 #[test]
 fn namespace_operations_apply_in_order() {
     let t = TempDir::new();

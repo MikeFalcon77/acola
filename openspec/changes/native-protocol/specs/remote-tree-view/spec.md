@@ -50,13 +50,18 @@ attributes the build host held before the change SHALL NOT be served after it.
 
 ### Requirement: File types and attributes
 The build host SHALL show regular files, directories and symlinks with their local names, modes,
-sizes and modification times. Two names of one local inode SHALL be one inode on the build host.
-Other file types SHALL be listed but SHALL NOT be readable.
+sizes and modification times. Two names of one local inode SHALL be one inode on the build host,
+with the local link count as the build changes it. Other file types SHALL be listed but SHALL NOT
+be readable. A name longer than 255 bytes SHALL fail with "file name too long".
 
 #### Scenario: Symlinks
 - **WHEN** the tree holds a relative symlink to a file in the tree and an absolute symlink
 - **THEN** the relative one resolves within the tree, and the absolute one resolves on the build
   host's file system
+
+#### Scenario: Hard links
+- **WHEN** a local file has three names, two of them in one directory
+- **THEN** the build sees a link count of 3 through either name
 
 #### Scenario: Executable bit
 - **WHEN** a script in the tree has mode 0755
