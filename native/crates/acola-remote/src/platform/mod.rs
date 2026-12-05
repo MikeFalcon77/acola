@@ -20,6 +20,8 @@ pub struct Launch {
     pub cwd: PathBuf,
     pub argv: Vec<OsString>,
     pub env: Vec<(OsString, OsString)>,
+    /// The umask the build starts with; none keeps the agent's.
+    pub umask: Option<u32>,
 }
 
 /// `~/.acola/env/profile`, if the agent can read it (design.md D21).

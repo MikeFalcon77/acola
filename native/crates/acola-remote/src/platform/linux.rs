@@ -88,6 +88,7 @@ pub fn launch(l: &Launch) -> io::Result<Build> {
             Ok(())
         });
     }
+    with_umask(&mut cmd, l.umask);
     let mut child = cmd
         .spawn()
         .map_err(|e| io::Error::new(e.kind(), format!("starting unshare: {e}")))?;
@@ -115,6 +116,19 @@ pub fn launch(l: &Launch) -> io::Result<Build> {
             let _ = child.kill();
             let _ = child.wait();
             Err(io::Error::new(e.kind(), format!("mounting the tree: {e}")))
+        }
+    }
+}
+
+/// Starts `cmd` under `umask`, if given (design.md D21).
+fn with_umask(cmd: &mut Command, umask: Option<u32>) {
+    if let Some(m) = umask {
+        // SAFETY: umask is async-signal-safe.
+        unsafe {
+            cmd.pre_exec(move || {
+                libc::umask((m & 0o777) as libc::mode_t);
+                Ok(())
+            });
         }
     }
 }
@@ -296,5 +310,22 @@ mod tests {
     fn process_group_from_stat() {
         let line = "4242 (make (x) y) S 1 4240 4240 0 -1 4194560 100";
         assert_eq!(stat_pgrp(line), Some(4240));
+    }
+
+    fn umask_of(umask: Option<u32>) -> String {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "umask"]);
+        with_umask(&mut cmd, umask);
+        String::from_utf8(cmd.output().unwrap().stdout).unwrap()
+    }
+
+    #[test]
+    fn the_build_starts_under_the_clients_umask() {
+        assert_eq!(umask_of(Some(0o022)), "0022\n");
+        assert_eq!(umask_of(Some(0o002)), "0002\n");
+        assert_eq!(umask_of(Some(0o1077)), "0077\n");
+        // None keeps the agent's own.
+        let own = Command::new("sh").args(["-c", "umask"]).output().unwrap();
+        assert_eq!(umask_of(None).as_bytes(), own.stdout);
     }
 }

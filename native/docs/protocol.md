@@ -227,6 +227,12 @@ Class C0, body `Run`.
 | `cwd` | NodeRef | Working directory. |
 | `env` | list of [`EnvVar`](#envvar) |  |
 
+Tagged fields:
+
+| Tag | Field | Encoding | Notes |
+|---|---|---|---|
+| 1 | `umask` | u32 | The client's umask, which the build runs under; absent: the agent's own. |
+
 ### 0x09 SIGNAL
 
 Class C0, body `Signal`.

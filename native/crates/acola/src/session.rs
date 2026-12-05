@@ -33,6 +33,8 @@ pub struct Params {
     pub cwd: PathBuf,
     pub argv: Vec<OsString>,
     pub env: Vec<(OsString, OsString)>,
+    /// The umask the build runs under.
+    pub umask: u32,
     /// `--trace-out`: a line per message.
     pub trace: Option<File>,
 }
@@ -234,7 +236,12 @@ pub fn run(
             value: v.as_bytes(),
         })
         .collect();
-    out.send(&LocalMsg::Run(Run { argv, cwd, env }));
+    out.send(&LocalMsg::Run(Run {
+        argv,
+        cwd,
+        env,
+        umask: Some(p.umask),
+    }));
 
     // Until EXIT or the end of the link, forwarding signals. A second signal ends the session
     // here, for a link that no longer answers.
@@ -451,6 +458,7 @@ mod tests {
             cwd: "sub".into(),
             argv: vec!["make".into()],
             env: vec![("LANG".into(), "C".into())],
+            umask: 0o027,
             trace: None,
         };
         let (o, e) = (stdout.clone(), stderr.clone());
@@ -509,8 +517,8 @@ mod tests {
             unreachable!()
         };
         assert_eq!(
-            (r.cwd, r.argv[0], r.env[0].name),
-            (sub, &b"make"[..], &b"LANG"[..])
+            (r.cwd, r.argv[0], r.env[0].name, r.umask),
+            (sub, &b"make"[..], &b"LANG"[..], Some(0o027))
         );
 
         // A read of sub/f, output, and a new file sub/new.

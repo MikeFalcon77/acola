@@ -969,6 +969,10 @@ older Intel Mac client.
   variables the user's ssh configuration sends to the host (`SendEnv` from `ssh -G`; LANG and LC_*
   on macOS by default), so ssh and sockets pass the same ones. Over ssh, ssh's command line only
   starts the agent, and arguments no longer pass through a remote shell's quoting.
+- RUN also carries the client's umask (tagged field 1), which the agent sets before it starts the
+  build, so new files get the modes a local run would give; FUSE create and mkdir apply the
+  caller's umask. Ignoring it is safe (the build host's umask, as before), so it needs no
+  capability (D5): an older agent skips it, and an agent given none keeps its own.
 - IO carries the build's standard output and standard error as two streams, in frames of at most
   16 KiB, in class U1: the user watches them, and demand requests, being shorter, still go first.
   The build's stdout goes to acola's stdout and its stderr to acola's stderr. The prototype
