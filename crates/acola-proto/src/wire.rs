@@ -317,6 +317,28 @@ impl NodeRef {
     /// A mount point inside the tree, shown as an empty read-only directory (D3).
     pub const MOUNT: u64 = 1 << 62;
 
+    /// The id of a local file, or `None` when its top two bits are set, which would read as a
+    /// remote or mount id.
+    pub const fn local(ino: u64) -> Option<NodeRef> {
+        if ino & (Self::REMOTE | Self::MOUNT) != 0 {
+            None
+        } else {
+            Some(NodeRef(ino))
+        }
+    }
+
+    /// The `n`th remote id; `n` must leave the top two bits clear.
+    pub const fn remote(n: u64) -> NodeRef {
+        debug_assert!(n & (Self::REMOTE | Self::MOUNT) == 0);
+        NodeRef(Self::REMOTE | n)
+    }
+
+    /// The `n`th mount point id; `n` must leave the top two bits clear.
+    pub const fn mount(n: u64) -> NodeRef {
+        debug_assert!(n & (Self::REMOTE | Self::MOUNT) == 0);
+        NodeRef(Self::MOUNT | n)
+    }
+
     pub fn is_remote(self) -> bool {
         self.0 & Self::REMOTE != 0
     }
@@ -354,6 +376,22 @@ impl<'a> arbitrary::Arbitrary<'a> for NodeRef {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn node_ref_constructors() {
+        assert_eq!(NodeRef::local(1), Some(NodeRef(1)));
+        assert_eq!(NodeRef::local((1 << 62) - 1), Some(NodeRef((1 << 62) - 1)));
+        assert_eq!(NodeRef::local(1 << 62), None);
+        assert_eq!(NodeRef::local(1 << 63), None);
+        assert!(NodeRef::remote(1).is_remote());
+        assert!(!NodeRef::remote(1).is_mount_point());
+        assert!(NodeRef::mount(1).is_mount_point() && !NodeRef::mount(1).is_remote());
+        assert!(!NodeRef::local(5).unwrap().is_remote());
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        NodeRef::remote(1).encode(&mut a);
+        (1u64 << 63 | 1).encode(&mut b);
+        assert_eq!(a, b);
+    }
 
     #[test]
     fn varint_edges() {

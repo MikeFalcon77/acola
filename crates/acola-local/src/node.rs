@@ -15,8 +15,6 @@ use acola_proto::{Kind, NodeRef};
 
 use crate::platform::{self, RawEntry, Stat, err};
 
-/// Ids of mount points: bit 62, below the remote ids' bit 63.
-const MOUNT_BIT: u64 = NodeRef::MOUNT;
 /// Names remembered per hard-linked file.
 const MAX_LINKS: usize = 4;
 /// Deepest path resolved.
@@ -79,7 +77,7 @@ impl Tree {
     pub fn open(path: &Path) -> io::Result<Tree> {
         let root = platform::open_root(path)?;
         let root_stat = platform::fstat(root.as_fd())?;
-        if root_stat.ino & (MOUNT_BIT | NodeRef::REMOTE) != 0 {
+        if NodeRef::local(root_stat.ino).is_none() {
             return Err(err(libc::EOVERFLOW));
         }
         Ok(Tree {
@@ -97,7 +95,8 @@ impl Tree {
         self.root.as_fd()
     }
 
-    /// Records the entries of directory `parent` and returns their NodeRefs, in order.
+    /// Records the entries of directory `parent` and returns their NodeRefs, in order. One entry
+    /// whose inode cannot be a local id (bit 62 or 63 set) fails the whole listing with EOVERFLOW.
     pub fn learn_all(&self, parent: NodeRef, entries: &[RawEntry]) -> io::Result<Vec<NodeRef>> {
         let mut nodes = self.nodes.write().unwrap();
         entries
@@ -117,7 +116,7 @@ impl Tree {
                 parent,
                 name: e.name.as_slice().into(),
             };
-            let next = NodeRef(MOUNT_BIT | (nodes.mounts.len() as u64 + 1));
+            let next = NodeRef::mount(nodes.mounts.len() as u64 + 1);
             let id = *nodes.mounts.entry(link.clone()).or_insert(next);
             let stat = Stat {
                 ino: id.0,
@@ -139,10 +138,7 @@ impl Tree {
             }
             return Ok(id);
         }
-        if e.stat.ino & (MOUNT_BIT | NodeRef::REMOTE) != 0 {
-            return Err(err(libc::EOVERFLOW));
-        }
-        let id = NodeRef(e.stat.ino);
+        let id = NodeRef::local(e.stat.ino).ok_or_else(|| err(libc::EOVERFLOW))?;
         if id == self.root() {
             return Ok(id);
         }
@@ -204,7 +200,7 @@ impl Tree {
 
     /// The attributes a mount point shows: an empty, read-only directory.
     fn mount_point(&self, node: NodeRef) -> Option<Stat> {
-        if node.0 & MOUNT_BIT == 0 || node.is_remote() {
+        if !node.is_mount_point() {
             return None;
         }
         let nodes = self.nodes.read().unwrap();

@@ -805,7 +805,9 @@ impl Applier {
         let dir = self.dir(parent)?;
         let stat = self.stat_in(dir.as_fd(), parent, name)?;
         platform::unlink_at(dir.as_fd(), name, is_dir).at(|| self.tree.display_in(parent, name))?;
-        self.tree.unlearn(NodeRef(stat.ino), parent, name);
+        if let Some(node) = NodeRef::local(stat.ino) {
+            self.tree.unlearn(node, parent, name);
+        }
         self.unlinked(&stat);
         Ok(())
     }
@@ -871,10 +873,14 @@ impl Applier {
         if let Some(ino) = source_ino {
             platform::rename_at(from_dir.as_fd(), name, to_dir.as_fd(), new_name, flags)
                 .at(to_path)?;
-            self.tree.unlearn(NodeRef(ino), parent, name);
+            if let Some(node) = NodeRef::local(ino) {
+                self.tree.unlearn(node, parent, name);
+            }
             let _ = self.learn_at(new_parent, to_dir.as_fd(), new_name);
             if exchange && let Some(t) = &target {
-                self.tree.unlearn(NodeRef(t.ino), new_parent, new_name);
+                if let Some(node) = NodeRef::local(t.ino) {
+                    self.tree.unlearn(node, new_parent, new_name);
+                }
                 let _ = self.learn_at(parent, from_dir.as_fd(), name);
             }
         }
@@ -1062,6 +1068,11 @@ impl Applier {
         let Ok(Some((dir, st))) = same else {
             return false;
         };
+        // An inode that reads as a remote or mount id cannot be reported: place it the long way,
+        // which fails with EOVERFLOW.
+        if NodeRef::local(st.ino).is_none() {
+            return false;
+        }
         let p = self.take_pending(obj).unwrap();
         if let Some(mode) = p.mode
             && mode & 0o7777 != st.mode & 0o7777
@@ -1074,7 +1085,7 @@ impl Applier {
         let st = platform::stat_at(dir.as_fd(), &name).unwrap_or(st);
         self.outputs.push(AppliedOutput {
             content: c.id,
-            node: NodeRef(st.ino),
+            node: NodeRef(st.ino), // checked above; the inode is the same file's
             version: st.version(),
         });
         let node = self.tree.learn(
@@ -1150,9 +1161,12 @@ impl Applier {
         let (dir, stat) = self
             .place_upload(p, &up, parent, &name)
             .inspect_err(|_| drop(platform::unlink_at(up.dir.as_fd(), &up.name, false)))?;
+        let placed = NodeRef::local(stat.ino)
+            .ok_or_else(|| err(libc::EOVERFLOW))
+            .at(|| self.tree.display_in(parent, &name))?;
         self.outputs.push(AppliedOutput {
             content: c.id,
-            node: NodeRef(stat.ino),
+            node: placed,
             version: stat.version(),
         });
         let node = self.tree.learn(

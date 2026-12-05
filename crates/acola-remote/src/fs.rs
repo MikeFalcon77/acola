@@ -1305,7 +1305,7 @@ impl State {
     }
 
     fn remote_id(&mut self) -> NodeRef {
-        let r = NodeRef(NodeRef::REMOTE | self.next_remote);
+        let r = NodeRef::remote(self.next_remote);
         self.next_remote += 1;
         r
     }
