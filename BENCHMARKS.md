@@ -67,9 +67,10 @@ local scratchdir", which write their outputs into the tree, so every output cros
 
 - git fails through acola PoC: the build completes, but its `git` binary is not written back
   into the tree (footnote 3).
-- Apache Maven's warm-up fails with 1a17134 the same way as git (footnote 4).
-- JUnit 5 and Jellyfin failed by running out of file descriptors (footnotes 5 and 6); re-runs
-  with 1a17134 are queued.
+- The warm-ups of Apache Maven and JUnit 5 fail with 1a17134 the same way as git (footnotes 4
+  and 5).
+- Jellyfin failed by running out of file descriptors (footnote 6); its re-run with 1a17134 is
+  queued.
 - These rows have no WAN sshfs time.
 
 ## Benchmark results
@@ -134,9 +135,9 @@ builder's disk: `node_modules/` and `built/` for TypeScript.
 4. The warm-up (`mvn -T 1C -DskipTests package`, which fills the download cache) failed: the
    client could not write 6 of its outputs back into the Mac's tree ("not applied: ... Stale NFS
    file handle"), the error of footnote 3.
-5. Gradle could not create a generated Kotlin accessor under `plugins/common/build/` ("Too many
-   open files"), already in the warm-up (`gradlew --parallel assemble`, which fills the download
-   cache).
+5. The warm-up (`gradlew --parallel assemble`, which fills the download cache) failed: the client
+   could not write Gradle's `.gradle/noVersion/buildLogic.lock` back into the Mac's tree ("Stale
+   NFS file handle", 8 times), the error of footnote 3.
 6. The clean step's `git checkout .` could not recreate 1,639 files ("Too many open files"), the
    same count over the LAN and the WAN.
 7. bmake stopped in the `libraries` stage of `buildworld` after 502.8 s. The next run overwrote
