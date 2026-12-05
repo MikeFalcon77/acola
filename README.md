@@ -24,7 +24,7 @@ use. Its examples (C, Go, Rust, Java) build on a Linux host. See [sshfs/README.m
 
 ## Status
 
-acola is written in Rust with its own protocol. Milestone M1, native acola over ssh with files
+acola is written in Rust with its own wire protocol. Milestone M1, native acola over ssh with files
 fetched on demand, is done: the wire format, the link, the local tree server, the remote file
 system and the command with its output are built, the smoke suite passes, and over a WAN link
 acola is faster than the prototype on every corpus row compared (task 5.9). Next is M2: the
