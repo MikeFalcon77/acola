@@ -93,14 +93,14 @@ its own mark.
 - ⏳ **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (C#, F#) and
   Python projects build without changes (the corpus in [BENCHMARKS.md](tests/bench/BENCHMARKS.md)); Meson, Zig,
   SwiftPM, sbt and Mix follow.
+- ⏳ **Presets** keep bulky outputs (`target/`, `node_modules/`) on the host and bring artifacts back.
+- ⏳ **Large trees**: the Linux kernel, FreeBSD's userland and kernel (on a FreeBSD host, or
+  cross-built from Linux), with out-of-tree output directories on the host.
 - 🗓️ **A switch like `CC=distcc`**: with acola's shims on PATH, `ACOLA_HOST=buildhost cargo build`
   builds remotely and plain `cargo build` locally.
-- ⏳ **Presets** keep bulky outputs (`target/`, `node_modules/`) on the host and bring artifacts back.
 - 🗓️ **Checks and scans**: linters, type checkers and security scanners (golangci-lint, govulncheck,
   clippy, tsc, ESLint, mypy, `dotnet format`, clang-tidy, Trivy, Semgrep) offload the same way,
   with their output, exit codes and reports unchanged; git hooks and CI scripts keep working.
-- ⏳ **Large trees**: the Linux kernel, FreeBSD's userland and kernel (on a FreeBSD host, or
-  cross-built from Linux), with out-of-tree output directories on the host.
 
 🗓️ **Build environments** ([build-environments](openspec/changes/build-environments/proposal.md))
 
