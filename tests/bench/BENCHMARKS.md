@@ -64,6 +64,19 @@ These commits precede release v26.12.0-rc0, which contains them all.
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | — | 96.6 s | ❌ failed² | — | ✅ 106.4 s (+10%) | 637.0 s (+559%) |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildworld` through `make.py`, objdir `obj-world` | — | — | 1419.5 s | ❌ failed³ | — | ✅ 1439.9 s (+1%) | 2011.0 s (+42%) |
 
+The Linux rows split into the config step (`make O=$obj defconfig` or `allmodconfig`, which
+first builds kconfig's `conf`) and `make -j32`, as config + make in seconds, each rounded:
+
+| Linux (v7.3.7) | Local | LAN reverse sshfs | LAN acola PoC | WAN acola PoC |
+|---|---|---|---|---|
+| `defconfig` | not recorded | 9 + 161 | 8 + 110 | 398 + 232 |
+| `allmodconfig` | not recorded | 8 + 2086 | 7 + 1446 | 416 + 1637 |
+
+The splits come from file times in each run's output directory on the builder: the config step
+ends at `include/config/auto.conf`'s mtime, and the run starts when the clean step moved the
+previous output directory aside (to the second). Local's output directories were not kept, so
+its split is not known without a new run.
+
 `make.py` builds its own bmake in each objdir, so `buildworld` (in `obj-world`) and
 `kernel-toolchain` (in `obj-GENERIC`) each include that bootstrap; `buildkernel` reuses
 `obj-GENERIC`'s.
