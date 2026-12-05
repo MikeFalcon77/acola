@@ -5,8 +5,8 @@ Download caches (registries, modules, ~/.m2, npm, NuGet) are warm, except Bun's,
 Bun run empties; build caches (Go's build cache, Gradle's compiled caches) always start empty. The
 Build cache column says whether the row's download cache was warm or cold, or "—" for a row
 with neither cache. The method and the corpus are in
-[native-protocol design.md D27](openspec/changes/native-protocol/design.md#d27-benchmark-corpus-and-smoke-suite);
-the project pins are in [tests/bench/corpus.toml](tests/bench/corpus.toml). "…" is queued, "—" is not
+[native-protocol design.md D27](../../openspec/changes/native-protocol/design.md#d27-benchmark-corpus-and-smoke-suite);
+the project pins are in [corpus.toml](corpus.toml). "…" is queued, "—" is not
 run. Percentages compare with the Local column, the baseline (for a range, its midpoint). ✅ marks an acola PoC time faster than reverse sshfs over the same link, or a pass where sshfs failed; ❓ marks a slower one. Measurements from 2026-12-04 and 2026-12-05.
 
 ## Machines and links

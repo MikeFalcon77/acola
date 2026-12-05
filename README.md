@@ -39,7 +39,7 @@ correctness run below were measured on earlier commits, all contained in it.
 - **Specs and plan** ([openspec/](openspec/)): the design decisions, specs and tasks of each
   change, and the order of work across them in the
   [execution plan](openspec/reference/project/execution-plan.md).
-- **Benchmarks** ([BENCHMARKS.md](BENCHMARKS.md)): clean builds of a corpus of projects on the
+- **Benchmarks** ([BENCHMARKS.md](tests/bench/BENCHMARKS.md)): clean builds of a corpus of projects on the
   builder, locally, through the prototype and through native acola, from a LAN and a WAN client.
   Over the LAN, builds that keep their outputs on the host take 0–12% longer than local and are
   faster than the prototype on every row; over the WAN, native acola is 1.4 to 14.5 times faster
@@ -109,7 +109,7 @@ of your tree, served on demand from your machine over one connection.
 ⏳ **Tool integration** ([tool-integration](openspec/changes/tool-integration/proposal.md))
 
 - ⏳ **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (C#, F#) and
-  Python projects build without changes (the corpus in [BENCHMARKS.md](BENCHMARKS.md)); Meson, Zig,
+  Python projects build without changes (the corpus in [BENCHMARKS.md](tests/bench/BENCHMARKS.md)); Meson, Zig,
   SwiftPM, sbt and Mix follow.
 - 🗓️ **A switch like `CC=distcc`**: with acola's shims on PATH, `ACOLA_HOST=buildhost cargo build`
   builds remotely and plain `cargo build` locally.
@@ -218,12 +218,11 @@ LAN acola costs little more than a local disk.
 | `docs/` | [usage](docs/usage.md) (install, use, limits, tests) and the generated [protocol](docs/protocol.md) |
 | `tests/smoke/` | the smoke suite: `smoke.sh` and its Cargo workspace |
 | `tests/fsx/` | file-system correctness: [FSX.md](tests/fsx/FSX.md), the issues by severity, and the run reports |
-| `tests/bench/` | the benchmark corpus and scripts; results in [BENCHMARKS.md](BENCHMARKS.md) |
+| `tests/bench/` | the benchmark corpus and scripts; results in [BENCHMARKS.md](tests/bench/BENCHMARKS.md) |
 | `examples/` | example projects per build tool, also integration tests |
 | `checks/`, `fuzz/`, `scripts/` | platform checks, the decoder fuzz target, build scripts |
 | `sshfs/` | the naïve proof of concept ("the prototype"), its examples and smoke tests |
 | `DESIGN.md` | how acola works: the agent's FUSE file system, the native protocol, copying back |
-| `BENCHMARKS.md` | measured build times |
 | `hosts/` | build host and VM setup, toolchain layout |
 | `openspec/changes/` | the changes in progress: native-protocol, build-environments, tool-integration, persistent-mode, server-mode, cluster-mode, container-hosts, windows-client, project-requirements |
 | `openspec/reference/project/` | the project requirements, the comparison and the execution plan |

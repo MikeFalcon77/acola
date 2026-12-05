@@ -6,7 +6,7 @@ How a Linux build host or test VM is prepared for acola, the prototype and the b
 ## VMs
 
 - **Builder VM** and **client VM**: the performance pair, linked by SR-IOV VFs, pinned to whole
-  cores on one NUMA node; their shapes are in [BENCHMARKS.md](../BENCHMARKS.md). They run timed
+  cores on one NUMA node; their shapes are in [tests/bench/BENCHMARKS.md](../tests/bench/BENCHMARKS.md). They run timed
   work only: the corpus, gates and the smoke suite.
 - **Development VM** (the development host): [kubevirt/development-vm.yaml](kubevirt/development-vm.yaml),
   16 unpinned vCPUs, 32 GiB, 500 GiB, pod network only. It is for development (building acola,
@@ -109,7 +109,7 @@ GOOS=darwin GOARCH=amd64 go build     # Go needs nothing extra without cgo
 acola's own binaries are built this way: [scripts/build.sh](../scripts/build.sh).
 
 Pin the versions a project asks for. On the builder VM, keep the corpus's versions, so the times
-stay comparable; a version change there is recorded in BENCHMARKS.md. Bun is its release binary:
+stay comparable; a version change there is recorded in tests/bench/BENCHMARKS.md. Bun is its release binary:
 `curl -fsSL https://bun.sh/install | BUN_INSTALL=$E bash -s bun-v<version>`.
 
 The profile's cache directories are defaults: [tests/bench/baseline.sh](../bench/baseline.sh)
