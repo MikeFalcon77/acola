@@ -23,8 +23,8 @@ use. Its examples (C, Go, Rust, Java) build on a Linux host. See [sshfs/README.m
 
 ## Status
 
-acola is written in Rust with its own protocol, under construction toward milestone
-M1 (native acola over ssh, demand only). The wire format, the link and the local tree server are
+acola is written in Rust with its own protocol; the next milestone is M1 (native acola over
+ssh, demand only). The wire format, the link and the local tree server are
 built; the remote file system is in progress. The design, specs and tasks are in
 [openspec/](openspec/), and the order of work is in the
 [execution plan](openspec/reference/project/execution-plan.md). How to build, install and use it
