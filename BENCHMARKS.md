@@ -64,8 +64,8 @@ local scratchdir", which write their outputs into the tree, so every output cros
 
 ### WAN, no local scratchdir
 
-- git fails through acola PoC: the build completes, but its `git` binary is not written back
-  into the tree (footnote 3).
+- git fails through acola PoC: the build completes, but its `git` binary does not reach the tree
+  intact; with 8f64023 it arrives empty without an error (footnote 3).
 - The warm-ups of Apache Maven and JUnit 5 fail the same way as git, also with 8f64023
   (footnotes 4 and 5).
 - Jellyfin takes 1163.0 s with 8f64023, 3910% longer than Local; dotnet's own timing covers
@@ -86,7 +86,7 @@ local scratchdir", which write their outputs into the tree, so every output cros
 |---|---|
 | LAN sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.2p1 `sftp-server` |
 | WAN sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.5p1 `sftp-server` |
-| acola PoC | @ 7cbc3a2, 2026-12-04<br>@ 1a17134, 2026-12-05: LAN git, JUnit 5, Jellyfin and TypeScript with npm; WAN git, with the Mac client @ 7cbc3a2 (client code unchanged in 1a17134)<br>@ 8f64023, 2026-12-05: WAN Apache Maven, JUnit 5 and Jellyfin |
+| acola PoC | @ 7cbc3a2, 2026-12-04<br>@ 1a17134, 2026-12-05: LAN git, JUnit 5, Jellyfin and TypeScript with npm; WAN git, Apache Maven and JUnit 5 also with the Mac client @ 7cbc3a2 (client code unchanged in 1a17134)<br>@ 8f64023, 2026-12-05: WAN git, Apache Maven, JUnit 5 and Jellyfin |
 
 | Project | Build | Build cache | Mac | Local | LAN reverse sshfs | WAN reverse sshfs | LAN acola PoC | WAN acola PoC |
 |---|---|---|---|---|---|---|---|---|
@@ -130,7 +130,10 @@ builder's disk: `node_modules/` and `built/` for TypeScript.
    SIGINT ignored (fixed in e3f25a3).
 3. make finished, but the client could not write the built `git` binary back into the Mac's tree
    ("not applied: git: Stale NFS file handle", 148 times; git's built-in commands are hard links
-   to it). The tree was left with an empty `git`, and acola exited with 70 after 683.0 s.
+   to it). The tree was left with an empty `git`, and acola exited with 70 after 683.0 s. With
+   acola PoC @ 8f64023, the build passed after 344.0 s with no error, but `git` and its 144 hard
+   links came back empty (0 bytes) in the Mac's tree; other binaries such as `scalar` arrived
+   whole.
 4. The warm-up (`mvn -T 1C -DskipTests package`, which fills the download cache) failed: the
    client could not write 6 of its outputs back into the Mac's tree ("not applied: ... Stale NFS
    file handle"), the error of footnote 3. Again with acola PoC @ 8f64023, then with 7 outputs.
