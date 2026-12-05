@@ -1338,3 +1338,48 @@ fn registry_paths_round_trip() {
         assert_eq!(crate::identity::escape_round_trip(p).unwrap(), p);
     }
 }
+
+#[test]
+fn an_earlier_mtime_keeps_a_placed_file_known() {
+    // macOS moves a file's birth time back to an earlier mtime: later operations on the file
+    // still find it (git's hard links to `git`, a lock file touched and rewritten).
+    let t = TempDir::new();
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let touch = |seq, obj| Op {
+        seq,
+        kind: OpKind::SetAttr {
+            object: NodeRef(R | obj),
+            mode: None,
+            size: None,
+            atime: None,
+            mtime: Some(MTIME),
+        },
+    };
+    a.journal(create(1, root, "git", 1));
+    a.journal(close(2, NodeRef(R | 1), 1, 3));
+    a.data(1, 0, b"elf");
+    a.journal(touch(3, 1));
+    a.journal(Op {
+        seq: 4,
+        kind: OpKind::Link {
+            parent: root,
+            name: b"git-add".to_vec(),
+            object: NodeRef(R | 1),
+        },
+    });
+    a.journal(touch(5, 1));
+    a.journal(create(6, root, "lock", 2));
+    a.journal(close(7, NodeRef(R | 2), 2, 1));
+    a.data(2, 0, b"1");
+    a.journal(touch(8, 2));
+    a.journal(touch(9, 2));
+    a.journal(close(10, NodeRef(R | 2), 3, 1));
+    a.data(3, 0, b"2");
+    assert!(a.finish().is_empty(), "{:?}", a.finish());
+    use std::os::unix::fs::MetadataExt;
+    let ino = |n| fs::metadata(t.path().join(n)).unwrap().ino();
+    assert_eq!(ino("git"), ino("git-add"));
+    assert_eq!(fs::read(t.path().join("lock")).unwrap(), b"2");
+    assert_eq!(names(t.path()), ["git", "git-add", "lock"]);
+}

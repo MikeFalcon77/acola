@@ -149,6 +149,13 @@ background and in predicted order (D12).
 - APFS does not reuse inode numbers [v] (`native/checks/fsevents/macos`, 2026-12-04: 40,000
   files created and deleted, singly and in batches, got 40,000 distinct numbers, and numbering
   continued after a remount). Birth time detects reuse where freed numbers come back (Linux).
+- macOS moves a file's birth time back when its mtime is set earlier than it, so the applier
+  records the birth time again after it sets a file's times. [v] Before that fix, every output
+  that got the build host's mtime after it was placed failed its next operation with ESTALE:
+  git's hard links to `git`, Maven's copied jars and Gradle's lock file over the WAN with the Mac
+  client. A Makefile that touched and then hard-linked its output reproduced it from the Mac to a
+  scratch build VM; the unit test `an_earlier_mtime_keeps_a_placed_file_known` fails without the
+  fix on APFS.
 - Version = the change time (ctime) in nanoseconds; it changes with content or attributes.
 - Objects the build creates get remote ids (top bit set) until the local side has applied them.
 - The tree is one local filesystem; a mount point inside it shows as an empty, read-only

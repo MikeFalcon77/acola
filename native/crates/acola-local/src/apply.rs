@@ -888,6 +888,11 @@ impl Applier {
         }
         if atime.is_some() || mtime.is_some() {
             platform::set_times_at(l.dir.as_fd(), &l.name, atime, mtime).at(path)?;
+            // macOS moves the birth time back to an earlier mtime: the same object still (D3).
+            let st = self.stat_in(l.dir.as_fd(), l.parent, &l.name)?;
+            if st.ino == obj.0 {
+                self.tree.set_birth(obj, st.birth);
+            }
         }
         Ok(())
     }
