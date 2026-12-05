@@ -37,7 +37,7 @@ false; over TLS it SHALL refuse every key that is not registered and enabled.
 ### Requirement: Revocation
 `acola-server client disable` SHALL refuse the client's new connections at once and end its
 running sessions within 10 seconds. `acola-server client remove` SHALL also delete the client's
-RAM store, scratch and work directories.
+RAM store, output and work directories.
 
 #### Scenario: Disable during a build
 - **WHEN** a client is disabled while its build runs

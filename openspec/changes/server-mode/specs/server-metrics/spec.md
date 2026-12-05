@@ -17,7 +17,7 @@ checks configured.
 ### Requirement: Metric set
 The server SHALL export builds by result, running and queued builds, build and queue-wait
 durations, sessions by kind, link bytes by direction and class, time builds waited on the tree,
-cache hits and misses, CPU, memory and OOM kills per client, RAM store and scratch bytes,
+cache hits and misses, CPU, memory and OOM kills per client, RAM store and output-directory bytes,
 connections by access method, authentication failures, the draining state and the build info.
 
 #### Scenario: After a build

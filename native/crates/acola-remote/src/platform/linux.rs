@@ -34,7 +34,12 @@ pub struct Build {
 /// Starts the build in its namespaces. Its stdout and stderr are piped; the FUSE descriptor
 /// comes back once the namespace has mounted it.
 pub fn launch(l: &Launch) -> io::Result<Build> {
-    for d in ["src", "scratch", "run"] {
+    // Output directories used to be kept in `scratch`: keep a tree's warm state.
+    let output = l.work.join("output");
+    if !output.exists() && l.work.join("scratch").is_dir() {
+        fs::rename(l.work.join("scratch"), &output)?;
+    }
+    for d in ["src", "output", "run"] {
         fs::create_dir_all(l.work.join(d))?;
     }
     let mut pair = [0; 2];

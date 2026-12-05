@@ -16,19 +16,18 @@ mount --bind "$run/passwd" /etc/passwd
 "$agent" agent --mount "$src"
 exec 3>&-
 
-# .acola-scratch: one relative path per line, kept on this host's disk.
-if [ -f "$src/.acola-scratch" ]; then
-	while IFS= read -r p || [ -n "$p" ]; do
-		case $p in '' | '#'*) continue ;; /* | *..*)
-			echo "acola-agent: skipping scratch path $p" >&2
-			continue
-			;;
-		esac
-		p=${p%/}
-		mkdir -p "$work/scratch/$p"
+# The tree's output directories (.acola), kept on this host's disk.
+for old in .acola-scratch .acola.toml; do
+	[ -f "$src/.acola" ] || [ ! -f "$src/$old" ] ||
+		echo "acola: $old is no longer read; output_dirs and the settings go in .acola (TOML)" >&2
+done
+if [ -f "$src/.acola" ]; then
+	"$agent" agent --output-dirs "$src" >"$run/output-dirs"
+	while IFS= read -r p; do
+		mkdir -p "$work/output/$p"
 		[ -d "$src/$p" ] || mkdir -p "$src/$p"
-		mount --bind "$work/scratch/$p" "$src/$p"
-	done <"$src/.acola-scratch"
+		mount --bind "$work/output/$p" "$src/$p"
+	done <"$run/output-dirs"
 fi
 
 cd "$src/$cwd"

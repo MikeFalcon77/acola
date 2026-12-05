@@ -15,12 +15,12 @@ adds it, naming the steps that need an administrator.
   `RLIMIT_*` limits, and `/readyz` reports weak limits
 
 ### Requirement: Clients isolated
-Each session SHALL see only its own tree, scratch and work directories and processes. On Linux it
+Each session SHALL see only its own tree, output and work directories and processes. On Linux it
 SHALL run in its own user, mount, PID and cgroup namespaces, with other clients' work directories
 and the server's sockets out of sight.
 
 #### Scenario: Reading another client's tree
-- **WHEN** a build of client B tries to read client A's tree, work or scratch directories, or the
+- **WHEN** a build of client B tries to read client A's tree, work or output directories, or the
   server's sockets
 - **THEN** every attempt fails, because none of them is visible
 
@@ -40,8 +40,8 @@ sessions per client.
 
 ### Requirement: Limits and fair queue
 The server SHALL enforce per client: running builds, memory, CPU weight, processes, RAM store and
-scratch space. Builds over a limit SHALL wait in a queue, the clients' queues SHALL be served in
-turn, and the client SHALL show its position.
+output-directory space. Builds over a limit SHALL wait in a queue, the clients' queues SHALL be
+served in turn, and the client SHALL show its position.
 
 #### Scenario: Fair share
 - **WHEN** the server runs at most 2 builds, client A has 20 builds queued, and client B queues 2

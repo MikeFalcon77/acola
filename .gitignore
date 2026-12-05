@@ -4,5 +4,7 @@ sshfs/examples/*/target/
 sshfs/examples/*/dist/
 sshfs/examples/*/bin/
 sshfs/examples/hello-c/hello
+# The prototype's plain list of output directories, written from .acola
+.acola-output-dirs
 # Private, never committed (private infra lives in its own repo)
 /local/

@@ -55,8 +55,9 @@ acola [--stats] [--trace-out FILE] [-R] [--ssh CMD | --connect CMD] [--agent PAT
 ```
 
 - CMD runs in the same directory below the tree root as acola, with standard input from
-  `/dev/null`. The tree root is the nearest directory up with `.acola.toml` or
-  `.acola-scratch`, else the top of the git work tree, else the current directory.
+  `/dev/null`. The tree root is the nearest directory up with a regular file
+  `.acola` (a directory of that name, such as `~/.acola`, does not count), else the top of the
+  git work tree, else the current directory.
 - acola's exit status is the build's, 128 + N when signal N ended it, 70 when a result could not
   be written to the local tree (the list goes to standard error), and 255 when the connection was
   lost. A command that does not exist on the host gives 127.
@@ -93,13 +94,22 @@ configuration sends (`SendEnv`; `LANG` and `LC_*` for a connect command). If the
 `~/.acola/env/profile` on the host, the build's shell sources it before the command. The profile
 puts the toolchains in `PATH`; [hosts/README.md](../hosts/README.md) has the layout.
 
-### Scratch directories
+### Output directories
 
-`.acola-scratch` in the tree root lists directories, one relative path per line, that stay on
-the build host's disk (`~/.acola/work/<tree id>/scratch/`): heavy intermediate output never
-crosses the wire, and stays for the next build. Locally they are empty directories.
+`output_dirs` in `.acola` (TOML) in the tree root lists directories that stay on the build host's
+disk (`~/.acola/work/<tree id>/output/`): heavy intermediate output never crosses the wire, and
+stays for the next build. Locally they are empty directories.
 
-| Ecosystem | Scratch directories | Final output back to the tree |
+```toml
+output_dirs = ["target", "node_modules"]
+```
+
+The agent reads the list through the mount (`acola agent --output-dirs SRC`). It mounts the
+in-tree entries: paths, globs in the last component and `{ marker, dir }` (which walks the whole
+tree through the mount before each build); presets are not wired in yet. An invalid `.acola`
+fails the build with its error.
+
+| Ecosystem | Output directories | Final output back to the tree |
 |---|---|---|
 | Rust | `target` | `cp target/release/x dist/` |
 | C/C++ | `obj` | `bin/` |
@@ -108,7 +118,7 @@ crosses the wire, and stays for the next build. Locally they are empty directori
 
 ### Host state
 
-A tree's state on the host (`~/.acola/work/<tree id>/`: scratch directories, staged results) is
+A tree's state on the host (`~/.acola/work/<tree id>/`: output directories, staged results) is
 removed after 30 days without a build. The tree id is kept on this machine, not derived from
 the path: a moved or renamed tree keeps it. To forget the tree here and its state on a host:
 

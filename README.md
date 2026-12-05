@@ -34,7 +34,8 @@ against the live local tree. The full comparison is in
 
 - One ssh connection; nothing to install on the host but the agent script and `sshfs`.
 - The tree is mounted only inside the build's private namespace and disappears afterwards.
-- `.acola-scratch` keeps listed directories (`node_modules`, `target`) on the host's disk.
+- `output_dirs` in `.acola` keeps listed directories (`node_modules`, `target`) on the
+  host's disk.
 - Ctrl-C or a dropped connection kills the whole remote build.
 
 ### Native version (planned)
@@ -50,7 +51,7 @@ how far it is. The milestones are in the
   every transport; output is complete before the exit code.
 - **Results**: outputs are written on the host at disk speed, sent back in the background, and
   applied whole before `acola` exits.
-- **Incremental builds**: a tree keeps its mount path, a persistent scratch directory, an
+- **Incremental builds**: a tree keeps its mount path, persistent output directories, an
   encrypted metadata cache and its kept outputs on the host between sessions, identified by a
   local id, not its path.
 - **Transports**: ssh first, with your own ssh configuration and the cheapest cipher for your
@@ -96,11 +97,11 @@ how far it is. The milestones are in the
   clippy, tsc, ESLint, mypy, `dotnet format`, clang-tidy, Trivy, Semgrep) offload the same way,
   with their output, exit codes and reports unchanged; git hooks and CI scripts keep working.
 - **Large trees**: the Linux kernel, FreeBSD's userland and kernel (on a FreeBSD host, or
-  cross-built from Linux), with out-of-tree output directories in the persistent scratch.
+  cross-built from Linux), with out-of-tree output directories on the host.
 
 **Build environments** ([build-environments](openspec/changes/build-environments/proposal.md))
 
-- A project declares its base image, OS packages, toolchains and cross targets in `.acola.toml`;
+- A project declares its base image, OS packages, toolchains and cross targets in `.acola`;
   acola installs them on the host without root, as the agent's user, and reuses them.
 - Cross builds for Rust, Go, C/C++, the kernel and FreeBSD, with examples.
 
@@ -163,7 +164,7 @@ LAN acola costs little more than a local disk.
 
 - Encrypted and authenticated by default (ssh, or TLS 1.3 against pinned keys).
 - Source content is never written to the host's disk: it stays in RAM for the session. Only
-  scratch directories, staged outputs and kept outputs (encrypted with a key only your machine
+  output directories, staged outputs and kept outputs (encrypted with a key only your machine
   holds) are on disk.
 - A server keeps its clients apart (namespaces, cgroups and limits per client) and shares no
   tree data between them.

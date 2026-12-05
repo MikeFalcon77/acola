@@ -1,5 +1,5 @@
 //! The build host's per-tree directories (design.md D24): `~/.acola/work/<tree id>/` holds the
-//! mount point `src`, scratch directories, the metadata cache and kept outputs between sessions.
+//! mount point `src`, output directories, the metadata cache and kept outputs between sessions.
 //! A tree unused for [`MAX_AGE`] is removed when the agent starts; `acola --forget` removes one
 //! at once.
 
@@ -129,12 +129,12 @@ mod tests {
         let old_dir = open_tree(&root, &old).unwrap();
         let new_dir = open_tree(&root, &new).unwrap();
         assert_eq!(old_dir, root.join("01".repeat(16)));
-        fs::create_dir_all(old_dir.join("scratch/target")).unwrap();
-        fs::write(old_dir.join("scratch/target/x.o"), "obj").unwrap();
-        std::os::unix::fs::symlink(outside.path(), old_dir.join("scratch/link")).unwrap();
+        fs::create_dir_all(old_dir.join("output/target")).unwrap();
+        fs::write(old_dir.join("output/target/x.o"), "obj").unwrap();
+        std::os::unix::fs::symlink(outside.path(), old_dir.join("output/link")).unwrap();
         // A read-only directory, as Go's module cache leaves them.
         fs::set_permissions(
-            old_dir.join("scratch/target"),
+            old_dir.join("output/target"),
             fs::Permissions::from_mode(0o555),
         )
         .unwrap();

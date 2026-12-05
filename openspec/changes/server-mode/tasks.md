@@ -15,7 +15,7 @@ from an older Intel Mac client (`openspec/config.yaml` maps these kinds to what 
 - [ ] 2.4 Admission, queue and clients served in turn, queue position on the client; verify the "Fair share" scenario
 - [ ] 2.5 Drain; verify the "Build during a drain" scenario
 - [ ] 2.6 One-shot and persistent sessions of several clients; verify the "Four clients" scenario on a Linux build host
-- [ ] 2.7 Scratch stores per client (design.md D10): fscrypt keys per client and tree, added and removed with that tree's sessions; dm-crypt detection in `check`; verify on a Linux build host that one client's scratch is ciphertext while only another client has a session, or, where fscrypt is unavailable, that the fallback notice shows
+- [ ] 2.7 Output stores per client (design.md D10): fscrypt keys per client and tree, added and removed with that tree's sessions; dm-crypt detection in `check`; verify on a Linux build host that one client's output directories are ciphertext while only another client has a session, or, where fscrypt is unavailable, that the fallback notice shows
 
 ## 3. Access
 

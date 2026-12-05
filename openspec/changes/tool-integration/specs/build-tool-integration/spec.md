@@ -101,18 +101,18 @@ be overridden.
 
 #### Scenario: Pinned target kept
 - **WHEN** the workspace of "Target pinned to the client" sets `[test] target = "pinned"` in
-  `.acola.toml`
+  `.acola`
 - **THEN** acola does not override the target and handles the tests as tests that need the client
 
 ### Requirement: Tests that need the client
 When tests cannot run on the build host (declared, detected by the preset, or a kept or
 explicit target the build host cannot run), acola SHALL print the reason. It SHALL then run the
 command locally (the default), skip it and exit 0, or exit 78 without running it, as
-`.acola.toml` says. Locally, a command that would run no tests (CTest without a local build
+`.acola` says. Locally, a command that would run no tests (CTest without a local build
 directory) SHALL exit 78, and a missing tool 127.
 
 #### Scenario: Declared client-only tests
-- **WHEN** `acola HOST -- cargo test` runs in a project whose `.acola.toml` has `[test] remote =
+- **WHEN** `acola HOST -- cargo test` runs in a project whose `.acola` has `[test] remote =
   false` and a `[test] reason`
 - **THEN** acola prints the reason, runs `cargo test` with the local tool, and exits with its exit
   code
@@ -127,9 +127,9 @@ directory) SHALL exit 78, and a missing tool 127.
   `"fail"`
 - **THEN** acola prints the reason, runs nothing, and exits 0, or 78
 
-### Requirement: Scratch and artifacts per tool
+### Requirement: Output directories and artifacts per tool
 For each detected tool, acola SHALL keep the tool's bulky intermediate outputs on the host and
-SHALL send back only its artifacts, as its preset defines. A project's `.acola.toml` SHALL be able
+SHALL send back only its artifacts, as its preset defines. A project's `.acola` SHALL be able
 to override every preset entry, and `acola --explain` SHALL show what applies.
 
 #### Scenario: Cargo target directory
@@ -137,30 +137,30 @@ to override every preset entry, and `acola --explain` SHALL show what applies.
 - **THEN** `target/release/deps` and `target/release/build` stay on the host, and the workspace's
   binaries are in the local `target/release/`
 
-### Requirement: Persistent scratch directory
-Each tree SHALL have one scratch directory on the build host, given to the build as
-`ACOLA_SCRATCH`, kept between sessions until the tree's host state expires. Fetch rules SHALL copy
+### Requirement: Persistent output root
+Each tree SHALL have one output root on the build host, given to the build as
+`ACOLA_OUTPUT`, kept between sessions until the tree's host state expires. Fetch rules SHALL copy
 named files from it into the local tree before acola exits.
 
 #### Scenario: Out-of-tree output kept
-- **WHEN** a build writes its objects under `$ACOLA_SCRATCH/obj`, and the same build runs again
+- **WHEN** a build writes its objects under `$ACOLA_OUTPUT/obj`, and the same build runs again
   with no changes
 - **THEN** the second run finds the objects up to date, and fetched files are not sent again
 
-### Requirement: Scratch store
-The scratch root SHALL be stored on disk, encrypted on disk with a key derived from the tree key
-and loaded only while a session of the tree runs, or in tmpfs, as `scratch_store` says. When the
-encrypted store cannot be set up, acola SHALL say so and use `scratch_store_fallback`.
+### Requirement: Output store
+The output root SHALL be stored on disk, encrypted on disk with a key derived from the tree key
+and loaded only while a session of the tree runs, or in tmpfs, as `output_store` says. When the
+encrypted store cannot be set up, acola SHALL say so and use `output_store_fallback`.
 
-#### Scenario: Encrypted scratch at rest
-- **WHEN** a Cargo build with `scratch_store = "encrypted"` ends on a host whose file system
+#### Scenario: Encrypted output at rest
+- **WHEN** a Cargo build with `output_store = "encrypted"` ends on a host whose file system
   supports fscrypt
-- **THEN** the scratch root's file names and contents are unreadable on the host until the next
+- **THEN** the output root's file names and contents are unreadable on the host until the next
   session of that tree starts
 
-#### Scenario: tmpfs scratch
-- **WHEN** a session with `scratch_store = "tmpfs"` ends
-- **THEN** nothing of its scratch root remains on the host
+#### Scenario: tmpfs output
+- **WHEN** a session with `output_store = "tmpfs"` ends
+- **THEN** nothing of its output root remains on the host
 
 ### Requirement: Local paths in compilation databases
 A `compile_commands.json` that comes back SHALL name files by their local paths. On Linux hosts,
@@ -175,7 +175,7 @@ machine.
 
 ### Requirement: Linux kernel builds
 A Linux kernel tree SHALL build through acola with `make`, with its output directory in the
-tree's scratch directory, and its images SHALL match a build of the same commit and configuration
+tree's output root, and its images SHALL match a build of the same commit and configuration
 made directly on the host.
 
 #### Scenario: Kernel image
@@ -190,8 +190,8 @@ made directly on the host.
 
 ### Requirement: FreeBSD builds
 A FreeBSD source tree SHALL build its kernel and userland through acola: natively on a FreeBSD
-host, and on a Linux host through FreeBSD's `tools/build/make.py`, with the object tree in scratch
-and installs only into a staging root.
+host, and on a Linux host through FreeBSD's `tools/build/make.py`, with the object tree under the
+output root and installs only into a staging root.
 
 #### Scenario: Kernel from a Linux host
 - **WHEN** `tools/build/make.py TARGET=amd64 TARGET_ARCH=amd64 buildkernel` runs through acola
@@ -199,7 +199,7 @@ and installs only into a staging root.
 - **THEN** the build succeeds, and the fetched `kernel` file is a FreeBSD amd64 kernel
 
 ### Requirement: Easy start
-`acola init` SHALL write a `.acola.toml` for the detected tools with every entry explained, and
+`acola init` SHALL write a `.acola` for the detected tools with every entry explained, and
 the project SHALL build with no further setup when the host has the tools.
 
 #### Scenario: New project

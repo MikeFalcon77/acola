@@ -12,7 +12,7 @@ Marks: **[v]** checked, with how and when; **[?]** still to check, with the task
 acola runs a build on a remote Unix host with FUSE (Linux first) against a source tree on the local machine. The tree
 is not copied to the host's disk: the build sees it through a filesystem served over the
 connection, and its outputs come back into the local tree. Only the build sees the tree;
-temporary files and scratch directories such as `node_modules` stay on the host.
+temporary files and output directories such as `node_modules` stay on the host.
 
 Users: developers whose machine is slower than a build host, older machines like a 2020 Intel
 MacBook included, and teams that share build hosts.
@@ -36,7 +36,7 @@ MacBook included, and teams that share build hosts.
 | R13 | Direct sockets without ssh: acola's listener on the build host, keys added once on both sides | tree-transport | native-protocol (M5) |
 | R14 | The build's stdout and stderr reach the user as separate streams, complete before the exit code; Ctrl-C reaches the build | remote-build | native-protocol |
 | R15 | Local changes are detected on every client platform: the platform's change journal where it can be read, a bulk check where not; never stale | platform-support, remote-metadata-cache | native-protocol (D22), windows-client |
-| R16 | A tree is identified by a local id, not its path; its host state (mount path, a persistent scratch directory, caches, kept outputs) survives between sessions, so incremental builds stay incremental | remote-build, result-writeback, build-tool-integration | native-protocol (D24, D25), tool-integration (T4) |
+| R16 | A tree is identified by a local id, not its path; its host state (mount path, persistent output directories, caches, kept outputs) survives between sessions, so incremental builds stay incremental | remote-build, result-writeback, build-tool-integration | native-protocol (D24, D25), tool-integration (T4) |
 | R17 | Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET and Python projects build without changes (then Meson, Zig, SwiftPM, sbt and Mix), and one variable (`ACOLA_HOST` with acola's shims on PATH) switches between local and remote builds, as `CC=distcc` does | build-tool-integration | tool-integration |
 | R18 | Large trees build: the Linux kernel, FreeBSD's userland and kernel (natively, or cross-built from Linux) | build-tool-integration | tool-integration |
 | R19 | Build environments set up easily, without root, as the agent's user: OS packages in a unified environment, toolchains, cross-compilation for the supported tools, with examples that work as written | build-environments | build-environments |
@@ -70,7 +70,7 @@ Each gives up at least one of these. The table merges the research done for this
 | Bazel or Buck remote execution (BuildBuddy, Buildbarn, EngFlow) | build actions | inputs uploaded to a content-addressed store | any language, Bazel or Buck only | gRPC (REAPI) with TLS; multi-tenant services | needs Bazel or Buck; inputs are copied |
 | IncrediBuild (commercial) | build tasks in a virtualized copy of the initiator's environment | file reads routed back to the initiator, compressed and cached | mainly C++, Visual Studio | own agents | task level, not the whole build; commercial |
 | outrun | the whole command, with the local binaries | FUSE on the remote forwards each operation to the local machine; chroot | any | over ssh | Linux to Linux on one architecture; root or sudo on the remote; no Mac |
-| sshocker, Lima reverse-sshfs, rsshfs | nothing: a mount only | reverse sshfs, as in acola's prototype | any | ssh | the mount is visible to the whole host; no namespace, scratch directories or cleanup |
+| sshocker, Lima reverse-sshfs, rsshfs | nothing: a mount only | reverse sshfs, as in acola's prototype | any | ssh | the mount is visible to the whole host; no namespace, output directories or cleanup |
 | mainframer, Mirakle | the whole build | rsync there, results rsynced back | any (Mirakle: Gradle) | ssh | copies the tree; the sync grows with the tree |
 | Mutagen | nothing: sync only | continuous two-way sync | any | ssh or its agent | a full copy at rest on the remote |
 | Remote Docker builders (Depot, Earthly, `docker context`) | container builds | the build context, uploaded | Dockerfile builds | TLS, API keys | copies the context |

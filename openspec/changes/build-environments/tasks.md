@@ -8,7 +8,7 @@ repeats them elsewhere and blocks no step.
 ## 1. Groundwork
 
 - [ ] 1.1 On each Linux build host at hand, without changing anything: unprivileged user namespaces, subordinate ids for the user, and whether apt, dnf and apk run as root inside a user namespace over an unpacked image; record in design.md E3
-- [ ] 1.2 `.acola.toml` `[env]` and `.acola.lock` formats, resolution to an environment id; verify with tests that equal declarations give equal ids and that the lock pins every version
+- [ ] 1.2 `.acola` `[env]` and `.acola.lock` formats, resolution to an environment id; verify with tests that equal declarations give equal ids and that the lock pins every version
 
 ## 2. Store and image provider
 

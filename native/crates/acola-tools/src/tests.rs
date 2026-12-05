@@ -24,7 +24,7 @@ fn plan(t: &TempDir) -> Plan {
 }
 
 fn plan_with(t: &TempDir, toml: &str) -> Plan {
-    std::fs::write(t.path().join(".acola.toml"), toml).unwrap();
+    std::fs::write(t.path().join(".acola"), toml).unwrap();
     plan(t)
 }
 
@@ -100,7 +100,7 @@ fn cargo_target_directory() {
     // Scenario "Cargo target directory".
     let t = tree(&["Cargo.toml", "app/Cargo.toml", "lib/Cargo.toml"]);
     let p = plan(&t);
-    assert_eq!(p.scratch, paths(&["target"]));
+    assert_eq!(p.output_dirs, paths(&["target"]));
     assert_eq!(p.tools, ["cargo"]);
     assert_eq!(p.host_caches, ["~/.cargo"]);
     assert!(back(&p, "target/release/app", true));
@@ -151,7 +151,10 @@ fn maven_modules() {
         "docs/x.md",
     ]);
     let p = plan(&t);
-    assert_eq!(p.scratch, paths(&["app/target", "core/target", "target"]));
+    assert_eq!(
+        p.output_dirs,
+        paths(&["app/target", "core/target", "target"])
+    );
     assert!(back(&p, "app/target/app-1.0.jar", false));
     assert!(back(&p, "target/site.war", false));
     assert!(back(&p, "core/target/core.ear", false));
@@ -168,7 +171,7 @@ fn gradle_projects() {
         "lib/build.gradle.kts",
     ]);
     let p = plan(&t);
-    assert_eq!(p.scratch, paths(&[".gradle", "build", "lib/build"]));
+    assert_eq!(p.output_dirs, paths(&[".gradle", "build", "lib/build"]));
     assert!(back(&p, "lib/build/libs/lib.jar", false));
     assert!(back(&p, "build/distributions/app.zip", false));
     assert!(!back(&p, "lib/build/classes/kotlin/main/A.class", false));
@@ -180,7 +183,7 @@ fn node_and_bun() {
     let p = plan(&t);
     assert_eq!(p.presets, [Preset::Node]);
     assert_eq!(
-        p.scratch,
+        p.output_dirs,
         paths(&["node_modules", "packages/ui/node_modules"])
     );
     assert!(back(&p, "dist/index.js", false));
@@ -189,7 +192,7 @@ fn node_and_bun() {
     let t = tree(&["package.json", "bun.lock"]);
     let p = plan(&t);
     assert_eq!(p.presets, [Preset::Bun]);
-    assert_eq!(p.scratch, paths(&["node_modules"]));
+    assert_eq!(p.output_dirs, paths(&["node_modules"]));
     assert!(back(&p, "app", true));
     assert_eq!(p.host_caches, ["~/.bun/install/cache"]);
 }
@@ -204,7 +207,7 @@ fn dotnet_solution() {
     ]);
     let p = plan(&t);
     assert_eq!(
-        p.scratch,
+        p.output_dirs,
         paths(&["Lib/obj", "src/App/obj", "tests/App.Tests/obj"])
     );
     assert!(back(&p, "src/App/bin/Release/net8.0/App.dll", false));
@@ -223,19 +226,19 @@ fn python_with_extension() {
     let p = plan(&t);
     assert_eq!(p.presets, [Preset::Cargo, Preset::Python]);
     assert_eq!(
-        p.scratch,
+        p.output_dirs,
         paths(&[".nox", ".tox", ".venv", "build", "target"])
     );
     assert_eq!(
         p.out_of_tree,
         [("pycache".to_string(), "PYTHONPYCACHEPREFIX".to_string())]
     );
-    let vars = p.vars(Mode::OneShot, "/h/.acola/work/t/scratch", "/m", "/l");
+    let vars = p.vars(Mode::OneShot, "/h/.acola/work/t/output", "/m", "/l");
     assert_eq!(
         vars,
         [(
             "PYTHONPYCACHEPREFIX".to_string(),
-            "/h/.acola/work/t/scratch/pycache".to_string()
+            "/h/.acola/work/t/output/pycache".to_string()
         )]
     );
     assert!(back(&p, "dist/pkg-0.1-cp312-cp312-linux_x86_64.whl", false));
@@ -253,7 +256,7 @@ fn cmake_build_directories() {
     ]);
     let p = plan(&t);
     assert_eq!(
-        p.scratch,
+        p.output_dirs,
         paths(&["build", "cmake-build-debug", "cmake-build-release"])
     );
     assert!(back(&p, "build/hello", true));
@@ -271,7 +274,7 @@ fn cmake_build_directories() {
 fn meson_zig_swift_sbt_mix() {
     let p = plan(&tree(&["meson.build"]));
     assert_eq!(
-        p.scratch,
+        p.output_dirs,
         paths(&["build", "builddir", "subprojects/packagecache"])
     );
     assert!(back(&p, "builddir/app", true));
@@ -280,18 +283,18 @@ fn meson_zig_swift_sbt_mix() {
     assert!(!back(&p, "build/meson-private/sanitycheckc.exe", true));
 
     let p = plan(&tree(&["build.zig"]));
-    assert_eq!(p.scratch, paths(&[".zig-cache"]));
+    assert_eq!(p.output_dirs, paths(&[".zig-cache"]));
     assert!(back(&p, "zig-out/bin/app", true));
 
     let p = plan(&tree(&["Package.swift"]));
-    assert_eq!(p.scratch, paths(&[".build"]));
+    assert_eq!(p.output_dirs, paths(&[".build"]));
     assert!(back(&p, ".build/release/tool", true));
     assert!(!back(&p, ".build/release/tool.swiftmodule", false));
     assert!(!back(&p, ".build/checkouts/dep/Package.swift", false));
 
     let p = plan(&tree(&["build.sbt", "core/build.sbt"]));
     assert_eq!(
-        p.scratch,
+        p.output_dirs,
         paths(&[
             "core/project/target",
             "core/target",
@@ -303,7 +306,7 @@ fn meson_zig_swift_sbt_mix() {
     assert!(!back(&p, "target/scala-3.3.1/classes/A.class", false));
 
     let p = plan(&tree(&["mix.exs"]));
-    assert_eq!(p.scratch, paths(&["_build", "deps"]));
+    assert_eq!(p.output_dirs, paths(&["_build", "deps"]));
     assert!(back(&p, "_build/prod/rel/app/bin/app", true));
     assert!(!back(&p, "_build/dev/lib/app/ebin/app.beam", false));
 }
@@ -311,7 +314,7 @@ fn meson_zig_swift_sbt_mix() {
 #[test]
 fn go_and_make_keep_nothing() {
     let p = plan(&tree(&["go.mod", "Makefile"]));
-    assert!(p.scratch.is_empty());
+    assert!(p.output_dirs.is_empty());
     assert!(back(&p, "bin/app", true));
     assert_eq!(p.host_caches, ["~/.cache/go-build", "~/go/pkg/mod"]);
 }
@@ -319,7 +322,7 @@ fn go_and_make_keep_nothing() {
 #[test]
 fn kernel_and_freebsd_out_of_tree() {
     let p = plan(&tree(&["Kbuild", "MAINTAINERS", "Makefile"]));
-    assert!(p.scratch.is_empty());
+    assert!(p.output_dirs.is_empty());
     assert_eq!(
         p.out_of_tree,
         [("linux".to_string(), "KBUILD_OUTPUT".to_string())]
@@ -347,10 +350,10 @@ fn kernel_and_freebsd_out_of_tree() {
 const FULL: &str = r#"
 host = "buildhost"
 same_path = true
-scratch_store = "encrypted"
-scratch_store_fallback = "tmpfs"
+output_store = "encrypted"
+output_store_fallback = "tmpfs"
 presets = ["cargo", "make"]
-scratch = ["out", { dir = "obj", var = "OBJDIR" }, { marker = "Cargo.toml", dir = "gen" }]
+output_dirs = ["out", { dir = "obj", var = "OBJDIR" }, { marker = "Cargo.toml", dir = "gen" }]
 returns = ["*.bin", { pattern = "bin/*", kind = "executable" }]
 keep = ["bin/tmp*"]
 fetch = [{ from = "obj/kernel", to = "out/" }]
@@ -358,7 +361,7 @@ push = [{ from = "kernel.config", to = "linux/.config" }]
 vars = { CFLAGS = "-O2" }
 
 [preset.cargo]
-scratch = ["target", "target-alt"]
+output_dirs = ["target", "target-alt"]
 host_caches = []
 
 [preset.make]
@@ -373,17 +376,17 @@ packages = ["libssl-dev"]
 fn config_parses() {
     let c = Config::parse(FULL).unwrap();
     assert_eq!(c.host.as_deref(), Some("buildhost"));
-    assert_eq!(c.scratch_store, Some(Store::Encrypted));
+    assert_eq!(c.output_store, Some(Store::Encrypted));
     assert_eq!(
-        c.scratch[1],
-        Scratch::OutOfTree {
+        c.output_dirs[1],
+        OutputDir::OutOfTree {
             dir: "obj".into(),
             var: "OBJDIR".into()
         }
     );
     assert_eq!(
-        c.scratch[2],
-        Scratch::InEachDirWith {
+        c.output_dirs[2],
+        OutputDir::InEachDirWith {
             marker: "Cargo.toml".into(),
             dir: "gen".into()
         }
@@ -403,7 +406,7 @@ fn config_parses() {
     let p = plan_with(&t, FULL);
     assert_eq!(p.presets, [Preset::Cargo]);
     assert_eq!(
-        p.scratch,
+        p.output_dirs,
         paths(&["crates/a/gen", "gen", "out", "target", "target-alt"])
     );
     assert!(p.host_caches.is_empty());
@@ -419,7 +422,7 @@ fn config_parses() {
     assert!(back(&p, "out/bin/tool", true));
     assert!(!back(&p, "out/bin/readme", false));
     assert!(!back(&p, "out/bin/tmp1", true));
-    // Top-level returns apply to the top-level scratch only.
+    // Top-level returns apply to the top-level output directories only.
     assert!(!back(&p, "target/x.bin", false));
     assert!(!back(&p, "out/o/x.o", false));
     let vars = p.vars(Mode::OneShot, "/s", "/m", "/l");
@@ -440,23 +443,24 @@ fn config_rejects() {
         "hots = \"x\"",
         "presets = [\"cobol\"]",
         "[preset.cobol]\nenabled = true",
-        "[preset.cargo]\nscratch_dir = []",
-        "scratch = [\"../up\"]",
-        "scratch = [\"/abs\"]",
-        "scratch = [{ dir = \"o\", var = \"A=B\" }]",
+        "[preset.cargo]\noutput_dir = []",
+        "output_dirs = [\"../up\"]",
+        "output_dirs = [\"/abs\"]",
+        "output_dirs = [{ dir = \"o\", var = \"A=B\" }]",
         "fetch = [{ from = \"/etc/passwd\", to = \"x\" }]",
         "push = [{ from = \"a\", to = \"../../x\" }]",
         "fetch = [{ from = \"a\", to = \"b\", mode = 1 }]",
         "returns = [\"../x\"]",
-        "scratch = [\".\"]",
+        "output_dirs = [\".\"]",
         "vars = { \"A=B\" = \"1\" }",
         "[preset.cargo]\nvars = { \"\" = \"1\" }",
-        "scratch = [\"*/build\"]",
-        "scratch = [{ marker = \"app/pom.xml\", dir = \"target\" }]",
+        "output_dirs = [\"*/build\"]",
+        "output_dirs = [{ marker = \"app/pom.xml\", dir = \"target\" }]",
         "fetch = [{ from = \"./\" }]",
-        "scratch_store = \"ramdisk\"",
-        "scratch_store_fallback = \"encrypted\"",
+        "output_store = \"ramdisk\"",
+        "output_store_fallback = \"encrypted\"",
         "same_path = \"yes\"",
+        "output_dirs = \"target\"",
     ] {
         assert!(Config::parse(bad).is_err(), "accepted: {bad}");
     }
@@ -490,24 +494,22 @@ enabled = true
 }
 
 #[test]
-fn acola_scratch_file_never_comes_back() {
+fn top_level_output_dirs_take_top_level_returns() {
     let t = tree(&["Cargo.toml"]);
-    std::fs::write(
-        t.path().join(".acola-scratch"),
-        "# kept\ntarget/\n\nvendor/cache\n",
-    )
-    .unwrap();
-    let p = plan(&t);
-    assert_eq!(p.scratch, paths(&["target", "vendor/cache"]));
-    assert!(!back(&p, "target/release/app", true));
+    let p = plan_with(
+        &t,
+        "# kept\noutput_dirs = [\"target/\", \"vendor/cache\"]\n",
+    );
+    assert_eq!(p.output_dirs, paths(&["target", "vendor/cache"]));
+    assert!(back(&p, "target/release/app", true));
     assert!(!back(&p, "vendor/cache/x", false));
     assert!(back(&p, "vendor/other", false));
 }
 
 #[test]
 fn store_resolution() {
-    let host = Config::parse("scratch_store = \"tmpfs\"\nsame_path = true").unwrap();
-    let tree_cfg = Config::parse("scratch_store = \"encrypted\"\nsame_path = false").unwrap();
+    let host = Config::parse("output_store = \"tmpfs\"\nsame_path = true").unwrap();
+    let tree_cfg = Config::parse("output_store = \"encrypted\"\nsame_path = false").unwrap();
     let s = |store, same_path| Settings {
         store,
         store_fallback: Store::Disk,
@@ -519,7 +521,7 @@ fn store_resolution() {
         s(Store::Tmpfs, true)
     );
     assert_eq!(Config::default().settings(None), Settings::default());
-    let p = Plan::new(tree(&[]).path(), &Config::default(), Some(&host), &[]).unwrap();
+    let p = Plan::new(tree(&[]).path(), &Config::default(), Some(&host)).unwrap();
     assert_eq!(p.settings, s(Store::Tmpfs, true));
 }
 
@@ -547,10 +549,10 @@ fn examples_detected() {
 }
 
 #[test]
-fn returns_follow_overridden_scratch() {
+fn returns_follow_overridden_output_dirs() {
     let t = tree(&["CMakeLists.txt"]);
-    let p = plan_with(&t, "[preset.cmake]\nscratch = [\"out\"]");
-    assert_eq!(p.scratch, paths(&["out"]));
+    let p = plan_with(&t, "[preset.cmake]\noutput_dirs = [\"out\"]");
+    assert_eq!(p.output_dirs, paths(&["out"]));
     assert!(back(&p, "out/hello", true));
     assert!(back(&p, "out/compile_commands.json", false));
     assert!(!back(&p, "out/CMakeFiles/x.o", false));
@@ -570,7 +572,7 @@ fn override_vars_keep_one_shot() {
 }
 
 #[test]
-fn scan_skips_scratch_and_vcs() {
+fn scan_skips_output_dirs_and_vcs() {
     let t = tree(&[
         "package.json",
         "node_modules/dep/package.json",
@@ -579,24 +581,38 @@ fn scan_skips_scratch_and_vcs() {
         "pkgs/a/node_modules/b/package.json",
     ]);
     let p = plan(&t);
-    assert_eq!(p.scratch, paths(&["node_modules", "pkgs/a/node_modules"]));
+    assert_eq!(
+        p.output_dirs,
+        paths(&["node_modules", "pkgs/a/node_modules"])
+    );
 }
 
 #[test]
-fn bad_acola_scratch_lines() {
-    for bad in ["../up\n", "/abs\n"] {
-        let t = tree(&[]);
-        std::fs::write(t.path().join(".acola-scratch"), bad).unwrap();
-        assert!(Plan::load(t.path(), None).is_err(), "accepted {bad:?}");
-    }
+fn own_output_dirs_for_the_agent() {
+    let t = tree(&[
+        "Cargo.toml",
+        "cmake-build-a/",
+        "cmake-build-b/",
+        "cmake-build-c",
+    ]);
+    let c = Config::parse(
+        r#"output_dirs = ["obj/", "obj/inner", "cmake-build-*", { dir = "o", var = "O" }]
+[preset.go]
+enabled = true"#,
+    )
+    .unwrap();
+    let p = Plan::without_presets(t.path(), &c).unwrap();
+    assert_eq!(
+        p.output_dirs,
+        paths(&["cmake-build-a", "cmake-build-b", "obj"])
+    );
 }
 
 #[test]
-fn sealed_inside_preset_scratch() {
+fn nested_in_a_preset_output_dir() {
     let t = tree(&["Cargo.toml"]);
-    std::fs::write(t.path().join(".acola-scratch"), "target/release/private\n").unwrap();
-    let p = plan(&t);
-    assert_eq!(p.scratch, paths(&["target"]));
+    let p = plan_with(&t, "output_dirs = [\"target/release/private\"]");
+    assert_eq!(p.output_dirs, paths(&["target"]));
     assert!(!back(&p, "target/release/private/tool", true));
     assert!(back(&p, "target/release/app", true));
 }
@@ -606,7 +622,7 @@ fn override_beats_out_of_tree_var() {
     let t = tree(&["Kbuild", "MAINTAINERS"]);
     let p = plan_with(
         &t,
-        "[preset.linux]\nvars = { KBUILD_OUTPUT = \"{scratch}/k\" }",
+        "[preset.linux]\nvars = { KBUILD_OUTPUT = \"{output}/k\" }",
     );
     assert_eq!(
         p.vars(Mode::OneShot, "/s", "/m", "/l"),
@@ -663,7 +679,7 @@ fn symlinked_module_marker() {
     std::os::unix::fs::symlink(t.path().join("real/pom.xml"), t.path().join("mod/pom.xml"))
         .unwrap();
     assert_eq!(
-        plan(&t).scratch,
+        plan(&t).output_dirs,
         paths(&["mod/target", "real/target", "target"])
     );
 }

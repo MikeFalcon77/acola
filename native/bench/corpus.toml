@@ -2,7 +2,8 @@
 # tarball checksum.
 # `clean` brings a warmed tree back to a fresh checkout (untimed); `build` is timed. Outputs that
 # can go outside the tree go to `$obj` on the build host, which every run starts empty.
-# `scratch` lists paths that a remote build keeps on the build host's disk (`.acola-scratch`);
+# `output_dirs` lists paths that a remote build keeps on the build host's disk (`output_dirs` in
+# `.acola`);
 # the clean step empties them without removing them, since they are mount points there.
 # `warm` fills the download caches once (registries, modules, ~/.m2, npm, NuGet); `clean` empties
 # the build caches (Go's build cache, Gradle's compiled caches) and Bun's cache. Every build
@@ -67,7 +68,7 @@ tag = "v6.0.3"
 commit = "050880ce59e30b356b686bd3144efe24f875ebc8"
 warm = "npm ci"
 clean = "git clean -fdxq -e /node_modules -e /built && for d in node_modules built; do [ ! -d $d ] || find $d -mindepth 1 -delete; done"
-scratch = "node_modules built"
+output_dirs = "node_modules built"
 build = "npm ci --prefer-offline && npx hereby local"
 
 # TypeScript with Bun: the npm row's checkout; Bun's cache is emptied for every run.
@@ -77,7 +78,7 @@ src = "typescript"
 tag = "v6.0.3"
 commit = "050880ce59e30b356b686bd3144efe24f875ebc8"
 clean = "git clean -fdxq -e /node_modules -e /built && for d in node_modules built; do [ ! -d $d ] || find $d -mindepth 1 -delete; done && bun pm cache rm"
-scratch = "node_modules built"
+output_dirs = "node_modules built"
 build = "bun install && bun run hereby local"
 
 [jellyfin]
@@ -120,7 +121,7 @@ build = "cd native && CARGO_TARGET_DIR=$c/target/acola cargo build --release --w
 # shallow = "true"
 # warm = "cd webapp && npm ci"
 # clean = "s='webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib' && git clean -fdxq $(printf -- '-e /%s ' $s) && for d in $s; do [ ! -d $d ] || find $d -mindepth 1 -delete; done"
-# scratch = "webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib"
+# output_dirs = "webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib"
 # build = "cd webapp && npm ci && npm run build"
 #
 # [mattermost-bun]
@@ -130,7 +131,7 @@ build = "cd native && CARGO_TARGET_DIR=$c/target/acola cargo build --release --w
 # commit = "e3b9a7f69af5aab484992cbec2f3f98bba40e597"
 # shallow = "true"
 # clean = "s='webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib' && git clean -fdxq $(printf -- '-e /%s ' $s) && for d in $s; do [ ! -d $d ] || find $d -mindepth 1 -delete; done && bun pm cache rm"
-# scratch = "webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib"
+# output_dirs = "webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib"
 # build = "cd webapp && bun install --no-verify && bun run build"
 
 # Kernels. Linux is the release tarball, checked against kernel.org's signed sha256sums.asc.

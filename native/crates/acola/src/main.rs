@@ -88,6 +88,7 @@ fn agent(args: &[String]) -> ExitCode {
                 agent_session(!flags.is_empty())
             }
             ["--mount", src] => agent_mount(Path::new(src)),
+            ["--output-dirs", src] => agent_output_dirs(Path::new(src)),
             ["forget", id] => agent_forget(id),
             _ => return usage(),
         };
@@ -95,6 +96,29 @@ fn agent(args: &[String]) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail("acola-agent", e),
     }
+}
+
+/// `acola-agent --output-dirs SRC`: the in-tree output directories of `SRC/.acola`, one per
+/// line, for the namespace script to mount.
+fn agent_output_dirs(src: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(config) = acola_tools::Config::load(src)? else {
+        return Ok(());
+    };
+    let dirs = acola_tools::Plan::without_presets(src, &config)?.output_dirs;
+    std::io::stdout().write_all(output_dir_lines(&dirs)?.as_bytes())?;
+    Ok(())
+}
+
+/// One line per directory; a name that is not one line of UTF-8 is an error.
+fn output_dir_lines(dirs: &[PathBuf]) -> Result<String, String> {
+    let mut out = String::new();
+    for d in dirs {
+        match d.to_str() {
+            Some(s) if !s.contains('\n') => out.extend([s, "\n"]),
+            _ => return Err(format!("output directory {d:?}: not one line of UTF-8")),
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(target_os = "linux")]
@@ -674,7 +698,18 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::agent_candidates;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn output_dir_lines_one_per_line() {
+        let d = |v: &[&str]| v.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(
+            super::output_dir_lines(&d(&["obj", "a b/c"])).unwrap(),
+            "obj\na b/c\n"
+        );
+        assert_eq!(super::output_dir_lines(&[]).unwrap(), "");
+        assert!(super::output_dir_lines(&d(&["build-\nx"])).is_err());
+    }
 
     #[test]
     fn the_agent_is_found_beside_dist_and_target_clients() {

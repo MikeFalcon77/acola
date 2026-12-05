@@ -17,7 +17,7 @@ local                                        build host
 sftp-server -d $PWD <── ssh stdin/stdout ──> acola-agent
                                               unshare: user + mount + PID namespace
                                                ├─ sshfs -o passive → ~/.acola/work/<id>/src
-                                               ├─ bind mounts from .acola-scratch
+                                               ├─ bind mounts from .acola-output-dirs
                                                └─ CMD (stdout → stderr; stdout carries SFTP)
 ```
 
@@ -59,12 +59,24 @@ export PATH
 
 ## Per-project config
 
-`.acola-scratch` in the project root: one relative directory per line. Each is
-bind-mounted from the build host's disk (`~/.acola/work/<id>/scratch/<dir>`),
-so heavy intermediate output never crosses the wire. An empty directory is
-created locally as the mount point.
+`output_dirs` in `.acola` (TOML) in the project root lists directories kept on
+the build host:
 
-| Ecosystem | Scratch dirs | Final output back to the tree |
+```toml
+output_dirs = ["node_modules", ".next/cache"]
+```
+
+The prototype does not parse TOML itself: before each run `acola` runs
+`acola-output-dirs`, which turns the top-level `output_dirs` array (it may span
+several lines) into the plain list `.acola-output-dirs` in the tree root, one
+path per line. The agent
+bind-mounts each from the build host's disk (`~/.acola/work/<id>/output/<dir>`),
+so heavy intermediate output never crosses the wire. An empty directory is
+created locally as the mount point. `.acola-output-dirs` is generated: add it
+to your `.gitignore`. Only quoted plain string entries naming in-tree paths are
+supported (no globs); inline tables are skipped with a warning.
+
+| Ecosystem | Output dirs | Final output back to the tree |
 |---|---|---|
 | npm/TS | `node_modules`, `.next/cache`, `.turbo` | `dist/` |
 | Rust | `target` | `cp target/release/x dist/` |
@@ -80,7 +92,7 @@ created locally as the mount point.
 `examples/` holds C, Go, Rust and Java projects; the Rust and Java ones run
 their `build.sh` (`acola buildhost ./build.sh`). `tests/smoke.sh HOST` runs
 the checks: write-back, exit code, stdout isolation, namespace isolation,
-read-only mode, scratch dirs and incremental builds, Go build, Ctrl-C and
+read-only mode, output dirs and incremental builds, Go build, Ctrl-C and
 connection-drop cleanup.
 
 ## Limits
@@ -88,7 +100,7 @@ connection-drop cleanup.
 - Latency: every lookup and read is an SFTP round trip on first access. The
   mount caches attributes and lookups for 10 minutes, which is safe because
   the tree does not change during a build. Fine on a LAN, slow over a WAN.
-- SFTP v3 timestamps have one-second resolution, and outputs on scratch get the
+- SFTP v3 timestamps have one-second resolution, and outputs in output dirs get the
   build host's clock while sources get the local clock: keep clocks in sync.
 - The build runs as uid 0 inside the user namespace (mapped to your user);
   npm and a few tools warn about root. The namespace bind-mounts a copy of
@@ -97,7 +109,7 @@ connection-drop cleanup.
 - macOS file names are case-insensitive, Linux tools are not.
 - Absolute symlinks in the tree point at the build host's filesystem.
 - "Not copied" means not written to the host's disk by acola: contents pass
-  through its page cache, and scratch dirs and tool caches (`~/.m2`,
+  through its page cache, and output dirs and tool caches (`~/.m2`,
   `~/.cargo`, Go's build cache) keep derived files there.
 - sshfs's own stdin/stdout are the only SFTP channel; `scp`/`rsync` from the
   build to your machine are not available.

@@ -34,8 +34,8 @@ end when the build ends.
 
 ### Requirement: Work directories survive the builder
 A launched builder's agent home SHALL live in a volume per host entry when the launcher allows
-one, so that a new builder keeps the tree's scratch, metadata cache, kept outputs and installed
-environments.
+one, so that a new builder keeps the tree's output directories, metadata cache, kept outputs and
+installed environments.
 
 #### Scenario: Incremental build after a restart
 - **WHEN** a builder is removed and a new one is started for the next build of the same tree

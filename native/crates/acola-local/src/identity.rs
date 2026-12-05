@@ -13,16 +13,19 @@ use std::path::{Path, PathBuf};
 use crate::platform;
 use acola_proto::{hex, unhex};
 
-/// Files that mark a tree root.
-pub const MARKERS: [&str; 2] = [".acola.toml", ".acola-scratch"];
+/// The file that marks a tree root: the project config. A directory of that name (`~/.acola`)
+/// does not.
+const MARKER: &str = ".acola";
 
-/// The root of the tree `cwd` belongs to: the nearest ancestor with a marker file, else the top
+/// The root of the tree `cwd` belongs to: the nearest ancestor with [`MARKER`], else the top
 /// of the git work tree, else `cwd` itself.
 pub fn tree_root(cwd: &Path) -> PathBuf {
-    let has = |dir: &Path, name: &str| fs::symlink_metadata(dir.join(name)).is_ok();
     cwd.ancestors()
-        .find(|a| MARKERS.iter().any(|m| has(a, m)))
-        .or_else(|| cwd.ancestors().find(|a| has(a, ".git")))
+        .find(|a| fs::metadata(a.join(MARKER)).is_ok_and(|m| m.is_file()))
+        .or_else(|| {
+            cwd.ancestors()
+                .find(|a| fs::symlink_metadata(a.join(".git")).is_ok())
+        })
         .unwrap_or(cwd)
         .to_path_buf()
 }

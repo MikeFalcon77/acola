@@ -1490,12 +1490,14 @@ fn tree_root_rule() {
     fs::create_dir_all(p.join("repo/src/lib/deep")).unwrap();
     fs::create_dir(p.join("repo/.git")).unwrap();
     assert_eq!(tree_root(&p.join("repo/src/lib")), p.join("repo"));
-    write(&p.join("repo/src/.acola.toml"), "");
+    write(&p.join("repo/src/.acola"), "");
     assert_eq!(tree_root(&p.join("repo/src/lib/deep")), p.join("repo/src"));
     fs::create_dir(p.join("plain")).unwrap();
     assert_eq!(tree_root(&p.join("plain")), p.join("plain"));
-    write(&p.join("plain/.acola-scratch"), "target\n");
-    assert_eq!(tree_root(&p.join("plain")), p.join("plain"));
+    // A home's `.acola` directory is no marker.
+    fs::create_dir_all(p.join("home/.acola")).unwrap();
+    fs::create_dir(p.join("home/proj")).unwrap();
+    assert_eq!(tree_root(&p.join("home/proj")), p.join("home/proj"));
 }
 
 #[test]

@@ -182,7 +182,7 @@ side; and tool daemons that may miss changes (D3).
 
 - `acola [OPTIONS] HOST -- CMD…` runs CMD on HOST, in every mode.
 - `acola [OPTIONS] CMD…`: when the second argument is not `--` and a default host is configured
-  (`host` in the tree's `.acola.toml` or in `~/.config/acola/config.toml`), all arguments are the
+  (`host` in the tree's `.acola` or in `~/.config/acola/config.toml`), all arguments are the
   command. Without a default host, the first argument is the host, as in the prototype's
   `acola HOST CMD`. `-H HOST` overrides the default.
 - acola's options end at the first argument that is not one of them, so in

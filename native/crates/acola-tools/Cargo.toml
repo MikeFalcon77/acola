@@ -1,6 +1,6 @@
 [package]
 name = "acola-tools"
-description = "Tool presets and the .acola.toml model"
+description = "Tool presets and the .acola model"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
