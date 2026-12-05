@@ -46,7 +46,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | curl (v8.23.0) | configure, make | — | — | 23.4 s | 31.5 s (+35%) | 750.0 s (+3105%) | ✅ 24.4 s (+4%) | ✅ 76.0 s (+225%) |
 | Protocol Buffers (v36.2) | CMake | — | — | 56.0 s | 78.6 s (+40%) | 1044.0 s (+1764%) | ✅ 56.9 s (+2%) | ✅ 72.0 s (+29%) |
 | Nushell (v0.117.0) | Cargo | warm download | — | 183.4 s | 185.5 s (+1%) | … | ✅ 184.2 s (+0%) | 404.0 s (+120%) |
-| Prometheus (v3.16.0) | `go build` | warm download | — | 52.0 s | 55.3 s (+6%) | … | ✅ 54.5 s (+5%) | … |
+| Prometheus (v3.16.0) | `go build` | warm download | — | 52.0 s | 55.3 s (+6%) | … | ✅ 54.5 s (+5%) | 296.0 s (+469%) |
 | pydantic-core (v2.41.5) | maturin wheel | warm download | — | 104.8 s | 115.7 s (+10%) | … | … | … |
 | TypeScript (v6.0.3) | npm, hereby | warm download | — | 21.7 s | 19.7 s (-9%) | … | … | … |
 | TypeScript (v6.0.3) | Bun, hereby | cold | — | 15.4 s | 16.6 s (+8%) | … | … | … |
