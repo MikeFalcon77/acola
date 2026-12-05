@@ -68,11 +68,34 @@ impl Handle {
     /// Drops the jobs queued in `class` that no frame has been cut from yet.
     pub fn discard(&self, class: Class) {
         self.0.lock().out.discard(class);
+        self.0.cv.notify_all();
     }
 
     /// Bytes queued in `class` and not cut into frames yet.
     pub fn queued(&self, class: Class) -> usize {
         self.0.lock().out.queued(class)
+    }
+
+    /// Waits until fewer than `limit` bytes are queued in `class`, the lane stops, or `timeout`
+    /// passes; true when fewer than `limit` are queued. The writer wakes it as it cuts frames.
+    pub fn wait_below(&self, class: Class, limit: usize, timeout: Duration) -> bool {
+        let end = Instant::now() + timeout;
+        let mut s = self.0.lock();
+        loop {
+            if s.out.queued(class) < limit {
+                return true;
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if s.stopped || left.is_zero() {
+                return false;
+            }
+            s = self
+                .0
+                .cv
+                .wait_timeout(s, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
     }
 
     /// The lane has stopped: the peer closed it, or it failed.
@@ -229,6 +252,8 @@ fn write_loop<W: Write>(shared: &Shared, writer: &mut W) -> Result<()> {
             };
         }
         drop(s);
+        // Frames were cut: wake who waits for a class to drain.
+        shared.cv.notify_all();
         writer.write_all(&buf)?;
         writer.flush()?;
     }
@@ -238,7 +263,7 @@ fn write_loop<W: Write>(shared: &Shared, writer: &mut W) -> Result<()> {
 mod tests {
     use super::*;
     use crate::codec;
-    use crate::sched::DataOut;
+    use crate::sched::{DataOut, WDataOut};
     use acola_proto::{GetAttr, LocalMsg, Message, NodeRef, RemoteMsg};
     use std::sync::mpsc;
 
@@ -305,6 +330,52 @@ mod tests {
             wire < 13 * 30_000 / 10,
             "compressed: {wire} bytes on the wire"
         );
+    }
+
+    /// 4 MiB of WDATA that does not compress, so the window holds back as many bytes as it says.
+    fn upload() -> Job {
+        Job::wdata(WDataOut {
+            content: 1,
+            offset: 0,
+            bytes: crate::bench::random(4 << 20, 7),
+        })
+    }
+
+    #[test]
+    fn wait_below_wakes_when_the_class_drains() {
+        let (r1, w1) = std::io::pipe().unwrap();
+        let (r2, w2) = std::io::pipe().unwrap();
+        let remote = Link::start(cfg(false), r1, w2, |_, _, _| Ok(())).unwrap();
+        let local = Link::start(cfg(true), r2, w1, |_, ty, body| {
+            RemoteMsg::decode(ty, body)?;
+            Ok(())
+        })
+        .unwrap();
+        let h = remote.handle();
+        h.send(upload());
+        assert!(h.wait_below(Class::U4, 1 << 20, Duration::from_secs(10)));
+        assert!(h.queued(Class::U4) < 1 << 20);
+        assert!(h.wait_below(Class::U4, 1, Duration::from_secs(10)));
+        h.close();
+        remote.join().unwrap();
+        local.join().unwrap();
+    }
+
+    #[test]
+    fn wait_below_times_out_while_nobody_reads() {
+        let (r, w) = std::io::pipe().unwrap();
+        let (peer, w2) = std::io::pipe().unwrap();
+        let link = Link::start(cfg(false), r, w2, |_, _, _| Ok(())).unwrap();
+        let h = link.handle();
+        h.send(upload());
+        assert!(!h.wait_below(Class::U4, 1 << 20, Duration::from_millis(200)));
+        // The lane stops with its input: the wait ends then, not at its timeout.
+        drop(w);
+        let start = Instant::now();
+        assert!(!h.wait_below(Class::U4, 1 << 20, Duration::from_secs(30)));
+        assert!(start.elapsed() < Duration::from_secs(10));
+        drop(peer);
+        let _ = link.join();
     }
 
     /// Waits up to 10 s for the lane to stop.
