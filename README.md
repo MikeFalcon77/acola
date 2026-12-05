@@ -48,16 +48,6 @@ More in [docs/usage.md](docs/usage.md#output-directories).
 
 ## Status
 
-acola is written in Rust with its own wire protocol. Milestone M1, native acola over ssh with files
-fetched on demand, is done: the wire format, the link, the local tree server, the remote file
-system and the command with its output are built, the smoke suite passes, and over a WAN link
-acola is faster than the prototype on every corpus row compared (task 5.9). Next is M2: the
-metadata cache and kept outputs, for warm and incremental builds. How to build, install and use
-it is in [docs/usage.md](docs/usage.md). The first release, a prerelease, is
-[v2026.12.0-rc0](https://github.com/soylent-io/acola/releases/tag/v2026.12.0-rc0): Linux x86-64
-(.deb, .rpm, .tar.gz) and macOS (.zip, with the Linux agent). The benchmarks and the
-correctness run below were measured on earlier commits, all contained in it.
-
 - **Design** ([DESIGN.md](docs/DESIGN.md)): how acola works as built: the agent's FUSE file system,
   the native protocol, and how results are copied back.
 - **Specs and plan** ([openspec/](openspec/)): the design decisions, specs and tasks of each
