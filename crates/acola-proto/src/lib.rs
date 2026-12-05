@@ -56,6 +56,14 @@ pub const NAME_MAX: usize = 255;
 pub mod rename_flags {
     pub const NOREPLACE: u32 = 1;
     pub const EXCHANGE: u32 = 2;
+    /// Every flag this protocol defines.
+    pub const KNOWN: u32 = NOREPLACE | EXCHANGE;
+
+    /// The bits of `flags` this protocol does not define, from a newer peer: a rename with any
+    /// of them is refused with EINVAL, as `renameat2` refuses flags it does not know.
+    pub const fn unknown(flags: u32) -> u32 {
+        flags & !KNOWN
+    }
 }
 
 /// A time on the wire (nanoseconds since the epoch, D3) as a `SystemTime`.

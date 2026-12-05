@@ -72,7 +72,7 @@ pub fn rename_at(
     new: &[u8],
     flags: u32,
 ) -> io::Result<()> {
-    if flags & !(rename_flags::NOREPLACE | rename_flags::EXCHANGE) != 0 {
+    if rename_flags::unknown(flags) != 0 {
         return Err(err(libc::EINVAL));
     }
     let (old, new) = (c_name(old)?, c_name(new)?);
