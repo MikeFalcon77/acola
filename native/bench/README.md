@@ -11,7 +11,8 @@ How the corpus in [corpus.toml](corpus.toml) is built, queued, re-run and record
 - Download caches are warm: registries, Go modules, Maven's repository, npm and NuGet caches,
   Gradle's downloaded jars and wrapper. `warm` fills them once, untimed.
 - Build caches are empty: `clean` clears Go's build cache, Gradle's compiled caches (with the
-  daemon stopped), and any target or object directory outside `$obj`.
+  daemon stopped), and any target or object directory outside `$obj`. Build servers are
+  stopped: Gradle's daemon, and .NET's MSBuild nodes and compiler server.
 - Bun's cache is emptied too, since its rows measure Bun's install.
 - The one exception to clean builds is an incremental build after an edit (native-protocol
   tasks 6.7 and 10.3, persistent-mode task 5.2).
