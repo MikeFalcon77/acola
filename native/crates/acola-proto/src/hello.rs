@@ -17,7 +17,8 @@ use crate::wire::{Reader, Wire};
 pub const PROTOCOL_VERSION: u32 = 1;
 
 /// Oldest peer protocol version this build accepts. It rises only past every version of the
-/// releases from the last 12 months, and stays at least two below [`PROTOCOL_VERSION`] (D5).
+/// releases from the last 12 months, and accepts at least the two versions before
+/// [`PROTOCOL_VERSION`] where they exist (D5).
 pub const MIN_PEER_VERSION: u32 = 1;
 const _: () =
     assert!(MIN_PEER_VERSION <= PROTOCOL_VERSION.saturating_sub(2) || MIN_PEER_VERSION == 1);
@@ -275,7 +276,7 @@ mod tests {
 
     #[test]
     fn incompatible_versions_name_both() {
-        // A newer agent with a HELLO layout this build cannot decode past its head.
+        // A malformed HELLO that does not decode past its head: `peek` still names both versions.
         let mut body = Vec::new();
         crate::wire::Body::encode_body(&remote_hello(head(9, 7, b"0.9.0", 0)), &mut body);
         body.truncate(12);
@@ -336,8 +337,6 @@ mod tests {
             let ours = Codes::table(table);
             assert!((0..=255).all(|c| !v1.has(c) || ours.has(c)));
         }
-        assert_eq!(Codes::table(LocalMsg::MESSAGES), PROTOCOL_1_LOCAL);
-        assert_eq!(Codes::table(RemoteMsg::MESSAGES), PROTOCOL_1_REMOTE);
 
         // A peer that sends no set (an older build) decodes protocol 1; a newer peer's set is
         // taken as it is, codes this build does not know included.

@@ -159,8 +159,8 @@ protocol! {
             value: u64,
         }
 
-        /// What a peer offers; the first field of both HELLOs, so a peer reads it even when the
-        /// rest of the HELLO has another layout.
+        /// What a peer offers; the first field of both HELLOs. Its layout never changes, so
+        /// `HelloHead::peek` reads it alone.
         HelloHead<'a> {
             /// Protocol version spoken.
             version: u32,
