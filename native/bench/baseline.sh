@@ -101,6 +101,10 @@ for n in "${names[@]}"; do
 		echo "$n ${commit:-$(field "$n" sha256)}"
 		continue
 	fi
+	# .acola-scratch: a remote build keeps these paths on the build host's disk. Written before
+	# the warm-up and again after the clean, which removes it.
+	scratch=$(field "$n" scratch)
+	if [ -n "$scratch" ]; then printf '%s\n' $scratch >"$src/.acola-scratch"; fi
 	warm=$(field "$n" warm)
 	if [ -n "$warm" ] && [ ! -e "$src.warm" ]; then
 		run "$warm" >"$log.warm" 2>&1 || {
@@ -115,9 +119,6 @@ for n in "${names[@]}"; do
 		echo "$n - clean"
 		continue
 	}
-	# .acola-scratch: a remote build keeps these paths on the build host's disk. Written after the
-	# clean, which removes it.
-	scratch=$(field "$n" scratch)
 	if [ -n "$scratch" ]; then printf '%s\n' $scratch >"$src/.acola-scratch"; fi
 	start=$EPOCHREALTIME
 	run "$(field "$n" build)" >"$log.build" 2>&1
