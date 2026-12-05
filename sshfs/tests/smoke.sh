@@ -15,7 +15,11 @@ check() { # check NAME CONDITION...
 		fails=$((fails + 1))
 	fi
 }
-run() { (cd "$ex/$1" && shift && timeout -9 120 "$rb" "$@"); }
+# timeout's KILL option: -s KILL (GNU, uutils) or -9 (some BSD builds). Split on purpose.
+# shellcheck disable=SC2086
+{ tkill='-s KILL' && timeout $tkill 1 true; } 2>/dev/null || tkill=-9
+# shellcheck disable=SC2086
+run() { (cd "$ex/$1" && shift && timeout $tkill 120 "$rb" "$@"); }
 
 "$rb" --install "$host" || exit 1
 rm -rf "$ex/hello-c/hello" "$ex/scratch-c/bin" "$ex/scratch-c/obj" "$ex/hello-go/bin"
