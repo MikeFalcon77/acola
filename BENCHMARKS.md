@@ -43,7 +43,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | Project | Build | Build cache | Mac | Local | LAN reverse sshfs | WAN reverse sshfs | LAN acola PoC | WAN acola PoC |
 |---|---|---|---|---|---|---|---|---|
 | acola PoC (`native/`) | `cargo build --release` | warm download | 96.8 s | 33.2 s | 34.1 s (+3%) | 54.0 s (+63%) | ✅ 33.3 s (+0%) | ✅ 38.0 s (+14%) |
-| curl (v8.23.0) | configure, make | — | — | 23.4 s | 31.5 s (+35%) | 750.0 s (+3105%) | ✅ 24.4 s (+4%) | … |
+| curl (v8.23.0) | configure, make | — | — | 23.4 s | 31.5 s (+35%) | 750.0 s (+3105%) | ✅ 24.4 s (+4%) | ✅ 76.0 s (+225%) |
 | Protocol Buffers (v36.2) | CMake | — | — | 56.0 s | 78.6 s (+40%) | … | … | … |
 | Nushell (v0.117.0) | Cargo | warm download | — | 183.4 s | 185.5 s (+1%) | … | … | … |
 | Prometheus (v3.16.0) | `go build` | warm download | — | 52.0 s | 55.3 s (+6%) | … | … | … |
