@@ -3,11 +3,17 @@
 ### Requirement: Build runs remotely against the local tree
 `acola HOST -- CMD` SHALL run CMD on the Linux build host HOST, in the current local directory
 as its working tree, over ssh to HOST or over a direct connection (tree-transport), without
-copying the tree to the build host's disk. acola SHALL exit with CMD's exit code.
+copying the tree to the build host's disk. acola SHALL exit with CMD's exit code. CMD SHALL
+start under the client's umask, so new files get the modes a local run would give them.
 
 #### Scenario: Output appears locally
 - **WHEN** `acola HOST -- make` builds `hello` from `hello.c`
 - **THEN** `hello` is in the local tree when acola exits, and acola exits 0
+
+#### Scenario: Client's umask
+- **WHEN** acola runs with umask 022 and the build host's login umask is 002, and CMD creates a
+  file with mode 0666
+- **THEN** the file is 0644 on the build host and in the local tree
 
 #### Scenario: Failing command
 - **WHEN** CMD exits with code 7

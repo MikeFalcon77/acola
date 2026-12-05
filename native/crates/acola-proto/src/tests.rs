@@ -202,3 +202,27 @@ fn fuzz_body_on_random_streams() {
         fuzz::decode_stream(&input);
     }
 }
+
+#[test]
+fn run_carries_the_umask_when_set() {
+    let run = |umask| {
+        LocalMsg::Run(Run {
+            argv: vec![b"make"],
+            cwd: NodeRef(1),
+            env: vec![],
+            umask,
+        })
+    };
+    let body = |m: &LocalMsg| {
+        let mut b = Vec::new();
+        m.encode_body(&mut b);
+        b
+    };
+    let (old, new) = (run(None), run(Some(0o022)));
+    // Without it, RUN is protocol 1's body; with it, tag 1 follows.
+    assert_eq!(body(&old), [1, 4, b'm', b'a', b'k', b'e', 1, 0]);
+    assert_eq!(body(&new), [&body(&old)[..], &[1, 1, 0o022]].concat());
+    for m in [old, new] {
+        assert_eq!(LocalMsg::decode(m.ty(), &body(&m)), Ok(m));
+    }
+}

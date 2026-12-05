@@ -25,12 +25,11 @@ Device nodes are out of scope. Within each section the more serious issue comes 
 | L4 | Device nodes (block, char) | out of scope; they need CAP_MKNOD and fail in the baseline too | 5 |
 | L5 | pjdfstest's uid-switching and chown tests (5,289) | N/A: acola's namespace maps uid 0 only | — |
 | L6 | Directory mtimes on the client are the apply time (explicit `touch` on dirs and symlinks does come back) | expected | — |
-| L7 | umask 002 on the build host vs 022 on the Mac (0664 vs 0644) | build host environment | — |
 
 ## Fixed
 
-In a70f836, confirmed by the re-run on main 3bcc827; the old numbers are those of this file's
-first version (38b3655).
+In a70f836, confirmed by the re-run on main 3bcc827, unless a row names another commit; the old
+numbers are those of this file's first version (38b3655), or of the list above for later fixes.
 
 | Was | Issue | Fix | § |
 |---|---|---|---|
@@ -43,6 +42,7 @@ first version (38b3655).
 | L2 | ctime was unchanged by rename, link and unlink | They set the object's ctime | 7 |
 | L4 | Set-id bits on the Mac, in a directory whose group isn't the user's: setgid dropped for a new file, chmod failed whole for an existing one | Setgid is dropped in both cases, as Linux does | 9 |
 | L5 | atime was reported as the mtime; utimensat's atime was dropped | An atime the build sets is kept and reported | 6 |
+| L7 | Files came back with the build host's umask (002 there, 0664) instead of the client's (022 on the Mac, 0644) | In f7897d3: the build runs under the client's umask, sent in RUN. From the Mac to the build host (umask 002): a new file and directory are 0644 and 0755 under umask 022, 0664 and 0775 under 002, 0600 and 0700 under 077; the Mac write-back scenario differs in modes only for the set-id file of L4 | — |
 
 ## What passed
 

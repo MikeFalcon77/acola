@@ -692,6 +692,7 @@ pub fn drive<R: Read + Send + 'static, W: Write + Send + 'static>(
             argv: argv.iter().map(|a| a.as_bytes()).collect(),
             cwd: NodeRef(1),
             env: vec![],
+            umask: None,
         })));
         let stats = match wait(&rx, &link, "the end of a phase", secs + 30.0)? {
             LocalEvent::Exit(s) => s,

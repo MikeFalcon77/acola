@@ -243,6 +243,17 @@ fn sh_quote(s: &str) -> String {
 
 static PENDING: AtomicI32 = AtomicI32::new(0);
 
+/// The process's umask. Reading it sets it for a moment, so this runs while acola has one
+/// thread.
+fn umask() -> u32 {
+    // SAFETY: umask has no preconditions; the old value is put back at once.
+    let m = unsafe { libc::umask(0o022) };
+    // SAFETY: as above.
+    unsafe { libc::umask(m) };
+    #[allow(clippy::useless_conversion)] // mode_t is u16 on macOS
+    u32::from(m)
+}
+
 extern "C" fn on_signal(sig: libc::c_int) {
     PENDING.store(sig, Ordering::SeqCst);
 }
@@ -318,6 +329,7 @@ fn run_build(
     trace: Option<String>,
     read_only: bool,
 ) -> Result<u8, Box<dyn std::error::Error>> {
+    let umask = umask();
     let cwd = std::env::current_dir()?;
     let root = tree_root(&cwd);
     let rel = cwd.strip_prefix(&root)?.to_path_buf();
@@ -345,6 +357,7 @@ fn run_build(
         cwd: rel,
         argv: argv.to_vec(),
         env,
+        umask,
         trace,
     };
     let outcome = session::run(

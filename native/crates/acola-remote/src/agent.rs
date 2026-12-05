@@ -66,6 +66,7 @@ struct RunCmd {
     argv: Vec<OsString>,
     cwd: NodeRef,
     env: Vec<(OsString, OsString)>,
+    umask: Option<u32>,
 }
 
 #[derive(Default)]
@@ -200,6 +201,7 @@ fn frame(h: &Handle, s: &Shared, opts: &Options, ty: u8, body: &[u8]) -> Result<
                         )
                     })
                     .collect(),
+                umask: r.umask,
             });
         }
         LocalMsg::Signal(sig) => {
@@ -253,6 +255,7 @@ fn session(h: &Handle, s: &Arc<Shared>, opts: &Options) -> Result<()> {
         cwd,
         argv: platform::with_profile(run.argv, &opts.home),
         env: run.env,
+        umask: run.umask,
     };
     let mut build = platform::launch(&launch)?;
     let session = fuser::Session::from_fd(

@@ -231,7 +231,9 @@ protocol! {
             argv: Vec<&'a [u8]>,
             /// Working directory.
             cwd: NodeRef,
-            env: Vec<EnvVar<'a>>,
+            env: Vec<EnvVar<'a>>;
+            /// The client's umask, which the build runs under; absent: the agent's own.
+            1 => umask: u32,
         }
         Signal {
             signal: SigNum,
