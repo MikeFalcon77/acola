@@ -51,6 +51,25 @@ Planned for the native version. Each group is an OpenSpec change; its `proposal.
   `virtctl ssh` or `kubectl exec`, and direct sessions through forwarded ports.
 - **Observability**: `--stats` per build.
 
+**Tool integration** ([tool-integration](openspec/changes/tool-integration/proposal.md))
+
+- **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (C#, F#) and
+  Python projects build without changes; Meson, Zig, SwiftPM, sbt and Mix follow.
+- **A switch like `CC=distcc`**: with acola's shims on PATH, `ACOLA_HOST=buildhost cargo build`
+  builds remotely and plain `cargo build` locally.
+- **Presets** keep bulky outputs (`target/`, `node_modules/`) on the host and bring artifacts back.
+- **Checks and scans**: linters, type checkers and security scanners (golangci-lint, govulncheck,
+  clippy, tsc, ESLint, mypy, `dotnet format`, clang-tidy, Trivy, Semgrep) offload the same way,
+  with their output, exit codes and reports unchanged; git hooks and CI scripts keep working.
+- **Large trees**: the Linux kernel, FreeBSD's userland and kernel (on a FreeBSD host, or
+  cross-built from Linux), with out-of-tree output directories on the host.
+
+**Build environments** ([build-environments](openspec/changes/build-environments/proposal.md))
+
+- A project declares its base image, OS packages, toolchains and cross targets in `.acola`;
+  acola installs them on the host without root, as the agent's user, and reuses them.
+- Cross builds for Rust, Go, C/C++, the kernel and FreeBSD, with examples.
+
 **Persistent mode** ([persistent-mode](openspec/changes/persistent-mode/proposal.md))
 
 - A local daemon per user and long-lived remote sessions per tree: the mount, metadata, file
@@ -76,25 +95,6 @@ Planned for the native version. Each group is an OpenSpec change; its `proposal.
 - In persistent mode one client holds sessions on several servers, and the coordinator picks the
   one to use per build.
 - Running builds go on when the coordinator is down.
-
-**Tool integration** ([tool-integration](openspec/changes/tool-integration/proposal.md))
-
-- **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (C#, F#) and
-  Python projects build without changes; Meson, Zig, SwiftPM, sbt and Mix follow.
-- **A switch like `CC=distcc`**: with acola's shims on PATH, `ACOLA_HOST=buildhost cargo build`
-  builds remotely and plain `cargo build` locally.
-- **Presets** keep bulky outputs (`target/`, `node_modules/`) on the host and bring artifacts back.
-- **Checks and scans**: linters, type checkers and security scanners (golangci-lint, govulncheck,
-  clippy, tsc, ESLint, mypy, `dotnet format`, clang-tidy, Trivy, Semgrep) offload the same way,
-  with their output, exit codes and reports unchanged; git hooks and CI scripts keep working.
-- **Large trees**: the Linux kernel, FreeBSD's userland and kernel (on a FreeBSD host, or
-  cross-built from Linux), with out-of-tree output directories on the host.
-
-**Build environments** ([build-environments](openspec/changes/build-environments/proposal.md))
-
-- A project declares its base image, OS packages, toolchains and cross targets in `.acola`;
-  acola installs them on the host without root, as the agent's user, and reuses them.
-- Cross builds for Rust, Go, C/C++, the kernel and FreeBSD, with examples.
 
 **Container hosts** ([container-hosts](openspec/changes/container-hosts/proposal.md))
 
