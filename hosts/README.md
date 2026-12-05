@@ -95,6 +95,22 @@ uv python install <version> --default
 uv tool install maturin==<version>
 ```
 
+Cross builds for the client's OS and CPU (macOS from a Linux host) need only toolchain pieces,
+no acola support: the targets through rustup, Zig as the cross C compiler and linker (through uv,
+linked into `bin`), and `cargo-zigbuild` for Cargo. No macOS SDK is needed unless a crate links
+Apple frameworks.
+
+```sh
+rustup target add x86_64-apple-darwin aarch64-apple-darwin
+uv tool install ziglang
+ln -sf $E/uv/tools/ziglang/lib/python*/site-packages/ziglang/zig $E/bin/zig
+cargo install --locked cargo-zigbuild
+cargo zigbuild --release --target x86_64-apple-darwin
+GOOS=darwin GOARCH=amd64 go build     # Go needs nothing extra without cgo
+```
+
+acola's own binaries are built this way: [native/scripts/build.sh](../native/scripts/build.sh).
+
 Pin the versions a project asks for. On the builder VM, keep the corpus's versions, so the times
 stay comparable; a version change there is recorded in BENCHMARKS.md. Bun is its release binary:
 `curl -fsSL https://bun.sh/install | BUN_INSTALL=$E bash -s bun-v<version>`.

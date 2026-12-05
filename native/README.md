@@ -14,8 +14,17 @@ This is the native successor of the prototype in `../sshfs`. The protocol is in
 
 ## Install
 
-Build the client on this machine, and the agent for Linux x86-64 build hosts in a container
-(Docker or a compatible engine):
+acola builds itself: with an `acola` client on PATH and a Linux build host set up as in
+[hosts/README.md](../hosts/README.md) (rustup with the darwin targets, zig, cargo-zigbuild),
+both binaries are built on that host, the macOS one cross-built:
+
+```sh
+scripts/build.sh buildhost       # dist/acola-linux-x86_64, dist/acola-macos-x86_64
+scripts/build.sh buildhost macos-aarch64
+```
+
+Without a client yet, bootstrap with a local `cargo build --release` and the agent built in a
+container (Docker or a compatible engine), a static musl binary:
 
 ```sh
 cargo build --release
