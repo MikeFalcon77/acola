@@ -9,6 +9,14 @@ cd my-project
 acola buildhost -- make        # or cargo build, mvn package, npm run build, ./build.sh …
 ```
 
+## How it compares
+
+Distributed compilers (distcc, icecream, sccache-dist) send single compile steps; remote-execution
+systems (Bazel, Buildbarn, BuildBuddy) need the build declared in their terms; sync tools (mutagen,
+rsync) copy the tree to the host. acola runs the whole, unchanged build on the host's toolchain
+against the live local tree. The full comparison is in
+[openspec/reference/project/requirements.md](openspec/reference/project/requirements.md).
+
 ## Status
 
 - `sshfs/`: the working prototype (POSIX sh, `sftp-server` and `sshfs`). Its examples (C, Go,
@@ -158,14 +166,6 @@ LAN acola costs little more than a local disk.
   holds) are on disk.
 - A server keeps its clients apart (namespaces, cgroups and limits per client) and shares no
   tree data between them.
-
-## How it compares
-
-Distributed compilers (distcc, icecream, sccache-dist) send single compile steps; remote-execution
-systems (Bazel, Buildbarn, BuildBuddy) need the build declared in their terms; sync tools (mutagen,
-rsync) copy the tree to the host. acola runs the whole, unchanged build on the host's toolchain
-against the live local tree. The full comparison is in
-[openspec/reference/project/requirements.md](openspec/reference/project/requirements.md).
 
 ## Benchmarks
 
