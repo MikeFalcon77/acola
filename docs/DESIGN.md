@@ -84,8 +84,9 @@ The build sees your tree as it is on your machine, fetched lazily (D1, D10):
   lookups.
 - **Content on demand.** A file up to 256 KiB comes whole on its first read; a larger one in
   256 KiB chunks, with a sequential readahead window that doubles up to 32 chunks. Concurrent
-  reads of one file are coalesced into one request. Content lives in a RAM store with LRU
-  eviction; source content is never written to the host's disk.
+  reads of one file are coalesced into one request. A request is answered once all its
+  pieces have arrived, in whatever order. Content lives in a RAM store with LRU eviction; source
+  content is never written to the host's disk.
 - **Symlinks** travel with the attributes; hard links are two names with one file id.
 - **Requests answered later.** A request whose data has not arrived waits for it without holding
   up the others (replies are deferred, directory operations run in parallel).
@@ -183,7 +184,8 @@ once your tree has them all, unless a result cannot be applied (70) or the conne
 
 - Writes go to the session's staging directory, `~/.acola/work/<tree id>/staging/<session>/`
   (mode 0700, files created with `O_EXCL`, opened with `O_NOFOLLOW`); the first write to an
-  existing file copies it there. `write` and `close` never wait on the network.
+  existing file copies it there, and goes on once every byte of the file has arrived. `write`
+  and `close` never wait on the network.
 - Every change goes into an ordered journal: CREATE, MKDIR, SYMLINK, LINK, UNLINK, RMDIR, RENAME,
   SETATTR. A file is journaled 100 ms after its last close with CLOSE_WRITE, which refers to its
   staged content. So write-then-rename journals CREATE, RENAME, CLOSE_WRITE, then SETATTR with

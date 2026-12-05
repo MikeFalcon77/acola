@@ -121,6 +121,9 @@ replaces the transport and the filesystem (`sftp-server` and `sshfs`).
   LOOKUP comes back if a measurement shows that wait.
 - A file up to 256 KiB moves whole on its first read. Larger files move in 256 KiB chunks, with
   a sequential readahead window that doubles up to the pacing window (D8).
+- A reply carries one DATA per chunk; the piece that reaches the file's end carries eof, and a
+  READ past the end gets one empty piece with eof. The agent takes a reply as complete when
+  every piece of it has arrived, whatever their order, not at the piece with eof.
 - Symlink targets travel with the attributes.
 
 ### D2. Start without prepopulation
@@ -770,7 +773,18 @@ Scheduling:
   session's files go with the next one or with the tree's expiry (D24). A file is journaled
   100 ms after its last close: CLOSE_WRITE leaves then, not at the close, so write-then-rename
   journals CREATE, RENAME, CLOSE_WRITE and then SETATTR with the build's mtime, and sends the
-  content once. A write during the file's upload goes to a copy.
+  content once. A write during the file's upload goes to a copy. A copy is complete when the
+  bytes received add up to the size the piece with eof gives, and the staged file is cut to that
+  size. A piece at another version than the ones before it starts the count again if it is at
+  offset 0, as from a client that restarts a whole READ when the file changes under it (none
+  does yet); at another offset it fails the copy with EIO, and a later open copies again.
+  - [v] Fixed 2026-12-06: the agent completed a copy at the piece with eof and a chunk reply at
+    eof or its last chunk, so pieces arriving after it were dropped (see D7's fix 2026-12-06):
+    the staged copy kept zeros in their place, and a reader of those chunks asked for them
+    again. Test: a copy-up and a four-chunk read answered tail first complete once, with every
+    piece and no second READ; a copy restarted from offset 0 at a newer, shorter version keeps
+    exactly its bytes, and one with pieces of two versions fails with EIO and is asked again
+    (`acola-remote` tests).
   - [v] Fixed 2026-12-05: staging files were unlinked at creation, so each staged file held a
     descriptor until the session ended. After about 1,000 written files, past the agent's soft
     `RLIMIT_NOFILE` of 1024, every create failed with EMFILE: `git checkout .` of Jellyfin could

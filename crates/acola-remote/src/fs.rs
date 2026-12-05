@@ -211,16 +211,62 @@ impl Node {
 /// What a request in flight is for.
 enum Pending {
     Dir(Ino),
-    /// Chunks `[first, first + count)` of a file.
-    Chunks(Ino, u64, u64),
+    Chunks(Chunks),
     /// The whole file, into a staging file.
     Copy(Ino),
+}
+
+/// Chunks `[first, first + count)` of a file being read, or all of it with `whole`.
+#[derive(Clone, Copy)]
+struct Chunks {
+    ino: Ino,
+    first: u64,
+    count: u64,
+    whole: bool,
+    /// Pieces stored so far, one per chunk.
+    arrived: u64,
+    /// The file's chunks, once the piece with eof has said where it ends.
+    end: Option<u64>,
+}
+
+impl Chunks {
+    /// Every piece the reply carries has arrived. A reply has one piece per chunk from `first`
+    /// (from 0 when whole) to its range's end or the file's, whichever is first, in any order.
+    fn complete(&self) -> bool {
+        let expected = match (self.whole, self.end) {
+            (true, None) => return false,
+            (true, Some(end)) => end,
+            // A range past the end gets one empty piece, not at a chunk's start.
+            (false, end) => {
+                let last = (self.first + self.count).min(end.unwrap_or(u64::MAX));
+                last.saturating_sub(self.first)
+            }
+        };
+        self.arrived >= expected
+    }
 }
 
 /// A content copied up for writing: the staging file being filled.
 struct Copy {
     blob: Arc<Blob>,
     failed: Option<Errno>,
+    /// The version the pieces so far were read at.
+    version: Option<u64>,
+    /// Bytes written so far, and the file's size once the piece with eof has arrived.
+    received: u64,
+    size: Option<u64>,
+}
+
+impl Copy {
+    fn new(blob: Arc<Blob>) -> Copy {
+        Copy {
+            blob,
+            failed: None,
+            version: None,
+            received: 0,
+            size: None,
+        }
+    }
 }
 
 /// An upload in progress or waiting for its hash answer.
@@ -742,8 +788,9 @@ impl State {
 
     fn data(&mut self, up: &dyn Upstream, req: u64, d: &acola_proto::Data<'_>) {
         self.stats.data_bytes += d.bytes.len() as u64;
-        match self.pending.get(&req) {
-            Some(&Pending::Chunks(ino, first, count)) => {
+        match self.pending.get_mut(&req) {
+            Some(Pending::Chunks(p)) => {
+                let ino = p.ino;
                 let Some(n) = self.nodes.get_mut(&ino) else {
                     self.pending.remove(&req);
                     return;
@@ -753,29 +800,54 @@ impl State {
                     n.version = d.version;
                     n.ctime = d.version as i64;
                 }
+                let aligned = d.offset.is_multiple_of(CHUNK);
+                if aligned {
+                    p.arrived += 1;
+                }
                 if d.eof {
                     n.size = d.offset + d.bytes.len() as u64;
+                    p.end = Some(n.size.div_ceil(CHUNK));
                 }
+                // The pieces may come in any order: the reply ends when all of them are here,
+                // not at the one with eof.
+                let p = *p;
                 let c = d.offset / CHUNK;
-                let last = d.eof || c + 1 >= first + count;
-                if d.offset.is_multiple_of(CHUNK) {
+                if aligned {
                     self.store.insert((ino, c), d.version, d.bytes.into());
                     self.inflight.remove(&(ino, c));
                     self.wake_chunk(up, (ino, c));
                 }
-                if last {
+                if p.complete() {
                     self.pending.remove(&req);
                     // Chunks past the end, or not sent: their waiters retry and ask again.
-                    for c in first..first + count {
+                    for c in p.first..p.first + p.count {
                         if self.inflight.remove(&(ino, c)).is_some() {
                             self.wake_chunk(up, (ino, c));
                         }
                     }
                 }
             }
-            Some(&Pending::Copy(ino)) => {
-                if let Some(c) = self.copies.get_mut(&ino)
-                    && c.failed.is_none()
+            Some(&mut Pending::Copy(ino)) => {
+                let Some(c) = self.copies.get_mut(&ino) else {
+                    self.pending.remove(&req);
+                    return;
+                };
+                if c.version.is_some_and(|v| v != d.version) {
+                    if d.offset != 0 {
+                        // Pieces of two versions mixed: the copy would hold neither. Waiters
+                        // get EIO and a later open copies again.
+                        c.failed = Some(libc::EIO);
+                        self.pending.remove(&req);
+                        self.copied(up, ino, None);
+                        return;
+                    }
+                    // A client that streams a whole READ starts again from offset 0 at the
+                    // new version when the file changes while it reads; today's clients send
+                    // every piece at one version.
+                    (c.received, c.size) = (0, None);
+                }
+                c.version = Some(d.version);
+                if c.failed.is_none()
                     && let Err(e) = c
                         .blob
                         .file()
@@ -783,9 +855,22 @@ impl State {
                 {
                     c.failed = Some(io_errno(e));
                 }
+                c.received += d.bytes.len() as u64;
                 if d.eof {
+                    c.size = Some(d.offset + d.bytes.len() as u64);
+                }
+                // The pieces may come in any order: complete when every byte is here.
+                if let Some(size) = c.size
+                    && size == c.received
+                {
                     self.pending.remove(&req);
-                    self.copied(up, ino, Some(d.offset + d.bytes.len() as u64));
+                    // A restart may have left a longer file's bytes past the end.
+                    if c.failed.is_none()
+                        && let Err(e) = c.blob.file().and_then(|f| f.set_len(size))
+                    {
+                        c.failed = Some(io_errno(e));
+                    }
+                    self.copied(up, ino, Some(size));
                 }
             }
             _ => {}
@@ -804,7 +889,9 @@ impl State {
                     n.dir_error = None;
                 }
             }
-            Pending::Chunks(ino, first, count) => {
+            Pending::Chunks(Chunks {
+                ino, first, count, ..
+            }) => {
                 for c in first..first + count {
                     if let Some(e) = self.inflight.get_mut(&(ino, c)) {
                         *e = Some(errno);
@@ -1016,7 +1103,7 @@ impl State {
         }
         let req = self.new_req();
         self.pending.insert(req, Pending::Copy(ino));
-        self.copies.insert(ino, Copy { blob, failed: None });
+        self.copies.insert(ino, Copy::new(blob));
         self.stats.copy_requests += 1;
         self.stats.data_misses += 1;
         up.send(&RemoteMsg::Read(Read {
@@ -1091,8 +1178,8 @@ impl State {
                 self.copies.insert(
                     ino,
                     Copy {
-                        blob: c.blob,
                         failed: Some(failed.unwrap_or(libc::EIO)),
+                        ..Copy::new(c.blob)
                     },
                 );
                 for retry in self.copy_wait.remove(&ino).unwrap_or_default() {
@@ -1261,9 +1348,19 @@ impl State {
             for c in first..first + count {
                 self.inflight.insert((ino, c), None);
             }
-            self.pending.insert(req, Pending::Chunks(ino, first, count));
-            self.stats.read_requests += 1;
             let whole = size <= CHUNK;
+            self.pending.insert(
+                req,
+                Pending::Chunks(Chunks {
+                    ino,
+                    first,
+                    count,
+                    whole,
+                    arrived: 0,
+                    end: None,
+                }),
+            );
+            self.stats.read_requests += 1;
             up.send(&RemoteMsg::Read(Read {
                 req,
                 node: r,

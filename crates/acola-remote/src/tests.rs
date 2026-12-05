@@ -549,6 +549,146 @@ fn writing_an_existing_file_copies_it_up_first() {
     assert_eq!(t.fs.stats().upload_bytes, 6);
 }
 
+/// DATA answering `req` for `node` at version 1000.
+fn data(t: &T, req: u64, node: u64, offset: u64, eof: bool, bytes: &[u8]) {
+    t.fs.on_msg(&LocalMsg::Data(Data {
+        req: Some(req),
+        node: NodeRef(node),
+        version: 1_000,
+        offset,
+        eof,
+        raw: false,
+        bytes,
+    }));
+}
+
+/// A DATA piece: offset, eof and bytes.
+type Piece = (u64, bool, Vec<u8>);
+
+/// A file of three chunks and 10 bytes, a different byte in each piece, and its pieces as the
+/// local side sends them.
+fn four_pieces() -> (Vec<u8>, Vec<Piece>) {
+    let size = 3 * CHUNK + 10;
+    let content: Vec<u8> = (0..size).map(|i| (i / CHUNK) as u8 + 1).collect();
+    let pieces = content
+        .chunks(CHUNK as usize)
+        .enumerate()
+        .map(|(i, p)| {
+            let at = i as u64 * CHUNK;
+            (at, at + p.len() as u64 == size, p.to_vec())
+        })
+        .collect();
+    (content, pieces)
+}
+
+#[test]
+fn a_copy_up_completes_only_when_every_piece_arrived() {
+    let t = setup();
+    let (content, pieces) = four_pieces();
+    listed(&t, &[(b"f", 14, Kind::File, content.len() as u64)]);
+    let f = ino(&t, ROOT, "f");
+    let (done, rx) = answer();
+    t.fs.open(f, true, false, done);
+    let req = req_of(&t.up.take(), "READ");
+    // The tail, with eof, first: the copy is not complete yet.
+    for &i in &[3, 0, 2] {
+        let (at, eof, bytes) = &pieces[i];
+        data(&t, req, 14, *at, *eof, bytes);
+        pending(&rx);
+    }
+    let (at, eof, bytes) = &pieces[1];
+    data(&t, req, 14, *at, *eof, bytes);
+    let fh = now(&rx).unwrap();
+    let (done, rx) = answer();
+    t.fs.read(f, 0, 4 * CHUNK as u32, done);
+    assert!(now(&rx).unwrap() == content, "the copy has every piece");
+    assert!(t.up.take().is_empty());
+    t.fs.release(fh);
+}
+
+#[test]
+fn chunks_out_of_order_are_not_asked_again() {
+    let t = setup();
+    let (content, pieces) = four_pieces();
+    listed(&t, &[(b"f", 15, Kind::File, content.len() as u64)]);
+    let f = ino(&t, ROOT, "f");
+    let (done, rx) = answer();
+    t.fs.read(f, 0, 4 * CHUNK as u32, done);
+    let msgs = t.up.take();
+    let req = req_of(&msgs, "READ");
+    let RemoteMsg::Read(r) = RemoteMsg::decode(msgs[0].0, &msgs[0].1).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!((r.offset, r.length, r.whole), (0, 4 * CHUNK, false));
+    for &i in &[3, 0, 1, 2] {
+        let (at, eof, bytes) = &pieces[i];
+        data(&t, req, 15, *at, *eof, bytes);
+    }
+    assert!(now(&rx).unwrap() == content, "the reader gets every piece");
+    assert!(t.up.take().is_empty(), "nothing asked again");
+    assert_eq!(t.fs.stats().read_requests, 1);
+}
+
+#[test]
+fn a_copy_restarted_at_a_new_version_keeps_only_the_new_content() {
+    let t = setup();
+    listed(&t, &[(b"f", 16, Kind::File, 2 * CHUNK)]);
+    let f = ino(&t, ROOT, "f");
+    let (done, rx) = answer();
+    t.fs.open(f, true, false, done);
+    let req = req_of(&t.up.take(), "READ");
+    data(&t, req, 16, 0, false, &vec![1; CHUNK as usize]);
+    pending(&rx);
+    // The file changed while it was read: a client that streams the reply sends it again from
+    // offset 0 at the new version.
+    t.fs.on_msg(&LocalMsg::Data(Data {
+        req: Some(req),
+        node: NodeRef(16),
+        version: 2_000,
+        offset: 0,
+        eof: true,
+        raw: false,
+        bytes: b"new",
+    }));
+    let fh = now(&rx).unwrap();
+    let staged: Vec<_> = std::fs::read_dir(t.staging.dir())
+        .unwrap()
+        .map(|e| std::fs::read(e.unwrap().path()).unwrap())
+        .collect();
+    let sizes: Vec<usize> = staged.iter().map(Vec::len).collect();
+    assert!(staged == [b"new".to_vec()], "staged sizes {sizes:?}");
+    let (done, rx) = answer();
+    t.fs.read(f, 0, 4 * CHUNK as u32, done);
+    assert_eq!(now(&rx).unwrap(), b"new");
+    t.fs.release(fh);
+}
+
+#[test]
+fn a_copy_with_pieces_of_two_versions_fails_and_is_asked_again() {
+    let t = setup();
+    listed(&t, &[(b"f", 17, Kind::File, 2 * CHUNK)]);
+    let f = ino(&t, ROOT, "f");
+    let (done, rx) = answer();
+    t.fs.open(f, true, false, done);
+    let req = req_of(&t.up.take(), "READ");
+    data(&t, req, 17, 0, false, &vec![1; CHUNK as usize]);
+    t.fs.on_msg(&LocalMsg::Data(Data {
+        req: Some(req),
+        node: NodeRef(17),
+        version: 2_000,
+        offset: CHUNK,
+        eof: true,
+        raw: false,
+        bytes: &[2; 10],
+    }));
+    assert_eq!(now(&rx), Err(libc::EIO));
+    // A later open copies again.
+    let (done, rx) = answer();
+    t.fs.open(f, true, false, done);
+    req_of(&t.up.take(), "READ");
+    pending(&rx);
+}
+
 #[test]
 fn a_rewrite_during_the_upload_writes_to_a_copy() {
     let t = setup();
