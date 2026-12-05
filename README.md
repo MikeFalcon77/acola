@@ -57,7 +57,7 @@ More in [docs/usage.md](docs/usage.md#output-directories).
   fsstress and a write-back scenario through native acola, with the issues found ranked by their
   effect on builds: two open (no fallocate, no FIFOs or sockets in the tree) and those fixed
   since.
-- **Benchmarks** ([BENCHMARKS.md](tests/bench/BENCHMARKS.md)): clean builds of a corpus of projects on the
+- **Benchmarks** ([tests/bench/BENCHMARKS.md](tests/bench/BENCHMARKS.md)): clean builds of a corpus of projects on the
   builder, locally, through the prototype and through native acola, from a LAN and a WAN client.
   Over the LAN, builds that keep their outputs on the host take 0–12% longer than local and are
   faster than the prototype on every row; over the WAN, native acola is 1.4 to 14.5 times faster
@@ -116,7 +116,7 @@ build over a WAN link waits on the network as little as possible.
 ⏳ **Tool integration** ([tool-integration](openspec/changes/tool-integration/proposal.md))
 
 - ⏳ **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (C#, F#) and
-  Python projects build without changes (the corpus in [BENCHMARKS.md](tests/bench/BENCHMARKS.md)); Meson, Zig,
+  Python projects build without changes (the corpus in [tests/bench/BENCHMARKS.md](tests/bench/BENCHMARKS.md)); Meson, Zig,
   SwiftPM, sbt and Mix follow.
 - ⏳ **Presets** keep bulky outputs (`target/`, `node_modules/`) on the host and bring artifacts back.
 - ⏳ **Large trees**: the Linux kernel, FreeBSD's userland and kernel (on a FreeBSD host, or
