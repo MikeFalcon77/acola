@@ -29,6 +29,16 @@ built; the remote file system is in progress. The design, specs and tasks are in
 [openspec/](openspec/), and the order of work is in the
 [execution plan](openspec/reference/project/execution-plan.md).
 
+- **Benchmarks** ([BENCHMARKS.md](BENCHMARKS.md)): clean builds of a corpus of projects on the
+  builder, locally, through the prototype and through native acola, from a LAN and a WAN client.
+  Over the LAN, builds that keep their outputs on the host take 0–12% longer than local and are
+  faster than the prototype on every row; over the WAN, native acola is 1.4 to 14.5 times faster
+  than the prototype on the 8 rows run through both.
+- **File-system correctness** ([native/bench/FSX.md](native/bench/FSX.md)): pjdfstest, fsx,
+  fsstress and a write-back scenario through native acola, with the issues found ranked by their
+  effect on builds: three open (one not reproduced, no fallocate, no FIFOs or sockets in the tree)
+  and those fixed since.
+
 ## Features
 
 Planned for the native version. Each group is an OpenSpec change; its `proposal.md` says why,
@@ -160,16 +170,6 @@ LAN acola costs little more than a local disk.
   holds) are on disk.
 - A server keeps its clients apart (namespaces, cgroups and limits per client) and shares no
   tree data between them.
-
-## Benchmarks
-
-Measured build times on the builder: locally, through the prototype and through native acola,
-from a LAN and a WAN client: [BENCHMARKS.md](BENCHMARKS.md).
-
-## File-system correctness
-
-pjdfstest, fsx, fsstress and a write-back scenario through native acola, with the issues found
-ranked by their effect on builds and the ones fixed since: [native/bench/FSX.md](native/bench/FSX.md).
 
 ## Layout
 
