@@ -19,7 +19,6 @@ Device nodes are out of scope. Within each section the more serious issue comes 
 
 | # | Issue | Effect on builds | Minimal repro (build command) | Kind | Where | § |
 |---|---|---|---|---|---|---|
-| M5 | Intermittent: a file that existed before the session and is extended with a hole (`dd if=/dev/zero of=pre/victim bs=1 count=1 seek=3000000 conv=notrunc`, 12 bytes to 3 MB) is not applied: `not applied: pre/victim: content never arrived`, exit 70. Found by the harness on main 284f881, Linux client to itself: 3 of 8 write-back runs, always step 2 | The build fails with exit 70; nothing is lost silently | `run.sh ACOLA HOST TOOLS writeback`, a few times | acola bug, not yet analysed | the client applier waits for content the agent never sends (`acola-local/src/apply.rs` `finish`) | — |
 | L1 | No fallocate in any mode (EOPNOTSUPP) | glibc `posix_fallocate` and Go's linker fall back to writing; direct `fallocate(2)` callers fail; large outputs are slower | `fallocate -l 1M f` | gap, undocumented | no `fallocate` in `acola-remote/src/fuse.rs` | 8 |
 | L2 | mkfifo and Unix-socket bind in the tree return EPERM | Test suites or tools that put a FIFO or socket in the source tree fail; most use /tmp | `mkfifo p` gives `Operation not permitted` | gap, undocumented | `acola-remote/src/fuse.rs` `mknod` | 5 |
 
@@ -50,6 +49,7 @@ numbers are those of this file's first version (38b3655), or of the list above f
 | L4 | Set-id bits on the Mac, in a directory whose group isn't the user's: setgid dropped for a new file, chmod failed whole for an existing one | Setgid is dropped in both cases, as Linux does | 9 |
 | L5 | atime was reported as the mtime; utimensat's atime was dropped | An atime the build sets is kept and reported | 6 |
 | L7 | Files came back with the build host's umask (002 there, 0664) instead of the client's (022 on the Mac, 0644) | In f7897d3: the build runs under the client's umask, sent in RUN. From the Mac to the build host (umask 002): a new file and directory are 0644 and 0755 under umask 022, 0664 and 0775 under 002, 0600 and 0700 under 077; the Mac write-back scenario differs in modes only for the set-id file of L4 | — |
+| M5 | Intermittent: an output of 1 MiB or more written at the build's end (the write-back scenario's `dd … seek=3000000 conv=notrunc` on a pre-existing file) failed with `not applied: …: content never arrived`, exit 70; 3 of 8 write-back runs on main 284f881 | In 559c563: the agent sent EXIT while the file was being hashed, between its CLOSE_WRITE and its WDATA; it now waits for it. The write-back scenario passes 10 of 10 runs, and the full harness passes | — |
 
 ## What passed
 
