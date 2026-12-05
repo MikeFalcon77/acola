@@ -776,6 +776,17 @@ Scheduling:
     and an operation on a file the build removed before its content arrived has nothing to do.
     Test: SETATTR on a file deleted outside acola names its path; a chmod through the descriptor
     of a removed file is not a failure (`acola-local` tests).
+  - [v] Fixed 2026-12-06: a rewrite in place that found another file at the name when it opened
+    it, one saved there by the user, failed with ESTALE but set that file's mode to the mode of
+    the file it replaced; for a read-only file, it first made the user's file writable by name.
+    Now a read-only object is opened for reading, checked to be the object, and made writable
+    through that descriptor; on any failure it gets its mode back through a descriptor of it.
+    The opened file is checked once more, and a file found in its place keeps its mode. A file
+    its owner cannot read is still made writable by name after a check, so a short window
+    remains there. Tests: both names of a hard-linked file saved over just before it is opened,
+    and just after it was made writable, writable and read-only; a file with mode 000 rewritten
+    in place. Saving both names over before the rewrite arrived is a guard; it passed before
+    the fix (`acola-local` tests).
   - [v] Fixed 2026-12-06: a hard link of a file still waiting for content, renamed over a file
     here (`ln a b; mv b c`), was linked with no replace, so it failed with EEXIST (exit 70) and c
     kept its old content; then `rm c` left the old c, as only the first name was known to hold

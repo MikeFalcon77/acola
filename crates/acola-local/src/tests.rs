@@ -1897,6 +1897,111 @@ fn an_in_place_rewrite_of_a_changed_linked_file_is_refused() {
     assert_eq!(names(p), want);
 }
 
+/// Both names saved over after a read-only file was made writable, before it is opened: the
+/// user's files, read-only or not, keep their mode, and the object, still linked at d/c, gets
+/// its own back.
+#[test]
+fn a_file_replaced_after_it_was_made_writable_keeps_its_mode() {
+    for theirs in [0o400, 0o640] {
+        let t = TempDir::new();
+        let p = t.path();
+        fs::create_dir(p.join("d")).unwrap();
+        write(&p.join("a"), "old");
+        fs::hard_link(p.join("a"), p.join("b")).unwrap();
+        fs::hard_link(p.join("a"), p.join("d/c")).unwrap();
+        set_mode(&p.join("a"), 0o444);
+        let (tree, mut a) = applier(&t);
+        let f = node(&tree, tree.root(), "a");
+        a.journal(close(1, f, 1, 3));
+        let dir = p.to_path_buf();
+        a.on_writable = Some(Box::new(move || replace_both(&dir, theirs)));
+        a.data(1, 0, b"new");
+        assert_eq!(a.finish().len(), 1, "{:?}", a.failures());
+        for n in ["a", "b"] {
+            assert_eq!(fs::read(p.join(n)).unwrap(), b"mine", "{n}");
+            assert_eq!(mode_of(&p.join(n)), theirs, "{n}");
+        }
+        assert_eq!(fs::read(p.join("d/c")).unwrap(), b"old");
+        assert_eq!(mode_of(&p.join("d/c")), 0o444);
+    }
+}
+
+/// A hard-linked file its owner cannot even read is rewritten in place, and gets its mode back.
+#[test]
+fn an_unreadable_linked_file_is_rewritten_in_place() {
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("a"), "old");
+    fs::hard_link(p.join("a"), p.join("b")).unwrap();
+    set_mode(&p.join("a"), 0o000);
+    let (tree, mut a) = applier(&t);
+    let f = node(&tree, tree.root(), "a");
+    a.journal(close(1, f, 1, 3));
+    a.data(1, 0, b"new");
+    assert!(a.finish().is_empty(), "{:?}", a.failures());
+    assert_eq!(mode_of(&p.join("b")), 0o000);
+    set_mode(&p.join("b"), 0o600);
+    assert_eq!(fs::read(p.join("a")).unwrap(), b"new");
+}
+
+/// Saves "mine" with `mode` over both names, `a` and `b`, as new files renamed into place.
+fn replace_both(p: &Path, mode: u32) {
+    for n in ["a", "b"] {
+        let new = p.join(format!("{n}.new"));
+        write(&new, "mine");
+        set_mode(&new, mode);
+        fs::rename(&new, p.join(n)).unwrap();
+    }
+}
+
+/// The one failure of `a` is ESTALE, and the files now at `a` and `b` are the user's.
+fn replacements_left_alone(a: &mut Applier, p: &Path, mode: u32) {
+    let failures = a.finish().to_vec();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(failures[0].errno, ESTALE, "{failures:?}");
+    for n in ["a", "b"] {
+        assert_eq!(fs::read(p.join(n)).unwrap(), b"mine", "{n}");
+        assert_eq!(mode_of(&p.join(n)), mode, "{n}");
+    }
+    assert_eq!(names(p), ["a", "b"]);
+}
+
+/// A hard-linked file whose names were both saved over here before its rewrite arrived: the
+/// rewrite fails, and the files at the names keep their content and mode.
+#[test]
+fn a_rewrite_in_place_of_a_file_replaced_here_fails() {
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("a"), "old");
+    fs::hard_link(p.join("a"), p.join("b")).unwrap();
+    let (tree, mut a) = applier(&t);
+    let f = node(&tree, tree.root(), "a");
+    a.journal(close(1, f, 1, 3));
+    replace_both(p, 0o640);
+    a.data(1, 0, b"new");
+    replacements_left_alone(&mut a, p, 0o640);
+}
+
+/// The same, with the names saved over just before the file is opened to be rewritten: the
+/// file opened is the user's, writable or read-only, and its mode is left alone.
+#[test]
+fn a_file_replaced_while_it_is_opened_keeps_its_mode() {
+    for (ours, theirs) in [(0o600, 0o640), (0o444, 0o400)] {
+        let t = TempDir::new();
+        let p = t.path();
+        write(&p.join("a"), "old");
+        fs::hard_link(p.join("a"), p.join("b")).unwrap();
+        set_mode(&p.join("a"), ours);
+        let (tree, mut a) = applier(&t);
+        let f = node(&tree, tree.root(), "a");
+        a.journal(close(1, f, 1, 3));
+        let dir = p.to_path_buf();
+        a.on_open = Some(Box::new(move || replace_both(&dir, theirs)));
+        a.data(1, 0, b"new");
+        replacements_left_alone(&mut a, p, theirs);
+    }
+}
+
 #[test]
 fn a_rewrite_of_a_linked_file_reaches_the_name_written() {
     let t = TempDir::new();

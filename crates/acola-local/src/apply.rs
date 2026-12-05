@@ -345,6 +345,12 @@ pub struct Applier {
     /// Called before each piece of a file is hashed.
     #[cfg(test)]
     pub(crate) on_hash: Option<Box<dyn FnMut() + Send>>,
+    /// Called before a file is opened to be rewritten in place.
+    #[cfg(test)]
+    pub(crate) on_open: Option<Box<dyn Fn() + Send>>,
+    /// Called after a read-only file was made writable, before it is opened to be rewritten.
+    #[cfg(test)]
+    pub(crate) on_writable: Option<Box<dyn Fn() + Send>>,
 }
 
 impl Applier {
@@ -372,6 +378,10 @@ impl Applier {
             held_modes: HashMap::new(),
             #[cfg(test)]
             on_hash: None,
+            #[cfg(test)]
+            on_open: None,
+            #[cfg(test)]
+            on_writable: None,
         }
     }
 
@@ -1454,24 +1464,51 @@ impl Applier {
     fn write_in(&self, p: &Pending, up: Option<&Upload>, inode: NodeRef) -> Result<Stat, Fail> {
         let l = self.locate(inode)?;
         let path = || self.tree.display_in(l.parent, &l.name);
-        let open = || platform::open_write_at(l.dir.as_fd(), &l.name);
-        let mut f = match open() {
+        let (d, n) = (l.dir.as_fd(), &l.name);
+        let open = || platform::open_write_at(d, n);
+        // The name may hold another file by the time it is opened, the user's: its mode is left
+        // alone. Only this object is made writable, and it gets its mode back on any failure.
+        let mut made_writable = None;
+        let restore = |w: &Option<Writable>| match w {
+            Some(Writable::Fd(ro, mode)) => drop(ro.set_permissions(Permissions::from_mode(*mode))),
+            Some(Writable::Name(mode)) => {
+                if let Ok(ours) = self.tree.locate(inode) {
+                    drop(platform::set_mode_at(ours.dir.as_fd(), &ours.name, *mode));
+                }
+            }
+            None => {}
+        };
+        #[cfg(test)]
+        if let Some(f) = &self.on_open {
+            f();
+        }
+        let opened = match open() {
             // Read-only: writable for the moment, its mode set again below.
             Err(e) if e.raw_os_error() == Some(libc::EACCES) => {
-                let (d, n) = (l.dir.as_fd(), &l.name);
-                platform::set_mode_at(d, n, l.stat.mode | 0o200).and_then(|()| {
-                    open().inspect_err(|_| drop(platform::set_mode_at(d, n, l.stat.mode)))
+                self.make_writable(d, n, inode).and_then(|w| {
+                    made_writable = Some(w);
+                    #[cfg(test)]
+                    if let Some(f) = &self.on_writable {
+                        f();
+                    }
+                    open()
                 })
             }
             r => r,
-        }
-        .at(path)?;
-        let (mut truncated, mut changed) = (false, false);
-        let written = (|| {
+        };
+        let opened = opened.and_then(|f| {
             let st = platform::fstat(f.as_fd())?;
             if st.ino != inode.0 {
                 return Err(err(libc::ESTALE));
             }
+            Ok((f, st))
+        });
+        let (mut f, st) = opened.map_err(|e| {
+            restore(&made_writable);
+            fail_at(e, path())
+        })?;
+        let (mut truncated, mut changed) = (false, false);
+        let written = (|| {
             if self.changed_here(&st) {
                 changed = true;
                 return Err(err(libc::ESTALE));
@@ -1508,8 +1545,36 @@ impl Applier {
                 e
             }
         })?;
-        set_attrs(&f, p.truncate, Some(mode), p.atime, p.mtime).at(path)?;
+        set_attrs(&f, p.truncate, Some(mode), p.atime, p.mtime)
+            .inspect_err(|_| drop(f.set_permissions(Permissions::from_mode(mode))))
+            .at(path)?;
         platform::fstat(f.as_fd()).at(path)
+    }
+
+    /// Makes object `inode`, read-only at `name` in `dir`, writable for the owner, after checking
+    /// that the name holds it: through a descriptor, so a file saved over the name meanwhile is
+    /// not changed. One the owner cannot read either is changed by name, and that window stays.
+    fn make_writable(&self, dir: BorrowedFd, name: &[u8], inode: NodeRef) -> io::Result<Writable> {
+        let ours = |st: &Stat| {
+            if st.ino == inode.0 {
+                Ok(st.mode)
+            } else {
+                Err(err(libc::ESTALE))
+            }
+        };
+        match platform::open_read_at(dir, name) {
+            Ok(ro) => {
+                let mode = ours(&platform::fstat(ro.as_fd())?)?;
+                ro.set_permissions(Permissions::from_mode(mode | 0o200))?;
+                Ok(Writable::Fd(ro, mode))
+            }
+            Err(e) if e.raw_os_error() == Some(libc::EACCES) => {
+                let mode = ours(&platform::stat_at(dir, name)?)?;
+                platform::set_mode_at(dir, name, mode | 0o200)?;
+                Ok(Writable::Name(mode))
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Sets the temporary file's size, mode and times, then renames it into place. Returns the
@@ -1539,6 +1604,14 @@ impl Applier {
         let stat = platform::fstat(f.as_fd()).at(path)?;
         Ok((dir, stat))
     }
+}
+
+/// How a read-only file was made writable for a rewrite in place, with the mode to give back.
+enum Writable {
+    /// Through a descriptor of the object.
+    Fd(File, u32),
+    /// By name: the owner could not read it either.
+    Name(u32),
 }
 
 /// A name for a temporary file of content `content`, `.acola-<content id>-<12 hex>.tmp`.
