@@ -51,7 +51,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | TypeScript (v6.0.3) | npm, hereby | warm download | — | 21.7 s | 19.7 s (-9%) | … | ❓ 23.8 s (+10%) | 24.0 s (+11%) |
 | TypeScript (v6.0.3) | Bun, hereby | cold | — | 15.4 s | 16.6 s (+8%) | … | ✅ 15.6 s (+1%) | 22.0 s (+43%) |
 | **No local scratchdir** |  |  |  |  |  |  |  |  |
-| git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | … | ❌ failed³ | … |
+| git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | … | ❌ failed³ | ❌ failed⁴ |
 | Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download | — | 23.4 s | ❌ failed¹ | … | … | … |
 | JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | … | … | … |
 | Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 9.1–9.8 s | 39.8 s (+321%) | … | … | … |
@@ -78,3 +78,5 @@ builder's disk: `node_modules/` and `built/` for TypeScript.
 3. `ld` read `builtin/bundle.o` as corrupt ("corrupt string table index", "ELF section name out of
    range") right after the build wrote it, after 13.6 s; the client's copy of the file was intact.
    acola served the build an incomplete view of a file it had just written.
+4. After 640 s, the compiler could not open dependency files under `oss-fuzz/.depend/` ("Too many
+   open files"). Which side ran out of descriptors is not yet known.
