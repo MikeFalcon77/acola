@@ -171,7 +171,8 @@ not be applied, 255 when the connection was lost or EXIT carries a code outside 
 ## Results: copying back
 
 The build's writes complete on the host's disk and stream back while it runs; acola exits only
-once your tree has them all (D13).
+once your tree has them all, unless a result cannot be applied (70) or the connection is lost
+(255) (D13).
 
 ### On the build host
 
@@ -203,8 +204,9 @@ The applier (`acola-local`) applies the journal in order:
 
 - Content goes to a temporary file `.acola-<content id>-<random>.tmp` in the target directory.
   Once all of it has arrived, the mode and mtime are set and it is renamed into place (with
-  `RENAME_NOREPLACE`, `RENAME_EXCL` on macOS, for a new name), so a file is either complete or
-  absent. Listings and lookups leave the temporary files out.
+  `RENAME_NOREPLACE`, `RENAME_EXCL` on macOS, for a new name), so a new or replaced file is
+  either complete or absent (a file with other hard links is rewritten in place, below).
+  Listings and lookups leave the temporary files out.
 - A file still waiting for content does not hold up the journal: later renames, mode changes and
   times are recorded and applied when it lands. APPLIED reports progress back to the agent.
 - Times pass through unchanged in both directions, so git, make and other tools that compare

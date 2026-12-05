@@ -77,7 +77,9 @@ acola costs little more than a local disk.
   lookups of missing names itself.
 - ✅ **Parallel requests** (D9): a parallel build's requests are in flight together.
 - ✅ **Results in the background** (D13): writes complete on the host's disk, are sent back
-  while the build runs, and are applied atomically at the end.
+  while the build runs and applied as they arrive, each new or replaced file whole or absent (a
+  file with other hard links is rewritten in place). See [exit status](docs/usage.md#use) for
+  what acola returns.
 - ⏳ **Requests stay in the kernel** (D10, D28): long kernel cache timeouts for entries,
   attributes and negative lookups (done), invalidated on local change (M2), so a known file's
   system calls never reach acola.

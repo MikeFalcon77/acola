@@ -81,7 +81,8 @@ acola [--stats] [--trace-out FILE] [-R] [--ssh CMD | --connect CMD] [--agent PAT
   mount namespace sees it.
 - Files the build writes are kept on the host's disk and sent 100 ms after their last close; a
   file removed or replaced before then is never sent, and an output of 1 MiB or more that is
-  unchanged locally is not sent again. acola exits after the last of them.
+  unchanged locally is not sent again. acola exits after the last of them, unless a result
+  cannot be applied (70) or the connection is lost (255).
 
 ### Reaching the host
 
