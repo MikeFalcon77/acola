@@ -23,7 +23,7 @@ pub trait Message<'a>: Sized + Clone + PartialEq + std::fmt::Debug {
     /// Appends the body only, e.g. after [`put_header`] when the caller frames it itself.
     fn encode_body(&self, out: &mut Vec<u8>);
 
-    /// Decodes a body; bytes after the known fields are ignored (D5).
+    /// Decodes a body; tagged fields this build does not know are skipped (D5).
     fn decode(ty: u8, body: &'a [u8]) -> Result<Self>;
 
     /// Encodes the frame into `buf` and decodes it again: whether that gives `self` back.

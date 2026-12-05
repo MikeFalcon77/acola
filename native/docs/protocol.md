@@ -139,7 +139,7 @@ Class C0, body `LocalHello`.
 
 | Field | Encoding | Notes |
 |---|---|---|
-| `head` | [`HelloHead`](#hellohead) | Never moves: read before the rest (D5). |
+| `head` | [`HelloHead`](#hellohead) | Never moves (D5). |
 | `session_token` | [u8; 32] | Identifies the session to its lanes (D4). |
 | `tree_id` | [u8; 16] | Tree id (D24). |
 | `cache_key` | [u8; 32] | Per-tree key of the metadata cache and kept outputs (D11, D25); AES-128-GCM uses its first 16 bytes. |
@@ -387,7 +387,7 @@ Class U0, body `RemoteHello`.
 
 | Field | Encoding | Notes |
 |---|---|---|
-| `head` | [`HelloHead`](#hellohead) | Never moves: read before the rest (D5). |
+| `head` | [`HelloHead`](#hellohead) | Never moves (D5). |
 | `system` | bytes | `uname -s` (D23). |
 | `arch` | bytes | `uname -m`. |
 | `cpu` | u32 | CPU crypto features (`cpu` bits, D20). |

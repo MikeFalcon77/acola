@@ -75,6 +75,13 @@ fn newer_to_older() {
         c: Some(vec![b"x", b"yz"]),
     });
     let bytes = body(&full);
+    // A build from before tagged fields decoded the fixed fields and ignored the rest, as `Wire`
+    // does for a record without tagged fields.
+    let mut r = Reader::new(&bytes);
+    assert_eq!(
+        old::Thing::decode(&mut r),
+        Ok(old::Thing { a: 7, name: b"n" })
+    );
     assert_eq!(
         old::Msg::decode(0x01, &bytes),
         Ok(old::Msg::Thing(old::Thing { a: 7, name: b"n" }))

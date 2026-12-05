@@ -1,9 +1,9 @@
 //! Version and capability negotiation in HELLO (D5, tasks 2.3 and 2.5).
 //!
-//! Both HELLOs start with a [`HelloHead`], whose layout never changes. A peer decodes it before
-//! the rest, so a peer whose HELLO has a different layout still gets an error naming both
-//! versions. Peers within the support window always overlap; the session speaks the lower
-//! version.
+//! Both HELLOs start with a [`HelloHead`], whose layout never changes, and the rest of a HELLO
+//! only gains tagged fields, so every peer's HELLO decodes far enough to negotiate.
+//! [`HelloHead::peek`] reads the head alone. Peers within the support window always overlap; the
+//! session speaks the lower version.
 
 use std::fmt;
 
@@ -185,17 +185,18 @@ pub struct VersionMismatch {
 impl fmt::Display for VersionMismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // Within the support window this cannot happen, so one side is older than the other
-        // accepts.
-        let older = if self.remote.version < self.local.min_version {
-            "remote"
+        // accepts. Named by release: the agent's error reaches the user through the client, where
+        // "local" and "remote" would swap.
+        let (older, newer) = if self.remote.version < self.local.min_version {
+            (&self.remote, &self.local)
         } else {
-            "local"
+            (&self.local, &self.remote)
         };
         write!(
             f,
-            "incompatible protocol versions: local {}, remote {}; the {older} release is older \
-             than the other side supports: update it (the agent with acola --install HOST)",
-            self.local, self.remote
+            "incompatible protocol versions: local {}, remote {}; acola {} is older than acola {} \
+             supports: update it (the agent with acola --install HOST)",
+            self.local, self.remote, older.release, newer.release
         )
     }
 }
@@ -300,7 +301,7 @@ mod tests {
         for want in [
             format!("local acola {RELEASE} speaks protocol {PROTOCOL_VERSION}"),
             "remote acola 0.9.0 speaks protocol 9 (accepts 7-9)".into(),
-            "the local release is older than the other side supports".into(),
+            format!("acola {RELEASE} is older than acola 0.9.0 supports"),
         ] {
             assert!(text.contains(&want), "{text:?} lacks {want:?}");
         }
@@ -318,7 +319,10 @@ mod tests {
             text.contains("remote acola 0.2.0 speaks protocol 2"),
             "{text}"
         );
-        assert!(text.contains("the remote release is older"), "{text}");
+        assert!(
+            text.contains("acola 0.2.0 is older than acola 0.5.0"),
+            "{text}"
+        );
         assert!(text.contains("acola --install HOST"), "{text}");
     }
 

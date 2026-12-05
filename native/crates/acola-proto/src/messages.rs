@@ -198,7 +198,7 @@ protocol! {
 
         // ---- local → remote bodies ----
         LocalHello<'a> {
-            /// Never moves: read before the rest (D5).
+            /// Never moves (D5).
             head: HelloHead<'a>,
             /// Identifies the session to its lanes (D4).
             session_token: [u8; 32],
@@ -310,7 +310,7 @@ protocol! {
 
         // ---- remote → local bodies ----
         RemoteHello<'a> {
-            /// Never moves: read before the rest (D5).
+            /// Never moves (D5).
             head: HelloHead<'a>,
             /// `uname -s` (D23).
             system: &'a [u8],

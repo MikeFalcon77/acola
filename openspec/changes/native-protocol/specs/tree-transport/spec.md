@@ -186,11 +186,11 @@ both versions and the side to update.
   suggesting `acola --install` for the agent
 
 ### Requirement: Compatibility both ways
-acola and the agent SHALL work together in both directions, an older client with a newer agent
-and a newer client with an older agent, for every pair of releases within the support window:
-each release SHALL accept the protocol versions of every release from the 12 months before it,
-and at least the two protocol versions before its own. A side SHALL NOT send what the other side
-has not agreed to through the version or a capability, unless the other side skips it safely.
+acola and the agent SHALL work together both ways, an older client with a newer agent and a
+newer client with an older agent, for every pair of releases within the support window: each
+release SHALL accept the protocol versions of every release from the 12 months before it, and at
+least the two before its own. A side SHALL NOT send what the other side has not agreed to by
+version, capability or its list of decoded message codes, unless it skips it safely.
 
 #### Scenario: Older client, newer agent
 - **WHEN** the agent on the build host is of a newer release than acola, within the support
