@@ -213,6 +213,9 @@ The applier (`acola-local`) applies the journal in order:
   Listings and lookups leave the temporary files out.
 - A file still waiting for content does not hold up the journal: later renames, mode changes and
   times are recorded and applied when it lands. APPLIED reports progress back to the agent.
+- The applier runs on a thread of its own, in the order results arrive, so hashing a large output
+  or rewriting a file in place does not hold up the build's requests or its output. Only when
+  64 MiB of results wait for it does reading from the agent pause, requests included.
 - Times pass through unchanged in both directions, so git, make and other tools that compare
   them see the build's times.
 - A rewritten file with other hard links is written in place once all its content is there, so

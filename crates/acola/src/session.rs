@@ -27,6 +27,9 @@ use crate::queue::Bounded;
 
 /// The scheduler key that keeps pushed listings in order.
 const PUSH_KEY: u64 = u64::MAX;
+/// Results (content and journal operations) waiting for the applier thread before the lane's
+/// reader waits for it.
+const APPLY_QUEUE: usize = 64 << 20;
 /// Output bytes waiting for the output thread before the lane's reader waits for it (D21): the
 /// agent's own limit, so a stdout that blocks stops the build as a slow terminal would.
 const OUTPUT_QUEUE: usize = 1 << 20;
@@ -161,7 +164,6 @@ impl Transport for Out {
 }
 
 struct State {
-    applier: Applier,
     exit: Option<(End, Vec<(String, u64)>)>,
     /// Why the agent's frames were refused: the session ends as lost, even after EXIT.
     refused: Option<String>,
@@ -173,6 +175,41 @@ struct Shared {
     read_only: bool,
     /// The build's output, for the output thread, in the order it arrived.
     output: Bounded<(Stream, Vec<u8>)>,
+    /// The build's results, for the applier thread, in the order they arrived.
+    apply: Bounded<Work>,
+}
+
+/// A result for the applier thread.
+enum Work {
+    Op(Op),
+    Data {
+        content: u64,
+        offset: u64,
+        bytes: Vec<u8>,
+    },
+}
+
+/// The applier thread (D13): applies the results in the order they arrived, so journal
+/// operations keep their sequence, and reports progress as it goes. Hashing a large output or
+/// rewriting a file in place happens here, not on the lane's reader, so the build's requests
+/// and output are not held up behind it. Returns the applier once the queue is closed and
+/// empty.
+fn apply_results(q: &Bounded<Work>, mut applier: Applier, out: &Out) -> Applier {
+    let _guard = q.abandon_on_panic();
+    while let Some(w) = q.pop() {
+        match w {
+            Work::Op(op) => applier.journal(op),
+            Work::Data {
+                content,
+                offset,
+                bytes,
+            } => applier.data(content, offset, &bytes),
+        }
+        if applier.has_news() {
+            let _ = applier.report().send(out);
+        }
+    }
+    applier
 }
 
 /// Locks `m` even if a thread panicked while holding it: the session still ends, as lost, and
@@ -181,12 +218,13 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Closes the output queue when dropped.
-struct CloseOutput(Arc<Shared>);
+/// Closes the output and result queues when dropped, so their threads end.
+struct CloseQueues(Arc<Shared>);
 
-impl Drop for CloseOutput {
+impl Drop for CloseQueues {
     fn drop(&mut self) {
         self.0.output.close();
+        self.0.apply.close();
     }
 }
 
@@ -203,6 +241,7 @@ fn write_output(
     mut stdout: Box<dyn Write + Send>,
     mut stderr: Box<dyn Write + Send>,
 ) -> Option<String> {
+    let _guard = q.abandon_on_panic();
     let mut open = [true, true];
     let mut error = None;
     while let Some((stream, bytes)) = q.pop() {
@@ -252,13 +291,13 @@ pub fn run(
 ) -> Result<Outcome> {
     let shared = Arc::new(Shared {
         state: Mutex::new(State {
-            applier: Applier::new(p.tree.clone()),
             exit: None,
             refused: None,
         }),
         cv: Condvar::new(),
         read_only: p.read_only,
         output: Bounded::new(OUTPUT_QUEUE),
+        apply: Bounded::new(APPLY_QUEUE),
     });
     // Ends when the queue is closed and drained; `written` disconnects then.
     let (done, written) = channel::<()>();
@@ -270,8 +309,8 @@ pub fn run(
             drop(done);
             error
         })?;
-    // An early return below still ends the output thread.
-    let _close = CloseOutput(shared.clone());
+    // An early return below still ends the output and applier threads.
+    let _close = CloseQueues(shared.clone());
     let trace = p.trace.map(|f| {
         Arc::new(Trace {
             start: Instant::now(),
@@ -305,6 +344,10 @@ pub fn run(
         Arc::new(out.clone()),
         Pool::default_threads(),
     )?);
+    let (s, o, applier) = (shared.clone(), out.clone(), Applier::new(p.tree.clone()));
+    let applying = std::thread::Builder::new()
+        .name("acola-apply".into())
+        .spawn(move || apply_results(&s.apply, applier, &o))?;
 
     let mut session_token = [0u8; 32];
     acola_local::platform::random_bytes(&mut session_token)?;
@@ -391,7 +434,17 @@ pub fn run(
             .join()
             .unwrap_or_else(|_| Some("writing the build's output: the thread panicked".into()))
     };
-    let failures = lock(&shared.state).applier.finish().to_vec();
+    // Every result before EXIT is queued: it is applied before the session goes on.
+    shared.apply.close();
+    let mut applier = applying.join().ok();
+    let failures = match &mut applier {
+        Some(a) => a.finish().to_vec(),
+        None => vec![Failure {
+            seq: 0,
+            errno: libc::EIO as u32,
+            detail: "applying the results: the applier thread panicked".into(),
+        }],
+    };
     // Answers still queued (readahead the build never used) are of no use now: the pool stops
     // and they go.
     let pool = lock(&pool).take();
@@ -400,7 +453,9 @@ pub fn run(
         h.discard(c);
     }
     if !matches!(end, End::Lost(_)) {
-        let _ = lock(&shared.state).applier.report().send(&out);
+        if let Some(a) = &mut applier {
+            let _ = a.report().send(&out);
+        }
         out.send(&LocalMsg::Bye(Bye {}));
     }
     h.close();
@@ -479,20 +534,28 @@ fn frame(out: &Out, s: &Shared, pool: &Mutex<Option<Pool>>, ty: u8, body: &[u8])
         lock(&s.state).refused.get_or_insert(why.clone());
         return Err(Error::Peer(why));
     }
-    let mut g = lock(&s.state);
+    // Results go to the applier thread, a full queue waits as output does (no lock held);
+    // after the end (a closed queue) they are dropped. Every item counts its owned form as well
+    // as its bytes, so a burst of operations (rm -rf of a large tree) or of empty WDATA is
+    // bounded too.
     if let Some(op) = op {
-        g.applier.journal(op);
-        if g.applier.has_news() {
-            g.applier.report().send(out)?;
-        }
+        s.apply.push(Work::Op(op), size_of::<Work>() + body.len());
         return Ok(());
     }
     match msg {
         RemoteMsg::Hello(hello) => {
             acola_proto::hello::settle::<LocalMsg>(&hello.head, hello.decodes)?;
         }
-        RemoteMsg::WData(w) => g.applier.data(w.content, w.offset, w.bytes),
+        RemoteMsg::WData(w) => {
+            let data = Work::Data {
+                content: w.content,
+                offset: w.offset,
+                bytes: w.bytes.to_vec(),
+            };
+            s.apply.push(data, size_of::<Work>() + w.bytes.len());
+        }
         RemoteMsg::Exit(e) => {
+            let mut g = lock(&s.state);
             let stats = e
                 .stats
                 .iter()
@@ -1178,6 +1241,70 @@ mod tests {
         assert!(e.starts_with("writing the build's stdout: "), "{e}");
         assert_eq!(outcome.code(), 70);
         assert_eq!(stderr.bytes(), b"bd");
+    }
+
+    /// The applier hashes a 64 MiB file the build announced, to see whether it may keep it; a
+    /// READ sent after that CLOSE_WRITE is answered before the hash is done.
+    #[test]
+    fn a_read_is_answered_while_a_large_file_is_hashed() {
+        const SIZE: usize = 64 << 20;
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("sub")).unwrap();
+        std::fs::write(t.path().join("sub/big"), vec![7u8; SIZE]).unwrap();
+        let a = start(
+            params(t.path(), false),
+            Box::new(Sink::default()),
+            Box::new(Sink::default()),
+            || None,
+        );
+        let big = a.dirs[1].1[0];
+        // The build rewrote big; its hash is not big's, so the whole file is hashed to find out.
+        a.send(RemoteMsg::CloseWrite(CloseWrite {
+            seq: 1,
+            object: big,
+            content: 7,
+            size: SIZE as u64,
+            hash: Some([0; 32]),
+        }));
+        // On the wire before the READ, which would overtake it in the agent's queue.
+        while a.h.queued(Class::U3) > 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        a.send(RemoteMsg::Read(ReadReq {
+            req: 9,
+            node: big,
+            version: 0,
+            offset: 0,
+            length: 16,
+            whole: false,
+        }));
+        let mut seen = Vec::new();
+        while seen.len() < 2 {
+            let (ty, body) = a.rx.recv_timeout(Duration::from_secs(30)).unwrap();
+            match LocalMsg::decode(ty, &body).unwrap() {
+                LocalMsg::Data(d) if d.req == Some(9) => seen.push("DATA"),
+                LocalMsg::Applied(r) if !r.hashed.is_empty() => {
+                    assert!(!r.hashed[0].have);
+                    seen.push("APPLIED");
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(seen, ["DATA", "APPLIED"]);
+        // The content never comes: the file stays as it was, and that is a failure.
+        a.exit(Some(0), None, vec![]);
+        next(&a.rx, "BYE");
+        let outcome = a.end();
+        assert_eq!(outcome.code(), 70);
+        assert!(
+            outcome.failures[0].detail.contains("content never arrived"),
+            "{:?}",
+            outcome.failures
+        );
+        assert_eq!(
+            std::fs::metadata(t.path().join("sub/big")).unwrap().len(),
+            SIZE as u64
+        );
     }
 
     #[test]

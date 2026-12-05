@@ -728,6 +728,17 @@ Scheduling:
     group is not one of the user's, while `fchmod` drops the bit; both now drop it, as Linux does.
     Test: a new file's 2755 and an existing file's 6555 give 0755 and 4555 under /private/tmp
     (`acola-local` tests).
+- The client applies on a thread of its own, taking journal operations and WDATA in the order
+  they arrived (so operations keep their sequence), from a queue of at most 64 MiB of content
+  and operations; a full queue makes the lane's reader wait, holding no lock, and the build's
+  requests behind it wait too. EXIT is read after every result before it, and the client
+  applies all of them before it sends BYE. If the thread panics the queue is dropped, so the
+  reader does not wait forever.
+  - [v] Fixed 2026-12-06: the lane's reader applied each result itself under the session's
+    lock, so hashing a large output to see whether the client already had it, or rewriting a
+    hard-linked file in place, held up every request of the build and its output behind it.
+    Test: a READ sent after the CLOSE_WRITE of a 64 MiB file is answered before the hash is
+    done (`acola` tests).
 - A case collision is found when a create or rename meets EEXIST, or a rename's target exists:
   another entry of the directory with the same file id under another name. Only a volume that
   ignores case is checked (`_PC_CASE_SENSITIVE` on macOS); Linux file systems are taken to be

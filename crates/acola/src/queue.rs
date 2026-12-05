@@ -81,6 +81,22 @@ impl<T> Bounded<T> {
         g.used = 0;
         self.cv.notify_all();
     }
+
+    /// For the consumer's thread: abandons the queue if the thread panics, so a producer
+    /// waiting for room does not wait forever.
+    pub(crate) fn abandon_on_panic(&self) -> AbandonOnPanic<'_, T> {
+        AbandonOnPanic(self)
+    }
+}
+
+pub(crate) struct AbandonOnPanic<'a, T>(&'a Bounded<T>);
+
+impl<T> Drop for AbandonOnPanic<'_, T> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.abandon();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -147,6 +163,29 @@ mod tests {
         q.abandon();
         assert!(!pushed.recv_timeout(SOON).unwrap());
         assert_eq!(q.pop(), None);
+    }
+
+    #[test]
+    fn a_consumer_that_panics_lets_the_producer_go() {
+        let q = Arc::new(Bounded::new(10));
+        assert!(q.push(1, 10));
+        let pushed = push_later(&q, 2, 1);
+        assert!(
+            pushed.recv_timeout(BLOCKED).is_err(),
+            "pushed into a full queue"
+        );
+        let q2 = q.clone();
+        let consumer = std::thread::spawn(move || {
+            let _guard = q2.abandon_on_panic();
+            panic!("the consumer fails");
+        });
+        assert!(consumer.join().is_err());
+        assert!(!pushed.recv_timeout(SOON).unwrap());
+        assert_eq!(q.pop(), None);
+        // Dropped without a panic, the guard leaves the queue alone.
+        let q = Bounded::new(10);
+        drop(q.abandon_on_panic());
+        assert!(q.push(1, 1));
     }
 
     #[test]
