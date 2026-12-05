@@ -84,10 +84,11 @@ of your tree, served on demand from your machine over one connection.
 - ⏳ **Incremental builds**: a tree keeps its mount path and persistent output directories (done),
   an encrypted metadata cache and its kept outputs (M2) on the host between sessions, identified
   by a local id, not its path.
-- ⏳ **Transports**: ssh first, with your own ssh configuration and the cheapest cipher for your
-  machine; direct TLS sockets without ssh (keys added once on both sides); an explicit trusted mode
-  and a LAN profile (M5). Any way in: a custom ssh command and a connect command such as
-  `virtctl ssh` or `kubectl exec` (done), and direct sessions through forwarded ports (M5).
+- ✅ **ssh**: your own ssh configuration, the cheapest cipher for your machine and a reused
+  master connection; any way in through a custom ssh command or a connect command such as
+  `virtctl ssh` or `kubectl exec`.
+- 🗓️ **Direct sockets** (M5): TLS sockets without ssh (keys added once on both sides), an
+  explicit trusted mode, a LAN profile, and direct sessions through forwarded ports.
 - ✅ **Observability**: `--stats` per build.
 
 ⏳ **Tool integration** ([tool-integration](openspec/changes/tool-integration/proposal.md))
