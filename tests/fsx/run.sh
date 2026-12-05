@@ -4,7 +4,8 @@
 # TOOLS is the absolute path on HOST of the directory build-tools.sh made. SUITEs: pjdfstest, fsx,
 # fsstress, writeback (default: all). The agent must already be on HOST (`acola --install`).
 # Exits 1 on a regression against the expected results (FSX.md's open issues are expected),
-# 2 on a usage error.
+# 2 on a usage error or if the tools do not run on HOST (fsx and fsstress need libaio and liburing
+# if they were built with them: libaio1t64 liburing2 on Ubuntu).
 # Trees and logs go to FSX_OUT=DIR, or to a temp dir that is removed when every suite passes.
 # A suite's trees are removed, and forgotten on HOST, once it passes (fsstress's take gigabytes). FSX_OPS=N sets fsstress's operations per process (default 5000).
 # Needs perl locally and on HOST, prove and unshare on HOST.
@@ -67,8 +68,9 @@ same() {
 		perl "$here/lib/compare.pl" "$log/$1-build.m" "$log/$1-client.m"
 }
 # session NAME TREE SCRIPT [ARG...]: a build that must exit 0 and leave TREE as the build saw it.
+# On a failure TREE's .fsx/log goes to LOG/NAME-tree.
 session() {
-	n=$1 t=$2
+	n=$1 t=$2 f=$failed
 	shift 2
 	build "$t" "$n" "$@"
 	rc=$?
@@ -80,6 +82,7 @@ session() {
 	else
 		fail "$n: the client's tree differs from the build's"
 	fi
+	[ "$failed" -eq "$f" ] || cp -R "$out/$t/.fsx/log" "$log/$n-tree"
 }
 
 pjdfstest() {
@@ -148,6 +151,12 @@ writeback() {
 
 echo "acola: $("$acola" --version 2>&1)"
 echo "logs: $out"
+if ! ssh -n -o BatchMode=yes "$host" "cd '$tools' && ldd bin/fsx bin/fsstress pjdfstest/pjdfstest" >"$log/ldd" 2>&1 ||
+	grep -q 'not found' "$log/ldd"; then
+	cat "$log/ldd"
+	echo "run.sh: the tools in $tools do not run on $host" >&2
+	exit 2
+fi
 for s; do
 	case $s in
 	pjdfstest) pjdfstest ;;

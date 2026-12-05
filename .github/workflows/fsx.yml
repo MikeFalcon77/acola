@@ -53,7 +53,8 @@ jobs:
           # Ubuntu 24.04 blocks unprivileged user namespaces through AppArmor; the build needs them.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           sudo apt-get update -q
-          sudo apt-get install -y -q fuse3 openssh-server
+          # libaio and liburing: fsx and fsstress need them, and a cache hit skips the build's install.
+          sudo apt-get install -y -q fuse3 openssh-server libaio1t64 liburing2
           # sshd on localhost, with a key made for this job.
           install -d -m 700 ~/.ssh
           ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
