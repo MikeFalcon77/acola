@@ -1,0 +1,40 @@
+name: File-system test tools
+
+# Builds pjdfstest, fsx and fsstress (tests/fsx/build-tools.sh) for each architecture and keeps
+# them in the Actions cache, keyed by the script, for file-system test jobs to restore.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [tests/fsx/build-tools.sh, .github/workflows/fs-tools.yml]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    name: build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/fs-tools
+          key: fs-tools-${{ matrix.runner }}-${{ hashFiles('tests/fsx/build-tools.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q build-essential autoconf automake libtool-bin pkg-config \
+            xfslibs-dev uuid-dev libattr1-dev libacl1-dev libaio-dev liburing-dev libgdbm-dev libcap-dev
+          tests/fsx/build-tools.sh ~/fs-tools
+      - run: cat ~/fs-tools/VERSIONS && ~/fs-tools/bin/fsx 2>&1 | head -3 || true
