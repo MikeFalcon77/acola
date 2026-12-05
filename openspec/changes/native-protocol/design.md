@@ -487,11 +487,15 @@ Remote → local:
   read twice, one READ; a relative symlink in the tree and an absolute one resolve, a 0755 script
   runs; a marker string the build read is in no file under `~/.acola` outside scratch
   directories after the session.
-- [?] An 8 MiB read at ≥ 80% of the link rate (task 5.3): over the internet link above it took
-  9.9–28.5 s, against 3.4–5.5 s for `ssh HOST 'cat >/dev/null'` of the same file, with RTT samples
-  up to 1.1 s; `acola bench-link` misses its own rate gate on that link as well (0.37 against
-  ssh's 0.75 MB/s). The check over netem between the VMs waits for the builder VM to allow user
-  namespaces (D23), which takes root; the maintainer left it open (2026-12-04).
+- [v] An 8 MiB read at ≥ 80% of the link rate (task 5.3), on a scratch build VM with the client
+  and the agent joined by ssh over loopback, netem on port 22 (50 ms each way, 48 Mbit/s),
+  2026-12-05: the build's first read of an 8 MiB file took 1.73–1.94 s in 8 sessions, a re-read
+  6 ms. A bulk ssh transfer gets 5.4 MB/s on that link (24 MiB more took 4.7 s; 8 MiB through
+  `ssh HOST 'cat >/dev/null'` took 3.85 s with 1.9 s of ssh setup), so the read reaches 80–90% of
+  it, and 72–81% of netem's nominal 6.0 MB/s.
+- Over the internet link above it took 9.9–28.5 s, against 3.4–5.5 s for
+  `ssh HOST 'cat >/dev/null'` of the same file, with RTT samples up to 1.1 s; `acola bench-link`
+  misses its own rate gate on that link as well (0.37 against ssh's 0.75 MB/s).
 
 ### D11. Remote metadata cache
 
