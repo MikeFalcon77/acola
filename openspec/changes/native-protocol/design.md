@@ -284,7 +284,7 @@ background and in predicted order (D12).
 
 | Format | For | Against |
 |---|---|---|
-| Protocol Buffers (`prost`) | a schema file, field-number evolution, every language, well known | a tag per field; `String` and `Vec` per name and entry on decode, so a 4,096-entry DIR page costs thousands of allocations; a `protoc` or `prost-build` step; length-delimited nesting means the header of a DATA message cannot be written before its size is known without copying. Evolution is its real strength, and D5's capability rule covers acola's case |
+| Protocol Buffers (`prost`) | a schema file, field-number evolution, every language, well known | a tag per field; `String` and `Vec` per name and entry on decode, so a 4,096-entry DIR page costs thousands of allocations; a `protoc` or `prost-build` step; length-delimited nesting means the header of a DATA message cannot be written before its size is known without copying. Evolution is its real strength; D5's tagged fields, message-code lists and capabilities cover acola's case |
 | FlatBuffers, Cap'n Proto | zero-copy reads of whole messages; Cap'n Proto has RPC with promise pipelining | alignment and offset tables make small messages 1.5–2× larger, which counts at 6 MB/s (packed Cap'n Proto shrinks it, at a decode cost); builder-style Rust APIs; acola's lanes, priorities and pushes are its own, so their RPC layers go unused |
 | serde formats (`bincode`, `postcard`, `rkyv`) | no schema to write; compact (`postcard` uses varints) | the wire format is whatever the Rust types are, so a refactor changes the protocol silently; an allocation per owned field; Rust only |
 | MessagePack, CBOR | self-describing, easy to debug | field names or indices on the wire, larger and slower to decode, no schema checks |

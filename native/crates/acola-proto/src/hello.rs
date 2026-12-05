@@ -344,7 +344,10 @@ mod tests {
         let newer = Codes::of(&[0x01, 0x10, 0xfe]);
         let peer = Codes::peer(Some(newer.0), PROTOCOL_1_LOCAL);
         assert!(peer.has(0xfe) && peer.has(0x10) && !peer.has(0x18));
-        assert_eq!(decodes::<RemoteMsg>(), Some(PROTOCOL_1_REMOTE.0));
+        assert_eq!(
+            decodes::<RemoteMsg>(),
+            Some(Codes::table(RemoteMsg::MESSAGES).0)
+        );
     }
 
     #[test]

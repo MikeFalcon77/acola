@@ -82,6 +82,7 @@ fn newer_to_older() {
         old::Thing::decode(&mut r),
         Ok(old::Thing { a: 7, name: b"n" })
     );
+    // A build with tagged fields that knows none of these.
     assert_eq!(
         old::Msg::decode(0x01, &bytes),
         Ok(old::Msg::Thing(old::Thing { a: 7, name: b"n" }))
