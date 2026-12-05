@@ -48,7 +48,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | Nushell (v0.117.0) | Cargo | warm download | — | 183.4 s | ❌ failed¹ | … | … | … |
 | Prometheus (v3.16.0) | `go build` | warm download | — | 52.0 s | 55.3 s (+6%) | … | … | … |
 | pydantic-core (v2.41.5) | maturin wheel | warm download | — | 104.8 s | 115.7 s (+10%) | … | … | … |
-| TypeScript (v6.0.3) | npm, hereby | warm download | — | 21.7 s | 25.4 s (+17%) | … | … | … |
+| TypeScript (v6.0.3) | npm, hereby | warm download | — | 21.7 s | 19.7 s (-9%) | … | … | … |
 | TypeScript (v6.0.3) | Bun, hereby | cold | — | 15.4 s | … | … | … | … |
 | Mattermost webapp (v12.1.1) | npm | warm download | — | 115.3 s | … | … | … | … |
 | Mattermost webapp (v12.1.1) | Bun | cold | — | ❌ failed³ | … | … | … | … |
