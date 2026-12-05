@@ -93,6 +93,12 @@ acola [--stats] [--trace-out FILE] [-R] [--keep-setid] [--ssh CMD | --connect CM
   file removed or replaced before then is never sent, and an output of 1 MiB or more that is
   unchanged locally is not sent again. acola exits after the last of them, unless a result
   cannot be applied (70) or the connection is lost (255).
+- A file you change here while the build runs is kept. If the build then rewrites, truncates,
+  touches, removes or renames over it, acola leaves your file as it is, lists it and exits 70.
+  Content the build wrote for it goes beside it as `NAME.acola-build-ID`, also after a refused
+  removal; after a refused truncation or touch, the build's later changes to it, content included,
+  are skipped; a file it renamed over yours stays at its old name. A file saved as a new file
+  renamed over the old one, as some editors do, counts as changed.
 
 ### Reaching the host
 

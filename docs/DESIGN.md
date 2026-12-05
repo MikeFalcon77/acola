@@ -235,6 +235,15 @@ The applier (`acola-local`) applies the journal in order:
   which is in the tree the build writes.
 - A rewritten file with other hard links is written in place once all its content is there, so
   every name gets it.
+- A file changed here during the build is kept. The client remembers each file's mtime and size as
+  it first showed them to the agent, or as it left them itself after changing a file that had not
+  changed; showing an edited file again does not replace that, so the build's content for it is
+  refused even if the build read the edit. When the build rewrites, truncates, sets the times of,
+  removes or renames over a file that now differs, or one the agent was never shown, the operation
+  fails and acola exits 70: the file stays as it is. Content the build wrote for it goes beside it
+  as `<name>.acola-build-<content id>`, also after a refused removal; after a refused truncation or
+  time change the build's later changes to it, content included, are skipped. A file the build
+  renamed over it stays at its old name.
 - Results that cannot be applied are collected, not fatal on the spot: two names differing only
   in case on a case-insensitive volume, a path over the Mac's PATH_MAX, a name the local system
   rejects. They are listed by path at the end, and acola exits 70 even if the build succeeded.
