@@ -49,17 +49,17 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | Prometheus (v3.16.0) | `go build` | warm download | — | 52.0 s | 55.3 s (+6%) | … | … | … |
 | pydantic-core (v2.41.5) | maturin wheel | warm download | — | 104.8 s | 115.7 s (+10%) | … | … | … |
 | TypeScript (v6.0.3) | npm, hereby | warm download | — | 21.7 s | 19.7 s (-9%) | … | … | … |
-| TypeScript (v6.0.3) | Bun, hereby | cold | — | 15.4 s | … | … | … | … |
+| TypeScript (v6.0.3) | Bun, hereby | cold | — | 15.4 s | 16.6 s (+8%) | … | … | … |
 | **No local scratchdir** |  |  |  |  |  |  |  |  |
 | git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | … | … | … |
 | Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download | — | 23.4 s | ❌ failed² | … | … | … |
 | JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | … | … | … |
 | Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 9.1–9.8 s | 39.8 s (+321%) | … | … | … |
 | **Kernel/world** |  |  |  |  |  |  |  |  |
-| Linux (v7.3.7) | `defconfig` | — | — | 105.2 s | … | … | … | … |
+| Linux (v7.3.7) | `defconfig` | — | — | 105.2 s | 169.8 s (+61%) | … | … | … |
 | Linux (v7.3.7) | `allmodconfig` | — | — | 1299.5 s | … | … | … | … |
-| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | — | 354.6 s | … | … | … | … |
-| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | — | 96.6 s | … | … | … | … |
+| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | — | 354.6 s | ❌ failed³ | … | … | … |
+| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | — | 96.6 s | ❌ failed³ | … | … | … |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildworld` through `make.py`, objdir `obj-world` | — | — | 1419.5 s | … | … | … | … |
 
 `make.py` builds its own bmake in each objdir, so `buildworld` (in `obj-world`) and
@@ -73,3 +73,8 @@ builder's disk: `node_modules/` and `built/` for TypeScript.
    then read corrupt metadata; `target/` was on the mount, not in `.acola-scratch`.
 2. apache-rat found 4 unapproved files in `maven-settings`, probably `.fuse_hidden*` files that
    sshfs keeps for deleted files still open (the prototype mounts without `hard_remove`).
+3. `make.py`'s bmake bootstrap failed its own unit tests `cmd-interrupt` and `deptgt-interrupt`:
+   their SIGINT had no effect ("exit status 0" instead of 130). The prototype's agent starts the
+   build as a background job of a non-interactive `sh` (`sshfs/acola-agent`), which sets SIGINT
+   to ignored for it and everything it runs. Not a file system failure; `buildkernel` failed in
+   the same bootstrap.
