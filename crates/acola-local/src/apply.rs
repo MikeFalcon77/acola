@@ -224,6 +224,10 @@ type Name = (NodeRef, Box<[u8]>);
 
 const S_ISUID: u32 = 0o4000;
 const S_ISGID: u32 = 0o2000;
+/// The owner's read, write and search permission, which a directory keeps until the end of the
+/// session so the files on their way into it can be placed: the applier opens directories to
+/// read them, and creates and renames files in them.
+const HOLD: u32 = 0o700;
 
 /// CLOSE_WRITE's content: its id, size and journal sequence number.
 #[derive(Clone, Copy)]
@@ -331,6 +335,10 @@ pub struct Applier {
     stopped: Arc<AtomicBool>,
     /// Setuid and setgid in the build's modes are applied (`--keep-setid`).
     keep_setid: bool,
+    /// Directories given a mode without the owner's read, write or search permission: they keep
+    /// all three until [`Applier::finish`], so files still on the way can be placed in them. The mode and
+    /// the operation that set it.
+    held_modes: HashMap<NodeRef, (u32, u64)>,
     /// Called before each piece of a file is hashed.
     #[cfg(test)]
     pub(crate) on_hash: Option<Box<dyn FnMut() + Send>>,
@@ -358,6 +366,7 @@ impl Applier {
             hashed: Vec::new(),
             stopped: Arc::default(),
             keep_setid: false,
+            held_modes: HashMap::new(),
             #[cfg(test)]
             on_hash: None,
         }
@@ -502,8 +511,8 @@ impl Applier {
         &self.failures
     }
 
-    /// Ends the session: a file still waiting for its content is a failure; temporary files go.
-    /// Nothing is applied after it.
+    /// Ends the session: a file still waiting for its content is a failure; temporary files go;
+    /// directories get the modes held for them. Nothing is applied after it.
     pub fn finish(&mut self) -> &[Failure] {
         self.stopped.store(true, Ordering::Relaxed);
         let waiting: Vec<NodeRef> = self.pending.keys().copied().collect();
@@ -511,8 +520,40 @@ impl Applier {
             let detail = format!("{}: content never arrived", self.pending_path(obj));
             self.fail_pending(obj, Fail::Err(err(libc::EIO), detail));
         }
+        // Removing a temporary file needs its directory's write permission.
         self.discard_all();
+        self.release_modes();
         &self.failures
+    }
+
+    /// Sets the modes held for directories, deepest first: a parent that loses its search
+    /// permission would hide the directories below it.
+    fn release_modes(&mut self) {
+        let mut held: Vec<(usize, NodeRef, u32, u64)> = std::mem::take(&mut self.held_modes)
+            .into_iter()
+            .map(|(node, (mode, seq))| {
+                let depth = self.tree.display(node).matches('/').count();
+                (depth, node, mode, seq)
+            })
+            .collect();
+        held.sort_unstable_by_key(|h| std::cmp::Reverse(h.0));
+        for (_, node, mode, seq) in held {
+            let set = self.locate(node).and_then(|l| {
+                platform::set_mode_at(l.dir.as_fd(), &l.name, mode).at(|| self.tree.display(node))
+            });
+            self.report_fail(seq, set);
+        }
+    }
+
+    /// Directory `node` was given `mode | HOLD` for `mode`, by operation `seq`: a mode without
+    /// the owner's read, write or search permission is held until [`Applier::finish`]. A later
+    /// mode replaces a held one.
+    fn held_dir_mode(&mut self, node: NodeRef, mode: u32, seq: u64) {
+        if mode | HOLD == mode {
+            self.held_modes.remove(&node);
+        } else {
+            self.held_modes.insert(node, (mode, seq));
+        }
     }
 
     fn report_fail(&mut self, seq: u64, result: Step) {
@@ -642,8 +683,12 @@ impl Applier {
                 let mode = self.allowed(mode, Kind::Dir);
                 self.make(parent, &name, object, |d, n| {
                     platform::mkdir_at(d, n, 0o700)?;
-                    platform::set_mode_at(d, n, mode)
-                })
+                    platform::set_mode_at(d, n, mode | HOLD)
+                })?;
+                if let Some(Object::Local(node)) = self.objects.get(&object).copied() {
+                    self.held_dir_mode(node, mode, seq);
+                }
+                Ok(())
             }
             OpKind::Symlink {
                 parent,
@@ -673,7 +718,7 @@ impl Applier {
                 size,
                 atime,
                 mtime,
-            } => self.set_attr(object, mode, size, atime, mtime),
+            } => self.set_attr(seq, object, mode, size, atime, mtime),
             OpKind::CloseWrite {
                 object,
                 content,
@@ -851,8 +896,12 @@ impl Applier {
         }
     }
 
-    /// A name of `stat`'s object went from disk: with its last name, a rewrite in place goes too.
+    /// A name of `stat`'s object went from disk: with its last name, a rewrite in place goes too,
+    /// and so does a directory's held mode.
     fn unlinked(&mut self, stat: &Stat) {
+        if stat.kind == Kind::Dir {
+            self.held_modes.remove(&NodeRef(stat.ino));
+        }
         if stat.nlink <= 1
             && let Some(obj) = self.in_place.get(&NodeRef(stat.ino)).copied()
         {
@@ -982,6 +1031,7 @@ impl Applier {
 
     fn set_attr(
         &mut self,
+        seq: u64,
         object: NodeRef,
         mode: Option<u32>,
         size: Option<u64>,
@@ -997,7 +1047,8 @@ impl Applier {
         }
         let obj = self.local(object)?;
         let l = self.locate(obj)?;
-        let path = || self.tree.display(obj);
+        let tree = self.tree.clone();
+        let path = || tree.display(obj);
         if let Some(size) = size {
             platform::open_write_at(l.dir.as_fd(), &l.name)
                 .and_then(|f| f.set_len(size))
@@ -1013,7 +1064,12 @@ impl Applier {
             // A size changes the content: set-id bits it had go then.
             let had = if size.is_none() { l.stat.mode } else { 0 };
             let mode = self.kept(mode, l.stat.kind, had);
-            platform::set_mode_at(l.dir.as_fd(), &l.name, mode).at(path)?;
+            let is_dir = l.stat.kind == Kind::Dir;
+            let now = if is_dir { mode | HOLD } else { mode };
+            platform::set_mode_at(l.dir.as_fd(), &l.name, now).at(path)?;
+            if is_dir {
+                self.held_dir_mode(obj, mode, seq);
+            }
         }
         if atime.is_some() || mtime.is_some() {
             platform::set_times_at(l.dir.as_fd(), &l.name, atime, mtime).at(path)?;
@@ -1403,8 +1459,13 @@ fn set_attrs(
 }
 
 impl Drop for Applier {
+    /// Without [`Applier::finish`], after a panic: temporary files go and held directory modes
+    /// are set, unless the node table's lock was poisoned (a second panic here would abort).
     fn drop(&mut self) {
         self.discard_all();
+        if !self.tree.poisoned() {
+            self.release_modes();
+        }
     }
 }
 

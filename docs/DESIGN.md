@@ -220,6 +220,9 @@ The applier (`acola-local`) applies the journal in order:
   Listings and lookups leave the temporary files out.
 - A file still waiting for content does not hold up the journal: later renames, mode changes and
   times are recorded and applied when it lands. APPLIED reports progress back to the agent.
+- A directory the build gives a mode without the owner's read, write or search permission keeps
+  all three until the end of the run, so files still on their way into it can be placed; it gets
+  its mode then, also after a second Ctrl-C.
 - The applier runs on a thread of its own, in the order results arrive, so hashing a large output
   or rewriting a file in place does not hold up the build's requests or its output. Only when
   64 MiB of results wait for it does reading from the agent pause, requests included.
