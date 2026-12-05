@@ -111,21 +111,27 @@ for n in "${names[@]}"; do
 		echo "$n ${commit:-$(field "$n" sha256)}"
 		continue
 	fi
-	# .acola: a remote build keeps these paths on the build host's disk. Written before the warm-up
-	# and again after the clean, which removes it.
+	# The clean step, with a fresh $obj: the previous one is moved aside, to $obj.old.<time>.
+	clean=$(field "$n" clean)
+	clean="${clean:-true}"' && { [ ! -e "$obj" ] || mv "$obj" "$obj.old.$(date +%s)"; }'
+	# .acola: a remote build keeps these paths on the build host's disk. Written before the
+	# warm-up and again after each clean, which removes it.
 	output_dirs=$(field "$n" output_dirs)
-	config "$output_dirs"
 	warm=$(field "$n" warm)
 	if [ -n "$warm" ] && [ ! -e "$src.warm" ]; then
+		# Cleaned first too, so a failed earlier run leaves nothing behind for the warm-up.
+		run "$clean" >"$log.clean" 2>&1 || {
+			echo "$n - clean"
+			continue
+		}
+		config "$output_dirs"
 		run "$warm" >"$log.warm" 2>&1 || {
 			echo "$n - warm"
 			continue
 		}
 		touch "$src.warm"
 	fi
-	# A fresh $obj: the previous one is moved aside, to $obj.old.<time>.
-	clean=$(field "$n" clean)
-	run "${clean:-true}"' && { [ ! -e "$obj" ] || mv "$obj" "$obj.old.$(date +%s)"; }' >"$log.clean" 2>&1 || {
+	run "$clean" >"$log.clean" 2>&1 || {
 		echo "$n - clean"
 		continue
 	}
