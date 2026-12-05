@@ -552,8 +552,9 @@ impl Fs {
 
     /// Journals the files that are due (all written files with `all`), hashing those of
     /// [`HASH_MIN`] or more, then queues upload pieces while the upload class holds less than
-    /// `room` bytes. Called from one thread only.
-    pub fn upload_step(&self, all: bool, room: usize) {
+    /// `room` bytes. True when it stopped at a full class with pieces left to queue. Called from
+    /// one thread only.
+    pub fn upload_step(&self, all: bool, room: usize) -> bool {
         for due in self.take_due(all) {
             let hash = if due.size >= HASH_MIN {
                 due.blob.file().and_then(|f| hash_file(&f, due.size)).ok()
@@ -562,10 +563,13 @@ impl Fs {
             };
             self.close_write(due, hash);
         }
-        while self.up.queued(Class::U4) < room {
+        loop {
             let Some((content, blob, offset, len)) = self.next_piece() else {
-                break;
+                return false;
             };
+            if self.up.queued(Class::U4) >= room {
+                return true;
+            }
             let mut buf = vec![0; len];
             // A staged file that can't be read back (a bug or a failing disk): the piece goes
             // empty, so the client reports the content missing.
