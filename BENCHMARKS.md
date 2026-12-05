@@ -46,9 +46,10 @@ local scratchdir", which write their outputs into the tree, so every output cros
 
 ### LAN, no local scratchdir
 
-- git takes 18% longer than Local through acola PoC, against 77% through sshfs.
-- JUnit 5 and Jellyfin fail through acola PoC: footnotes 5 and 6 below, the agent running out of
-  file descriptors (fixed in 1a17134, re-runs queued).
+- git takes 18% longer than Local through acola PoC, against 77% through sshfs; JUnit 5 6%,
+  against 14%.
+- Jellyfin fails through acola PoC: footnote 6 below, the agent running out of file descriptors
+  (fixed in 1a17134, re-run queued).
 - Apache Maven fails the same license check through sshfs and acola PoC (footnote 1).
 
 ### WAN, local scratchdir
@@ -100,7 +101,7 @@ local scratchdir", which write their outputs into the tree, so every output cros
 | **No local scratchdir** |  |  |  |  |  |  |  |  |
 | git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | — | ✅ 14.6 s (+18%) | ❌ failed³ |
 | Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download | — | 23.4 s | ❌ failed¹ | — | ❌ failed¹ | ❌ failed⁴ |
-| JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | — | ❌ failed⁵ | ❌ failed⁵ |
+| JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | — | ✅ 130.4 s (+6%) | ❌ failed⁵ |
 | Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 9.1–9.8 s | 39.8 s (+321%) | — | ❌ failed⁶ | ❌ failed⁶ |
 | **Kernel/world** |  |  |  |  |  |  |  |  |
 | Linux (v7.3.7) | `defconfig` | — | — | 105.2 s | 169.8 s (+61%) | — | ✅ 118.2 s (+12%) | 630.0 s (+499%) |
@@ -134,8 +135,8 @@ builder's disk: `node_modules/` and `built/` for TypeScript.
    client could not write 6 of its outputs back into the Mac's tree ("not applied: ... Stale NFS
    file handle"), the error of footnote 3.
 5. Gradle could not create a generated Kotlin accessor under `plugins/common/build/` ("Too many
-   open files"): over the LAN after 65.0 s, and over the WAN already in the
-   warm-up (`gradlew --parallel assemble`, which fills the download cache).
+   open files"), already in the warm-up (`gradlew --parallel assemble`, which fills the download
+   cache).
 6. The clean step's `git checkout .` could not recreate 1,639 files ("Too many open files"), the
    same count over the LAN and the WAN.
 7. bmake stopped in the `libraries` stage of `buildworld` after 502.8 s. The next run overwrote
