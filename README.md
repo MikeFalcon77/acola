@@ -53,15 +53,15 @@ More in [docs/usage.md](docs/usage.md#output-directories).
 - **Specs and plan** ([openspec/](openspec/)): the design decisions, specs and tasks of each
   change, and the order of work across them in the
   [execution plan](openspec/reference/project/execution-plan.md).
+- **File-system correctness** ([tests/fsx/FSX.md](tests/fsx/FSX.md)): pjdfstest, fsx,
+  fsstress and a write-back scenario through native acola, with the issues found ranked by their
+  effect on builds: two open (no fallocate, no FIFOs or sockets in the tree) and those fixed
+  since.
 - **Benchmarks** ([BENCHMARKS.md](tests/bench/BENCHMARKS.md)): clean builds of a corpus of projects on the
   builder, locally, through the prototype and through native acola, from a LAN and a WAN client.
   Over the LAN, builds that keep their outputs on the host take 0–12% longer than local and are
   faster than the prototype on every row; over the WAN, native acola is 1.4 to 14.5 times faster
   than the prototype on the 8 rows run through both.
-- **File-system correctness** ([tests/fsx/FSX.md](tests/fsx/FSX.md)): pjdfstest, fsx,
-  fsstress and a write-back scenario through native acola, with the issues found ranked by their
-  effect on builds: two open (no fallocate, no FIFOs or sockets in the tree) and those fixed
-  since.
 
 ## Features
 
