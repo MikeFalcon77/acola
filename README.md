@@ -33,9 +33,10 @@ built; the remote file system is in progress. The design, specs and tasks are in
 
 Planned for the native version. Each group is an OpenSpec change; its `proposal.md` says why,
 `design.md` how, and `tasks.md` how far it is. The milestones are in the
-[execution plan](openspec/reference/project/execution-plan.md#milestones).
+[execution plan](openspec/reference/project/execution-plan.md#milestones). ✅ marks a
+group that is done, ⏳ one that is planned or in progress.
 
-**Native protocol** ([native-protocol](openspec/changes/native-protocol/proposal.md), M1–M6)
+⏳ **Native protocol** ([native-protocol](openspec/changes/native-protocol/proposal.md), M1–M6)
 
 - **Fast start**: the build starts right after the handshake; nothing is copied first.
 - **Commands as they are**: the command, stdout and stderr as separate streams, and Ctrl-C over
@@ -51,7 +52,7 @@ Planned for the native version. Each group is an OpenSpec change; its `proposal.
   `virtctl ssh` or `kubectl exec`, and direct sessions through forwarded ports.
 - **Observability**: `--stats` per build.
 
-**Tool integration** ([tool-integration](openspec/changes/tool-integration/proposal.md))
+⏳ **Tool integration** ([tool-integration](openspec/changes/tool-integration/proposal.md))
 
 - **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (C#, F#) and
   Python projects build without changes; Meson, Zig, SwiftPM, sbt and Mix follow.
@@ -64,20 +65,20 @@ Planned for the native version. Each group is an OpenSpec change; its `proposal.
 - **Large trees**: the Linux kernel, FreeBSD's userland and kernel (on a FreeBSD host, or
   cross-built from Linux), with out-of-tree output directories on the host.
 
-**Build environments** ([build-environments](openspec/changes/build-environments/proposal.md))
+⏳ **Build environments** ([build-environments](openspec/changes/build-environments/proposal.md))
 
 - A project declares its base image, OS packages, toolchains and cross targets in `.acola`;
   acola installs them on the host without root, as the agent's user, and reuses them.
 - Cross builds for Rust, Go, C/C++, the kernel and FreeBSD, with examples.
 
-**Persistent mode** ([persistent-mode](openspec/changes/persistent-mode/proposal.md))
+⏳ **Persistent mode** ([persistent-mode](openspec/changes/persistent-mode/proposal.md))
 
 - A local daemon per user and long-lived remote sessions per tree: the mount, metadata, file
   contents in RAM and tool daemons (Gradle) stay between builds, until an idle limit.
 - Changes are pushed on save; a barrier at each build's start makes sure the build sees them.
 - Several terminals build in one tree at once; one connection per host carries all sessions.
 
-**Server mode** ([server-mode](openspec/changes/server-mode/proposal.md))
+⏳ **Server mode** ([server-mode](openspec/changes/server-mode/proposal.md))
 
 - `acola-server` under the user's own account, without root, serving several clients of that
   user (laptop, desktop, CI runners) at once.
@@ -85,7 +86,7 @@ Planned for the native version. Each group is an OpenSpec change; its `proposal.
 - Prometheus `/metrics`, `/healthz` and `/readyz`; `acola-server check` names missing
   prerequisites.
 
-**Cluster mode** ([cluster-mode](openspec/changes/cluster-mode/proposal.md))
+⏳ **Cluster mode** ([cluster-mode](openspec/changes/cluster-mode/proposal.md))
 
 - A coordinator keeps the fleet's registry and picks a server per session: constraints, affinity
   to a warm session, load, site. It is never on the data path.
@@ -96,12 +97,12 @@ Planned for the native version. Each group is an OpenSpec change; its `proposal.
   one to use per build.
 - Running builds go on when the coordinator is down.
 
-**Container hosts** ([container-hosts](openspec/changes/container-hosts/proposal.md))
+⏳ **Container hosts** ([container-hosts](openspec/changes/container-hosts/proposal.md))
 
 - Builders on demand: a Docker or Podman container, or a Kubernetes pod, started from an image on
   the first build, reused while warm and removed when idle; work directories kept in volumes.
 
-**Windows client** ([windows-client](openspec/changes/windows-client/proposal.md))
+⏳ **Windows client** ([windows-client](openspec/changes/windows-client/proposal.md))
 
 - A native client on Windows 10/11 (x86-64 and arm64), trees on NTFS and ReFS, Windows' own
   OpenSSH; Linux build hosts.
