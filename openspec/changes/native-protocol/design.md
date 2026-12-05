@@ -806,8 +806,11 @@ Scheduling:
   the many-core host). The 2-CPU host's own Rust (1.75) is too old for the workspace (edition 2024). FreeBSD and macOS
   binaries later (task 11.3). One-off checks are standalone Cargo projects under
   `tests/checks/` (own `[workspace]`), built the same way by `tests/checks/build.sh NAME`.
-  `acola --install HOST` picks the binary by the host's `uname -sm` and copies it. An agent of
-  another release within the support window needs no install (D5).
+  `acola --install HOST` picks the binary by the host's `uname -sm` and copies it beside the
+  installed one, which it replaces only once the copy's `--version` succeeds. `acola-agent
+  --version` fails, as `acola --version` does, when the aws-lc-rs self-test fails; it used to
+  print an empty line and exit 0. An agent of another release within the support window needs
+  no install (D5).
 
 ### D15. Observability
 

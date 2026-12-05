@@ -80,10 +80,9 @@ fn agent(args: &[String]) -> ExitCode {
                     .map_err(Into::into),
                 Err(_) => return usage(),
             },
-            ["--version"] => {
-                println!("{}", version().unwrap_or_default());
-                Ok(())
-            }
+            ["--version"] => version()
+                .map(|line| println!("{line}"))
+                .ok_or_else(|| "crypto self-test failed (aws-lc-rs)".into()),
             ["session", ref flags @ ..] if flags.iter().all(|f| *f == "--read-only") => {
                 agent_session(!flags.is_empty())
             }
@@ -581,16 +580,22 @@ fn install(args: &[String]) -> ExitCode {
             }
         };
         let src = std::fs::File::open(&file)?;
-        let agent = sh_quote(reach.agent());
-        let remote = format!(
-            "mkdir -p \"$(dirname {agent})\" && cat > {agent}.new && chmod 755 {agent}.new && mv -f {agent}.new {agent} && {agent} --version"
-        );
-        reach.remote(&home, host, &remote, Some(src))
+        reach.remote(&home, host, &install_command(reach.agent()), Some(src))
     })();
     match r {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail("acola", e),
     }
+}
+
+/// The host's side of `--install`: the agent arrives on stdin as `AGENT.new`, and replaces the
+/// installed one only once it runs and passes its self-test, so a binary for the wrong system
+/// or a broken one leaves the old agent in place.
+fn install_command(agent: &str) -> String {
+    let agent = sh_quote(agent);
+    format!(
+        "mkdir -p \"$(dirname {agent})\" && cat > {agent}.new && chmod 755 {agent}.new && {agent}.new --version && mv -f {agent}.new {agent}"
+    )
 }
 
 /// `acola --forget [HOST]`: forgets the tree of the working directory, and its state on HOST.
@@ -740,9 +745,52 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Instant, agent_candidates, exit_or_kill};
+    use super::{Duration, Instant, agent_candidates, exit_or_kill, install_command};
     use std::path::{Path, PathBuf};
     use std::process::Command;
+
+    #[test]
+    fn install_tests_the_new_agent_before_it_replaces_the_old() {
+        let cmd = install_command(".acola/bin/acola-agent");
+        let steps: Vec<&str> = cmd.split(" && ").collect();
+        assert_eq!(
+            steps,
+            [
+                "mkdir -p \"$(dirname '.acola/bin/acola-agent')\"",
+                "cat > '.acola/bin/acola-agent'.new",
+                "chmod 755 '.acola/bin/acola-agent'.new",
+                "'.acola/bin/acola-agent'.new --version",
+                "mv -f '.acola/bin/acola-agent'.new '.acola/bin/acola-agent'",
+            ]
+        );
+
+        // Run by sh with a stand-in agent: one that fails its self-test keeps the old agent.
+        let home = tempfile::tempdir().unwrap();
+        let install = |script: &str| {
+            let mut child = Command::new("sh")
+                .arg("-c")
+                .arg(install_command("bin/acola-agent"))
+                .current_dir(home.path())
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            std::io::Write::write_all(&mut child.stdin.take().unwrap(), script.as_bytes()).unwrap();
+            child.wait().unwrap().success()
+        };
+        let agent = home.path().join("bin/acola-agent");
+        assert!(install("#!/bin/sh\necho old\n"));
+        assert!(!install("#!/bin/sh\nexit 1\n"));
+        assert_eq!(
+            std::fs::read_to_string(&agent).unwrap(),
+            "#!/bin/sh\necho old\n"
+        );
+        assert!(install("#!/bin/sh\necho new\n"));
+        assert_eq!(
+            std::fs::read_to_string(&agent).unwrap(),
+            "#!/bin/sh\necho new\n"
+        );
+    }
 
     #[test]
     fn exit_or_kill_waits_then_kills() {

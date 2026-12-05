@@ -47,6 +47,9 @@ asks the host for `uname -sm` and copies the Linux agent for its architecture (`
 target/release/acola --install buildhost
 ```
 
+The copy replaces the installed agent only after it has run `--version` on the host, which
+fails for a binary of the wrong system or a broken crypto build.
+
 The build host needs:
 
 - Linux with `/dev/fuse` usable by your user and unprivileged user namespaces (kernel 4.18 or
