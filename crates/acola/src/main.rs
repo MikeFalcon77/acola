@@ -1,3 +1,4 @@
+mod queue;
 mod session;
 
 use std::ffi::OsString;

@@ -8,7 +8,8 @@ use std::io::{self, LineWriter, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use acola_link::io::{Handle, Link};
@@ -22,8 +23,13 @@ use acola_proto::{
     Stream,
 };
 
+use crate::queue::Bounded;
+
 /// The scheduler key that keeps pushed listings in order.
 const PUSH_KEY: u64 = u64::MAX;
+/// Output bytes waiting for the output thread before the lane's reader waits for it (D21): the
+/// agent's own limit, so a stdout that blocks stops the build as a slow terminal would.
+const OUTPUT_QUEUE: usize = 1 << 20;
 
 /// What to run where.
 pub struct Params {
@@ -118,7 +124,7 @@ impl Trace {
     fn note<'a>(&self, dir: &str, msg: &impl Message<'a>) {
         let t = self.start.elapsed().as_secs_f64();
         let (ty, name, len) = (msg.ty(), msg.name(), msg.body_len());
-        let mut f = self.file.lock().unwrap();
+        let mut f = lock(&self.file);
         let _ = writeln!(f, "{t:.6} {dir} 0x{ty:02x} {name} {len}");
     }
 }
@@ -154,8 +160,6 @@ impl Transport for Out {
 
 struct State {
     applier: Applier,
-    stdout: Box<dyn Write + Send>,
-    stderr: Box<dyn Write + Send>,
     exit: Option<(End, Vec<(String, u64)>)>,
     /// Why the agent's frames were refused: the session ends as lost, even after EXIT.
     refused: Option<String>,
@@ -165,6 +169,43 @@ struct Shared {
     state: Mutex<State>,
     cv: Condvar,
     read_only: bool,
+    /// The build's output, for the output thread, in the order it arrived.
+    output: Bounded<(Stream, Vec<u8>)>,
+}
+
+/// Locks `m` even if a thread panicked while holding it: the session still ends, as lost, and
+/// reports what was not applied.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Closes the output queue when dropped.
+struct CloseOutput(Arc<Shared>);
+
+impl Drop for CloseOutput {
+    fn drop(&mut self) {
+        self.0.output.close();
+    }
+}
+
+/// The output thread: writes the build's output as it arrives, until the queue is closed and
+/// empty. One thread for both streams keeps the order across them (D21); the lane's reader
+/// never writes to a terminal itself, so a stdout that blocks holds up neither signals nor the
+/// session's lock.
+fn write_output(
+    q: &Bounded<(Stream, Vec<u8>)>,
+    mut stdout: Box<dyn Write + Send>,
+    mut stderr: Box<dyn Write + Send>,
+) {
+    while let Some((stream, bytes)) = q.pop() {
+        let w = match stream {
+            Stream::Stdout => &mut stdout,
+            Stream::Stderr => &mut stderr,
+        };
+        // Output nobody reads (a closed pipe) is dropped; the build goes on.
+        let _ = w.write_all(&bytes);
+        let _ = w.flush();
+    }
 }
 
 /// Runs a session over `reader` and `writer` (the agent's stdout and stdin). `signal` is polled
@@ -180,14 +221,24 @@ pub fn run(
     let shared = Arc::new(Shared {
         state: Mutex::new(State {
             applier: Applier::new(p.tree.clone()),
-            stdout,
-            stderr,
             exit: None,
             refused: None,
         }),
         cv: Condvar::new(),
         read_only: p.read_only,
+        output: Bounded::new(OUTPUT_QUEUE),
     });
+    // Ends when the queue is closed and drained; `written` disconnects then.
+    let (done, written) = channel::<()>();
+    let s = shared.clone();
+    let output = std::thread::Builder::new()
+        .name("acola-output".into())
+        .spawn(move || {
+            write_output(&s.output, stdout, stderr);
+            drop(done);
+        })?;
+    // An early return below still ends the output thread.
+    let _close = CloseOutput(shared.clone());
     let trace = p.trace.map(|f| {
         Arc::new(Trace {
             start: Instant::now(),
@@ -216,7 +267,7 @@ pub fn run(
         trace: trace.clone(),
         counts: counts.clone(),
     };
-    *pool.lock().unwrap() = Some(Pool::new(
+    *lock(&pool) = Some(Pool::new(
         p.tree.clone(),
         Arc::new(out.clone()),
         Pool::default_threads(),
@@ -253,7 +304,7 @@ pub fn run(
 
     // Until EXIT or the end of the link, forwarding signals. A second signal ends the session
     // here, for a link that no longer answers.
-    let mut g = shared.state.lock().unwrap();
+    let mut g = lock(&shared.state);
     let mut forwarded = false;
     let mut gave_up = false;
     while g.exit.is_none() && !h.stopped() {
@@ -268,10 +319,10 @@ pub fn run(
         g = shared
             .cv
             .wait_timeout(g, Duration::from_millis(20))
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .0;
     }
-    let (end, stats) = g.exit.take().unwrap_or_else(|| {
+    let (mut end, stats) = g.exit.take().unwrap_or_else(|| {
         let why = match gave_up {
             true => "interrupted twice".into(),
             false => link
@@ -280,19 +331,40 @@ pub fn run(
         };
         (End::Lost(why), Vec::new())
     });
-    let failures = g.applier.finish().to_vec();
-    let _ = g.stdout.flush();
-    let _ = g.stderr.flush();
     drop(g);
+    // Every output frame before EXIT is queued (the reader handles frames in order): it is
+    // written before the session goes on, so the output is complete before the exit code. A
+    // second signal stops waiting for a stdout that does not drain; with output thrown away,
+    // the session ends as interrupted, not with the build's status.
+    if !gave_up {
+        shared.output.close();
+        while let Err(RecvTimeoutError::Timeout) = written.recv_timeout(Duration::from_millis(20)) {
+            if signal().is_some() {
+                if forwarded {
+                    gave_up = true;
+                    end = End::Lost("interrupted twice".into());
+                    break;
+                }
+                forwarded = true;
+            }
+        }
+    }
+    if gave_up {
+        // The thread may be stuck in a write; it is left behind.
+        shared.output.abandon();
+    } else {
+        let _ = output.join();
+    }
+    let failures = lock(&shared.state).applier.finish().to_vec();
     // Answers still queued (readahead the build never used) are of no use now: the pool stops
     // and they go.
-    let pool = pool.lock().unwrap().take();
+    let pool = lock(&pool).take();
     drop(pool);
     for &c in &Class::ALL[1..] {
         h.discard(c);
     }
     if !matches!(end, End::Lost(_)) {
-        let _ = shared.state.lock().unwrap().applier.report().send(&out);
+        let _ = lock(&shared.state).applier.report().send(&out);
         out.send(&LocalMsg::Bye(Bye {}));
     }
     h.close();
@@ -306,7 +378,7 @@ pub fn run(
         let _ = link.join();
     }
     // A refusal ends the session as lost, also when it came after EXIT.
-    let end = match shared.state.lock().unwrap().refused.take() {
+    let end = match lock(&shared.state).refused.take() {
         Some(why) => End::Lost(why),
         None => end,
     };
@@ -324,7 +396,7 @@ pub fn run(
         .filter(|c| c.sent + c.received > 0)
         .collect();
     if let Some(t) = trace {
-        let _ = t.file.lock().unwrap().flush();
+        let _ = lock(&t.file).flush();
     }
     Ok(Outcome {
         end,
@@ -346,9 +418,17 @@ fn frame(out: &Out, s: &Shared, pool: &Mutex<Option<Pool>>, ty: u8, body: &[u8])
     out.counts.received[class].fetch_add(1, Ordering::Relaxed);
     out.counts.received_bytes[class].fetch_add(body.len() as u64, Ordering::Relaxed);
     if let Some(r) = Request::from_msg(&msg) {
-        if let Some(p) = pool.lock().unwrap().as_ref() {
+        if let Some(p) = lock(pool).as_ref() {
             p.submit(r);
         }
+        return Ok(());
+    }
+    if let RemoteMsg::Io(io) = &msg {
+        // Waits while the queue is full, holding no lock: the agent gets no ACK for what is
+        // not read, stops sending and then stops reading the build's pipes (D21). After the end
+        // (a closed queue) output is dropped.
+        let cost = size_of::<(Stream, Vec<u8>)>() + io.bytes.len();
+        s.output.push((io.stream, io.bytes.to_vec()), cost);
         return Ok(());
     }
     let op = Op::from_msg(&msg);
@@ -359,10 +439,10 @@ fn frame(out: &Out, s: &Shared, pool: &Mutex<Option<Pool>>, ty: u8, body: &[u8])
             "the agent sent a result ({}) in a read-only session",
             msg.name()
         );
-        s.state.lock().unwrap().refused.get_or_insert(why.clone());
+        lock(&s.state).refused.get_or_insert(why.clone());
         return Err(Error::Peer(why));
     }
-    let mut g = s.state.lock().unwrap();
+    let mut g = lock(&s.state);
     if let Some(op) = op {
         g.applier.journal(op);
         if g.applier.has_news() {
@@ -373,15 +453,6 @@ fn frame(out: &Out, s: &Shared, pool: &Mutex<Option<Pool>>, ty: u8, body: &[u8])
     match msg {
         RemoteMsg::Hello(hello) => {
             acola_proto::hello::settle::<LocalMsg>(&hello.head, hello.decodes)?;
-        }
-        RemoteMsg::Io(io) => {
-            let w = match io.stream {
-                Stream::Stdout => &mut g.stdout,
-                Stream::Stderr => &mut g.stderr,
-            };
-            // Output nobody reads (a closed pipe) is dropped; the build goes on.
-            let _ = w.write_all(io.bytes);
-            let _ = w.flush();
         }
         RemoteMsg::WData(w) => g.applier.data(w.content, w.offset, w.bytes),
         RemoteMsg::Exit(e) => {
@@ -411,10 +482,99 @@ mod tests {
         CloseWrite, Exit, Io, NewNode, NodeRef, Read as ReadReq, RemoteHello, WData,
     };
     use std::path::Path;
+    use std::sync::atomic::AtomicU32;
     use std::sync::mpsc;
 
     #[derive(Clone, Default)]
     struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl Sink {
+        fn bytes(&self) -> Vec<u8> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    /// A stdout that takes 1 ms a write, so output queues up behind it.
+    struct Slow(Sink);
+
+    impl Write for Slow {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(1));
+            self.0.write(b)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct Gate {
+        entered: bool,
+        released: bool,
+        data: Vec<u8>,
+    }
+
+    /// A stdout whose writes block until it is released: a paused terminal, a pipe nobody reads.
+    #[derive(Clone, Default)]
+    struct Blocking(Arc<(Mutex<Gate>, Condvar)>);
+
+    impl Blocking {
+        /// Waits until a write is blocked.
+        fn wait_entered(&self) {
+            let (m, cv) = &*self.0;
+            let g = cv
+                .wait_timeout_while(m.lock().unwrap(), Duration::from_secs(10), |g| !g.entered)
+                .unwrap()
+                .0;
+            assert!(g.entered, "no output reached stdout");
+        }
+
+        fn release(&self) {
+            self.0.0.lock().unwrap().released = true;
+            self.0.1.notify_all();
+        }
+
+        fn bytes(&self) -> Vec<u8> {
+            self.0.0.lock().unwrap().data.clone()
+        }
+    }
+
+    impl Write for Blocking {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            let (m, cv) = &*self.0;
+            let mut g = m.lock().unwrap();
+            g.entered = true;
+            cv.notify_all();
+            let mut g = cv.wait_while(g, |g| !g.released).unwrap();
+            g.data.extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A signal source: SIGINT once for each count in `n`, as Ctrl-C would give.
+    fn ctrl_c(n: &Arc<AtomicU32>) -> impl Fn() -> Option<SigNum> + Send + 'static {
+        let n = n.clone();
+        move || {
+            let k = n.load(Ordering::SeqCst);
+            (k > 0).then(|| {
+                n.store(k - 1, Ordering::SeqCst);
+                SigNum::Int
+            })
+        }
+    }
+
+    /// `frames` IO frames of 16 KiB, alternating stdout and stderr, each frame its own bytes.
+    fn output(frames: usize) -> Vec<(Stream, Vec<u8>)> {
+        (0..frames)
+            .map(|i| {
+                let stream = [Stream::Stdout, Stream::Stderr][i % 2];
+                (stream, vec![(i % 251) as u8; 16 << 10])
+            })
+            .collect()
+    }
 
     impl Write for Sink {
         fn write(&mut self, b: &[u8]) -> io::Result<usize> {
@@ -483,7 +643,7 @@ mod tests {
 
         /// As the agent does: EXIT once everything before it has left.
         /// The wait ends early when the lane stops, as it does when the client refuses a frame.
-        fn exit(&self, code: Option<i32>, stats: Vec<acola_proto::Stat<'_>>) {
+        fn exit(&self, code: Option<i32>, signal: Option<u32>, stats: Vec<acola_proto::Stat<'_>>) {
             let deadline = Instant::now() + Duration::from_secs(10);
             while !self.h.stopped()
                 && [Class::U1, Class::U3, Class::U4]
@@ -498,7 +658,7 @@ mod tests {
             }
             self.send(RemoteMsg::Exit(Exit {
                 code,
-                signal: None,
+                signal,
                 stats,
                 cache: None,
             }));
@@ -659,6 +819,7 @@ mod tests {
         }));
         a.exit(
             Some(3),
+            None,
             vec![acola_proto::Stat {
                 name: b"uploads",
                 value: 1,
@@ -675,51 +836,238 @@ mod tests {
 
     #[test]
     fn a_read_only_session_refuses_results() {
+        // Results before EXIT, and results after it.
+        for exit_first in [false, true] {
+            let t = tempfile::tempdir().unwrap();
+            std::fs::create_dir(t.path().join("sub")).unwrap();
+            // A stdout that blocks keeps the client from ending the session after EXIT, as the
+            // agent stops sending once the client closes its side.
+            let stdout = Blocking::default();
+            let a = start(
+                params(t.path(), true),
+                Box::new(stdout.clone()),
+                Box::new(Sink::default()),
+                || None,
+            );
+            if exit_first {
+                a.send(RemoteMsg::Io(Io {
+                    stream: Stream::Stdout,
+                    bytes: b"out\n",
+                }));
+                stdout.wait_entered();
+                a.exit(Some(0), None, vec![]);
+            } else {
+                stdout.release();
+            }
+            let sub = a.dirs[0].1[0];
+            let obj = NodeRef(NodeRef::REMOTE | 1);
+            a.send(RemoteMsg::Create(NewNode {
+                seq: 1,
+                parent: sub,
+                name: b"new",
+                object: obj,
+                mode: 0o644,
+            }));
+            a.send(RemoteMsg::CloseWrite(CloseWrite {
+                seq: 2,
+                object: obj,
+                content: 7,
+                size: 5,
+                hash: None,
+            }));
+            a.send(RemoteMsg::WData(WData {
+                content: 7,
+                offset: 0,
+                bytes: b"hello",
+            }));
+            if exit_first {
+                // The results reach the client before it sends BYE.
+                a.exit(Some(0), None, vec![]);
+                std::thread::sleep(Duration::from_millis(100));
+                stdout.release();
+            } else {
+                a.exit(Some(0), None, vec![]);
+            }
+            let outcome = a.end();
+            let End::Lost(why) = &outcome.end else {
+                panic!("exit first {exit_first}: {:?}", outcome.end)
+            };
+            assert!(why.contains("read-only"), "{why}");
+            assert_eq!(outcome.code(), 255);
+            // Nothing applied, not even a temporary file.
+            let names = |d: &Path| -> Vec<_> {
+                std::fs::read_dir(d)
+                    .unwrap()
+                    .map(|e| e.unwrap().file_name())
+                    .collect()
+            };
+            assert_eq!(names(t.path()), ["sub"]);
+            assert!(names(&t.path().join("sub")).is_empty());
+        }
+    }
+
+    /// stdout blocks with more than the queue's worth of output on its way: the first Ctrl-C
+    /// still goes to the agent, and once stdout drains every byte comes out before the exit.
+    #[test]
+    fn ctrl_c_is_forwarded_while_stdout_is_blocked() {
         let t = tempfile::tempdir().unwrap();
         std::fs::create_dir(t.path().join("sub")).unwrap();
+        let (stdout, stderr) = (Blocking::default(), Sink::default());
+        let signals = Arc::new(AtomicU32::new(0));
         let a = start(
-            params(t.path(), true),
+            params(t.path(), false),
+            Box::new(stdout.clone()),
+            Box::new(stderr.clone()),
+            ctrl_c(&signals),
+        );
+        let out: Vec<_> = output(256)
+            .into_iter()
+            .map(|(_, b)| (Stream::Stdout, b))
+            .collect();
+        for (stream, bytes) in &out {
+            a.send(RemoteMsg::Io(Io {
+                stream: *stream,
+                bytes,
+            }));
+        }
+        stdout.wait_entered();
+        // Time for the reader to fill the queue and wait behind it.
+        std::thread::sleep(Duration::from_millis(300));
+        signals.store(1, Ordering::SeqCst);
+        let body = next(&a.rx, "SIGNAL");
+        let LocalMsg::Signal(sig) = decode("SIGNAL", &body) else {
+            unreachable!()
+        };
+        assert_eq!(sig.signal, SigNum::Int);
+
+        stdout.release();
+        a.exit(None, Some(2), vec![]);
+        next(&a.rx, "BYE");
+        let outcome = a.end();
+        assert_eq!(outcome.code(), 130);
+        assert!(!outcome.gave_up);
+        assert_eq!(stdout.bytes(), out.concat_bytes());
+        assert!(stderr.bytes().is_empty());
+    }
+
+    /// A second Ctrl-C ends the session even though stdout never drains.
+    #[test]
+    fn a_second_ctrl_c_ends_the_session_while_stdout_is_blocked() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let stdout = Blocking::default();
+        let signals = Arc::new(AtomicU32::new(0));
+        let a = start(
+            params(t.path(), false),
+            Box::new(stdout.clone()),
             Box::new(Sink::default()),
+            ctrl_c(&signals),
+        );
+        for (_, bytes) in &output(256) {
+            a.send(RemoteMsg::Io(Io {
+                stream: Stream::Stdout,
+                bytes,
+            }));
+        }
+        stdout.wait_entered();
+        signals.store(2, Ordering::SeqCst);
+        next(&a.rx, "SIGNAL");
+        let outcome = a.client.join().unwrap();
+        assert!(outcome.gave_up);
+        assert_eq!(outcome.end, End::Lost("interrupted twice".into()));
+        assert_eq!(outcome.code(), 255);
+        stdout.release();
+        a.h.close();
+        let _ = a.link.join();
+    }
+
+    /// After EXIT, with stdout blocked: two Ctrl-Cs stop waiting for it. Output is lost, so
+    /// the session ends as interrupted (255) without BYE, not with the build's status.
+    #[test]
+    fn two_ctrl_cs_after_exit_end_the_session_while_stdout_is_blocked() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let stdout = Blocking::default();
+        // The trace shows when the client has read EXIT.
+        let traces = tempfile::tempdir().unwrap();
+        let trace = traces.path().join("trace");
+        let mut p = params(t.path(), false);
+        p.trace = Some(File::create(&trace).unwrap());
+        let signals = Arc::new(AtomicU32::new(0));
+        let a = start(
+            p,
+            Box::new(stdout.clone()),
             Box::new(Sink::default()),
+            ctrl_c(&signals),
+        );
+        a.send(RemoteMsg::Io(Io {
+            stream: Stream::Stdout,
+            bytes: b"out\n",
+        }));
+        stdout.wait_entered();
+        a.exit(Some(0), None, vec![]);
+        // Once the client has read EXIT, signals only count; none is forwarded.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !std::fs::read_to_string(&trace).unwrap().contains(" EXIT ") {
+            assert!(Instant::now() < deadline, "the client did not read EXIT");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        signals.store(2, Ordering::SeqCst);
+        let outcome = a.client.join().unwrap();
+        assert!(outcome.gave_up);
+        assert_eq!(outcome.end, End::Lost("interrupted twice".into()));
+        assert_eq!(outcome.code(), 255);
+        let sent: Vec<_> =
+            a.rx.try_iter()
+                .map(|(ty, body)| LocalMsg::decode(ty, &body).unwrap().name())
+                .collect();
+        assert!(
+            !sent.contains(&"SIGNAL"),
+            "EXIT was not read first: {sent:?}"
+        );
+        assert!(!sent.contains(&"BYE"), "{sent:?}");
+        stdout.release();
+        a.h.close();
+        let _ = a.link.join();
+    }
+
+    /// 4 MiB of interleaved stdout and stderr, four times the queue, to a stdout slower than
+    /// the link: all of it is written, in the order sent, before the session returns.
+    #[test]
+    fn large_output_is_complete_and_in_order() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let both = Sink::default();
+        let a = start(
+            params(t.path(), false),
+            Box::new(Slow(both.clone())),
+            Box::new(Slow(both.clone())),
             || None,
         );
-        let sub = a.dirs[0].1[0];
-        let obj = NodeRef(NodeRef::REMOTE | 1);
-        a.send(RemoteMsg::Create(NewNode {
-            seq: 1,
-            parent: sub,
-            name: b"new",
-            object: obj,
-            mode: 0o644,
-        }));
-        a.send(RemoteMsg::CloseWrite(CloseWrite {
-            seq: 2,
-            object: obj,
-            content: 7,
-            size: 5,
-            hash: None,
-        }));
-        a.send(RemoteMsg::WData(WData {
-            content: 7,
-            offset: 0,
-            bytes: b"hello",
-        }));
-        a.exit(Some(0), vec![]);
+        let out = output(256);
+        for (stream, bytes) in &out {
+            a.send(RemoteMsg::Io(Io {
+                stream: *stream,
+                bytes,
+            }));
+        }
+        a.exit(Some(0), None, vec![]);
+        next(&a.rx, "BYE");
         let outcome = a.end();
-        let End::Lost(why) = &outcome.end else {
-            panic!("{:?}", outcome.end)
-        };
-        assert!(why.contains("read-only"), "{why}");
-        assert_eq!(outcome.code(), 255);
-        // Nothing applied, not even a temporary file.
-        let names = |d: &Path| -> Vec<_> {
-            std::fs::read_dir(d)
-                .unwrap()
-                .map(|e| e.unwrap().file_name())
-                .collect()
-        };
-        assert_eq!(names(t.path()), ["sub"]);
-        assert!(names(&t.path().join("sub")).is_empty());
+        assert_eq!(outcome.code(), 0);
+        let got = both.bytes();
+        assert_eq!(got.len(), 4 << 20);
+        assert!(got == out.concat_bytes(), "output out of order");
+    }
+
+    trait ConcatBytes {
+        fn concat_bytes(&self) -> Vec<u8>;
+    }
+
+    impl ConcatBytes for Vec<(Stream, Vec<u8>)> {
+        fn concat_bytes(&self) -> Vec<u8> {
+            self.iter().flat_map(|(_, b)| b.iter().copied()).collect()
+        }
     }
 
     #[test]

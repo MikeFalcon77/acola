@@ -690,8 +690,8 @@ Scheduling:
   - [v] Fixed 2026-12-06: the client applied whatever results the agent sent in a `-R` session,
     so a faulty or modified agent could change the tree the user had asked to keep read-only;
     now refused also when the result arrives after EXIT.
-    Test: CREATE, CLOSE_WRITE and WDATA in a read-only session end it with 255 and leave no
-    file (`acola` tests).
+    Test: CREATE, CLOSE_WRITE and WDATA in a read-only session, before EXIT and after it, end it
+    with 255 and leave no file (`acola` tests).
 - Applier (`acola-local`): journal operations apply in sequence order from 1. A file does not
   hold up the journal while its content arrives: the applier keeps its names, mode and times as
   later operations change them, writes WDATA to `.acola-<content id>-<random>.tmp` in the target
@@ -1026,6 +1026,20 @@ older Intel Mac client.
   of a 1.3 MB output [v]. ssh starts with SIGINT and SIGQUIT ignored, which OpenSSH keeps, so
   Ctrl-C reaches acola only and goes to the build as SIGNAL; a second Ctrl-C ends the session
   without waiting (exit 255).
+- The client writes the output on one thread of its own, in the order the frames arrived, from a
+  queue of at most 1 MiB. When the queue is full the lane's reader waits for it, holding no lock:
+  the agent gets no ACKs for what is not read, stops sending, and then stops reading the build's
+  pipes, so a stdout that blocks holds up the build as a slow terminal would. Signals still go
+  out, as SIGNAL leaves on the lane's writer. EXIT is read after every IO frame before it, and
+  the client writes all of them before it sends BYE and exits; a second signal stops waiting
+  for a stdout that does not drain, and the session ends as interrupted (exit 255, no BYE).
+  - [v] Fixed 2026-12-06: the lane's reader wrote the output itself while it held the session's
+    lock, which the signal loop needs, so with stdout blocked (a paused terminal, a pipe nobody
+    reads) Ctrl-C was not forwarded and a second one did not end the session. Test: SIGNAL leaves
+    while stdout is blocked and all output follows once it drains; a second Ctrl-C ends the
+    session with stdout still blocked, also after EXIT (255); 4 MiB of interleaved stdout and
+    stderr to a slow stdout arrive whole and in order before the session returns (`acola`
+    tests).
 - The build starts through `acola agent --exec` (the subcommand form, so the agent binary's name
   does not matter), which resets SIGHUP, SIGINT, SIGQUIT, SIGTERM and SIGPIPE to their defaults
   and unblocks all signals: util-linux `unshare --fork` on the many-core host (RHEL 9) left SIGINT
