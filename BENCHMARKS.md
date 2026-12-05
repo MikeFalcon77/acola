@@ -51,11 +51,11 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | TypeScript (v6.0.3) | npm, hereby | warm download | — | 21.7 s | 25.4 s (+17%) | … | … | … |
 | TypeScript (v6.0.3) | Bun, hereby | cold | — | 15.4 s | … | … | … | … |
 | Mattermost webapp (v12.1.1) | npm | warm download | — | 115.3 s | … | … | … | … |
-| Mattermost webapp (v12.1.1) | Bun | cold | — | ❌ failed⁴ | … | … | … | … |
+| Mattermost webapp (v12.1.1) | Bun | cold | — | ❌ failed³ | … | … | … | … |
 | **No local scratchdir** |  |  |  |  |  |  |  |  |
 | git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | … | … | … |
 | Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download | — | 23.4 s | ❌ failed² | … | … | … |
-| JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | … | … | … | … |
+| JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | … | … | … |
 | Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 9.1–9.8 s | 39.8 s (+321%) | … | … | … |
 | **Kernel/world** |  |  |  |  |  |  |  |  |
 | Linux (v7.3.7) | `defconfig` | — | — | 105.2 s | … | … | … | … |
@@ -79,9 +79,7 @@ builder's disk: `node_modules/` and `built/` for TypeScript; for Mattermost, `no
    then read corrupt metadata; `target/` was on the mount, not in `.acola-scratch`.
 2. apache-rat found 4 unapproved files in `maven-settings`, probably `.fuse_hidden*` files that
    sshfs keeps for deleted files still open (the prototype mounts without `hard_remove`).
-3. After a second attempt: the first handed the build to a Gradle daemon left from the local run,
-   outside the build's mount namespace, which saw an empty tree.
-4. `bun install` failed the integrity check of the GitHub tarballs of `marked` and
+3. `bun install` failed the integrity check of the GitHub tarballs of `marked` and
    `react-bootstrap` (Mattermost's forks) in the migrated lockfile. With `--no-verify`, the
    install's postinstall failed instead: Bun built `@mattermost/components` before
    `@mattermost/shared` had built its `dist/`.
