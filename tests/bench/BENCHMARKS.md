@@ -28,7 +28,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 
 LAN is the client VM to the builder, WAN the Mac to the builder; the times are in
 [Benchmark results](#benchmark-results) below. Rows that keep their outputs on the builder's disk
-(in `$obj` or output dirs, the Kernel/world rows included) are apart from the rows under "No
+(in `$obj` or output dirs, the kernel/world rows included) are apart from the rows under "No
 output dirs on the host", which write their outputs into the tree, so every output crosses the link.
 
 ### LAN, output dirs on the host
@@ -60,7 +60,7 @@ output dirs on the host", which write their outputs into the tree, so every outp
 - It is faster than WAN reverse sshfs on all 8 rows that have a WAN sshfs time, by 1.4 to 14.5
   times. The gap is widest for curl (76 s against 750 s) and Protocol Buffers (72 s against
   1044 s).
-- The Kernel/world rows have no WAN sshfs time.
+- The kernel/world rows have no WAN sshfs time.
 
 ### WAN, no output dirs on the host
 
