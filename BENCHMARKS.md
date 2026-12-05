@@ -28,19 +28,23 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 
 From the client VM to the builder; the times are in [Benchmark results](#benchmark-results) below.
 
-- Every build that completes through acola PoC takes 0–18% longer than Local: within 2% for
-  acola itself, Protocol Buffers, Nushell, pydantic-core, TypeScript with Bun and FreeBSD
-  `kernel-toolchain` and `buildworld`; 4–5% for curl and Prometheus; 10–12% for TypeScript with npm, FreeBSD `buildkernel` and
-  both Linux builds; 18% for git, which writes its outputs into the tree.
-- It is faster than LAN reverse sshfs on 13 of the 14 rows that both ran (on two of them, sshfs failed). The gap is
-  widest where a build makes many small file-system calls: curl's `configure` (+4% against
-  sshfs's +35%), Protocol Buffers (+2% against +40%) and both Linux builds (+12% against +61%).
-  The one exception, TypeScript with npm (23.8 s against 19.7 s), is a single run in which
-  sshfs was also faster than Local.
+Rows whose outputs stay on the builder's disk (in `$obj` or `.acola-scratch`) and rows that
+write their outputs into the tree, under "No local scratchdir", are compared apart: every output
+of the latter crosses the link.
+
+- With outputs on the builder, every build takes 0–12% longer through acola PoC than Local:
+  within 2% for acola itself, Protocol Buffers, Nushell, pydantic-core, TypeScript with Bun and
+  FreeBSD `kernel-toolchain` and `buildworld`; 4–5% for curl and Prometheus; 10–12% for
+  TypeScript with npm, FreeBSD `buildkernel` and both Linux builds.
+- There, it is faster than LAN reverse sshfs on 12 of the 13 rows that both ran (on two of them,
+  sshfs failed). The gap is widest where a build makes many small file-system calls: curl's
+  `configure` (+4% against sshfs's +35%), Protocol Buffers (+2% against +40%) and both Linux
+  builds (+12% against +61%). The one exception, TypeScript with npm (23.8 s against 19.7 s), is
+  a single run in which sshfs was also faster than Local.
 - FreeBSD `buildkernel` and `buildworld` complete through acola PoC and fail through sshfs.
-- JUnit 5 and Jellyfin, which write their outputs into the tree, fail through acola PoC:
-  footnotes 5 and 6 below, the agent running out of file descriptors (fixed in 1a17134, re-runs
-  queued). Apache Maven fails the same
+- With outputs in the tree, git takes 18% longer than Local through acola PoC, against 77%
+  through sshfs. JUnit 5 and Jellyfin fail through acola PoC: footnotes 5 and 6 below, the agent
+  running out of file descriptors (fixed in 1a17134, re-runs queued). Apache Maven fails the same
   license check through sshfs and acola PoC (footnote 1).
 
 ## Benchmark results
