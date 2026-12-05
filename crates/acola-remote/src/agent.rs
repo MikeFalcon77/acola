@@ -32,8 +32,10 @@ const IO_FRAME: usize = 16 << 10;
 const IO_QUEUE: usize = 1 << 20;
 /// IO frames of both streams keep the order the agent read them in.
 const IO_KEY: u64 = u64::MAX;
-/// Upload data queued ahead of the link.
+/// Upload data queued ahead of the link; the uploader refills it once half has left.
 const UPLOAD_ROOM: usize = 2 << 20;
+/// The uploader looks for files due to upload this often (D13).
+const UPLOAD_TICK: Duration = Duration::from_millis(10);
 
 pub struct Options {
     pub home: PathBuf,
@@ -289,13 +291,21 @@ fn session(h: &Handle, s: &Arc<Shared>, opts: &Options) -> Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     let finishing = Arc::new(AtomicBool::new(false));
     let uploader = {
-        let (fs, stop, finishing) = (fs.clone(), stop.clone(), finishing.clone());
+        let (fs, stop, finishing, h) = (fs.clone(), stop.clone(), finishing.clone(), h.clone());
         thread::Builder::new()
             .name("acola-upload".into())
             .spawn(move || {
                 while !stop.load(Ordering::SeqCst) {
-                    fs.upload_step(finishing.load(Ordering::SeqCst), UPLOAD_ROOM);
-                    thread::sleep(Duration::from_millis(10));
+                    let full = fs.upload_step(finishing.load(Ordering::SeqCst), UPLOAD_ROOM);
+                    // A full class is refilled as soon as half of it has left, not at the next
+                    // tick: on a fast link 2 MiB leave in a few milliseconds. The wait ends at
+                    // once on a stopped lane, so the tick is slept then.
+                    if full {
+                        h.wait_below(Class::U4, UPLOAD_ROOM / 2, UPLOAD_TICK);
+                    }
+                    if !full || h.stopped() {
+                        thread::sleep(UPLOAD_TICK);
+                    }
                 }
             })?
     };
@@ -428,10 +438,10 @@ fn pump(
         .name("acola-io".into())
         .spawn(move || {
             let mut buf = vec![0u8; IO_FRAME];
+            let wait = Duration::from_millis(100);
             loop {
-                while h.queued(Class::U1) >= IO_QUEUE && !h.stopped() {
-                    thread::sleep(Duration::from_millis(2));
-                }
+                // Woken as the writer cuts frames; a stopped lane ends the wait at once.
+                while !h.wait_below(Class::U1, IO_QUEUE, wait) && !h.stopped() {}
                 let n = match pipe.read(&mut buf) {
                     Ok(0) => return,
                     Ok(n) => n,

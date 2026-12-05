@@ -680,6 +680,14 @@ Scheduling:
   rename over the file, before the upload cancels it; a rewrite restarts it. A file of 1 MiB or more
   is announced by its BLAKE3 hash, and the local side skips the upload when the target already has
   that content.
+- The upload thread tops U4 up to at least 2 MiB of WDATA, in pieces of 1 MiB (so up to about
+  3 MiB), and again as soon as less than 1 MiB is left, woken by the lane's writer as it cuts
+  frames; it looks for files due every 10 ms.
+  - [v] Fixed 2026-12-06: the upload thread refilled U4 only every 10 ms, so a link faster than
+    2 MiB per 10 ms (about 200 MB/s) drained the queue and sat idle for the rest of each tick.
+    Test: the upload step says when it stopped at a full class with pieces left (`acola-remote`
+    tests); a wait for a class to drain returns once the writer has cut its frames, and times
+    out while nobody reads (`acola-link` tests).
 - Local apply: content goes into a temporary name in the target directory, mode and mtime are set,
   then it is renamed into place, so a file is either complete or absent. Journal operations apply
   in order; an operation waits for the content it references.

@@ -1,6 +1,7 @@
 //! The file system's state against a fake upstream: what goes over the link for what the build
 //! does (tasks 5.2–5.4).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -21,6 +22,8 @@ const STAGING_CAP: usize = 8;
 struct Up {
     msgs: Mutex<Vec<(u8, Vec<u8>)>>,
     wdata: Mutex<Vec<(u64, u64, usize)>>,
+    /// What `queued` answers, for every class.
+    queued: AtomicUsize,
 }
 
 impl Upstream for Up {
@@ -36,7 +39,7 @@ impl Upstream for Up {
             .push((content, offset, bytes.len()));
     }
     fn queued(&self, _: Class) -> usize {
-        0
+        self.queued.load(Ordering::SeqCst)
     }
 }
 
@@ -303,6 +306,24 @@ fn write_file(t: &T, name: &str, data: &[u8]) -> (u64, u64) {
 
 fn uploads(t: &T) {
     t.fs.upload_step(true, usize::MAX);
+}
+
+#[test]
+fn the_upload_step_says_when_it_stopped_at_a_full_class() {
+    let t = setup();
+    listed(&t, &[]);
+    for name in ["a.o", "b.o"] {
+        let (_, fh) = write_file(&t, name, b"object");
+        t.fs.release(fh);
+    }
+    t.up.queued.store(1 << 20, Ordering::SeqCst);
+    assert!(t.fs.upload_step(true, 1 << 20), "full, two pieces left");
+    assert!(t.up.wdata.lock().unwrap().is_empty());
+    t.up.queued.store(0, Ordering::SeqCst);
+    assert!(!t.fs.upload_step(true, 1 << 20), "both queued");
+    assert_eq!(t.up.wdata.lock().unwrap().len(), 2);
+    t.up.queued.store(1 << 20, Ordering::SeqCst);
+    assert!(!t.fs.upload_step(true, 1 << 20), "full, nothing left");
 }
 
 #[test]

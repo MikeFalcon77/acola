@@ -201,9 +201,10 @@ once your tree has them all, unless a result cannot be applied (70) or the conne
 
 ### Streaming
 
-Uploads are streamed, not acknowledged file by file. An upload thread keeps up to 2 MiB of WDATA
-queued in class U4 and refills it as frames leave; the link layer paces them by the byte-level
-ACKs above, so results fill the link's spare capacity while the build's demand requests and output
+Uploads are streamed, not acknowledged file by file. An upload thread tops class U4 up to at
+least 2 MiB of WDATA, in pieces of 1 MiB, and does so again as soon as less than 1 MiB is left,
+woken by the lane's writer as it cuts frames; the link layer paces them by the byte-level ACKs
+above, so results fill the link's spare capacity while the build's demand requests and output
 keep going first. A file's content may be split across many frames and interleaved with other
 files' (round-robin within the class).
 
