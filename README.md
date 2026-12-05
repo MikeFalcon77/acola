@@ -22,6 +22,30 @@ comparison is in [openspec/reference/project/requirements.md](openspec/reference
 to show that an unchanged build can run against a tree served over ssh, and not meant for real
 use. Its examples (C, Go, Rust, Java) build on a Linux host. See [sshfs/README.md](sshfs/README.md).
 
+## Using acola
+
+acola works out of the box: run any build through it as you would locally, and everything the
+build writes into the tree comes back before `acola` exits. What comes back crosses the link,
+though, so for builds with bulky intermediate output we recommend:
+
+1. Keep intermediate files (objects, caches, dependencies) in their own directories and list them
+   in `.acola` in the tree root. They stay on the build host's disk, kept for the next build,
+   and are never sent back:
+
+   ```toml
+   # .acola
+   output_dirs = ["target", "node_modules", "build"]
+   ```
+
+2. Have the build copy its final artifacts into a separate directory, such as `dist/`, outside
+   those directories. Only that comes back:
+
+   ```sh
+   acola buildhost -- sh -c 'cargo build --release && mkdir -p dist && cp target/release/app dist/'
+   ```
+
+More in [docs/usage.md](docs/usage.md#output-directories).
+
 ## Status
 
 acola is written in Rust with its own wire protocol. Milestone M1, native acola over ssh with files
@@ -48,30 +72,6 @@ correctness run below were measured on earlier commits, all contained in it.
   fsstress and a write-back scenario through native acola, with the issues found ranked by their
   effect on builds: two open (no fallocate, no FIFOs or sockets in the tree) and those fixed
   since.
-
-## Using acola
-
-acola works out of the box: run any build through it as you would locally, and everything the
-build writes into the tree comes back before `acola` exits. What comes back crosses the link,
-though, so for builds with bulky intermediate output we recommend:
-
-1. Keep intermediate files (objects, caches, dependencies) in their own directories and list them
-   in `.acola` in the tree root. They stay on the build host's disk, kept for the next build,
-   and are never sent back:
-
-   ```toml
-   # .acola
-   output_dirs = ["target", "node_modules", "build"]
-   ```
-
-2. Have the build copy its final artifacts into a separate directory, such as `dist/`, outside
-   those directories. Only that comes back:
-
-   ```sh
-   acola buildhost -- sh -c 'cargo build --release && mkdir -p dist && cp target/release/app dist/'
-   ```
-
-More in [docs/usage.md](docs/usage.md#output-directories).
 
 ## Features
 
