@@ -13,7 +13,6 @@ Device nodes are out of scope. Within each section the more serious issue comes 
 
 | # | Issue | Effect on builds | Minimal repro (build command) | Kind | Where | § |
 |---|---|---|---|---|---|---|
-| M4 | Gradle could not read its own cache `gradle/plugins/.gradle/8.14/executionHistory/executionHistory.bin` in the second warm JUnit 5 WAN run (8f64023 on both sides): "Could not read entry … from cache" | The build fails | Not reproduced: a 3 MiB file rewritten with pwrite and mmap at random offsets, one descriptor held open, pauses of 0–1.5 s around the upload delay, read back after each step and at the next session's start, three sessions, with 8f64023, with the fixes and on main 3bcc827: no mismatch | unknown; may follow from the ESTALE failures (Fixed, first row) leaving Gradle's files out of step | — | — |
 | L1 | No fallocate in any mode (EOPNOTSUPP) | glibc `posix_fallocate` and Go's linker fall back to writing; direct `fallocate(2)` callers fail; large outputs are slower | `fallocate -l 1M f` | gap, undocumented | no `fallocate` in `acola-remote/src/fuse.rs` | 8 |
 | L2 | mkfifo and Unix-socket bind in the tree return EPERM | Test suites or tools that put a FIFO or socket in the source tree fail; most use /tmp | `mkfifo p` gives `Operation not permitted` | gap, undocumented | `acola-remote/src/fuse.rs` `mknod` | 5 |
 
@@ -21,6 +20,7 @@ Device nodes are out of scope. Within each section the more serious issue comes 
 
 | # | Issue | Status | § |
 |---|---|---|---|
+| M4 | Gradle could not read its own cache `executionHistory.bin` in the second warm JUnit 5 WAN run (8f64023) | not acola: a stale `executionHistory.bin` left in the tree by a failed warm-up, which the benchmark script did not clean; `native/bench` now cleans before the warm-up, and JUnit 5 WAN on 3bcc827 passes | — |
 | L3 | Paths over the Mac's 1,024-byte PATH_MAX and symlink targets of 1 KiB or more are not applied | by design: exit 70 with the list | 10 |
 | L4 | Device nodes (block, char) | out of scope; they need CAP_MKNOD and fail in the baseline too | 5 |
 | L5 | pjdfstest's uid-switching and chown tests (5,289) | N/A: acola's namespace maps uid 0 only | — |
