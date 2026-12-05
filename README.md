@@ -30,7 +30,8 @@ acola is faster than the prototype on every corpus row compared (task 5.9). Next
 metadata cache and kept outputs, for warm and incremental builds. The design, specs and tasks
 are in [openspec/](openspec/), and the order of work is in the
 [execution plan](openspec/reference/project/execution-plan.md). How to build, install and use it
-is in [docs/usage.md](docs/usage.md). The first release, a prerelease, is
+is in [docs/usage.md](docs/usage.md), and how it works (the agent's file system, the protocol,
+copying back) in [DESIGN.md](DESIGN.md). The first release, a prerelease, is
 [v2026.12.0-rc0](https://github.com/soylent-io/acola/releases/tag/v2026.12.0-rc0): Linux x86-64
 (.deb, .rpm, .tar.gz) and macOS (.zip, with the Linux agent). The benchmarks and the
 correctness run below were measured on earlier commits, all contained in it.
@@ -194,6 +195,7 @@ LAN acola costs little more than a local disk.
 | `examples/` | example projects per build tool, also integration tests |
 | `checks/`, `fuzz/`, `scripts/` | platform checks, the decoder fuzz target, build scripts |
 | `sshfs/` | the naïve proof of concept ("the prototype"), its examples and smoke tests |
+| `DESIGN.md` | how acola works: the agent's FUSE file system, the native protocol, copying back |
 | `BENCHMARKS.md` | measured build times |
 | `hosts/` | build host and VM setup, toolchain layout |
 | `openspec/changes/` | the changes in progress: native-protocol, build-environments, tool-integration, persistent-mode, server-mode, cluster-mode, container-hosts, windows-client, project-requirements |
