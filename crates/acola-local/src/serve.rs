@@ -415,22 +415,38 @@ impl Pool {
         2 * std::thread::available_parallelism().map_or(1, |n| n.get())
     }
 
-    pub fn new(tree: Arc<Tree>, out: Arc<dyn Transport>, threads: usize) -> Pool {
+    /// Starts `threads` workers (at least one). A thread that cannot be started is an error; the
+    /// workers started before it are stopped.
+    pub fn new(tree: Arc<Tree>, out: Arc<dyn Transport>, threads: usize) -> io::Result<Pool> {
+        Pool::with_spawner(tree, out, threads, |i, work| {
+            std::thread::Builder::new()
+                .name(format!("acola-io-{i}"))
+                .spawn(work)
+                .map_err(|e| io::Error::new(e.kind(), format!("starting an I/O thread: {e}")))
+        })
+    }
+
+    /// [`Pool::new`] with the thread start supplied, so tests can make it fail.
+    pub(crate) fn with_spawner(
+        tree: Arc<Tree>,
+        out: Arc<dyn Transport>,
+        threads: usize,
+        mut spawn: impl FnMut(usize, Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>>,
+    ) -> io::Result<Pool> {
         let (tx, rx) = channel::<Request>();
         let rx = Arc::new(Mutex::new(rx));
-        let threads = (0..threads.max(1))
-            .map(|i| {
-                let (tree, out, rx) = (tree.clone(), out.clone(), rx.clone());
-                std::thread::Builder::new()
-                    .name(format!("acola-io-{i}"))
-                    .spawn(move || worker(&tree, &*out, &rx))
-                    .expect("spawn I/O thread")
-            })
-            .collect();
-        Pool {
+        // Built first, so an early return drops it: that closes the channel and joins the
+        // workers already started.
+        let mut pool = Pool {
             tx: Some(tx),
-            threads,
+            threads: Vec::with_capacity(threads.max(1)),
+        };
+        for i in 0..threads.max(1) {
+            let (tree, out, rx) = (tree.clone(), out.clone(), rx.clone());
+            pool.threads
+                .push(spawn(i, Box::new(move || worker(&tree, &*out, &rx)))?);
         }
+        Ok(pool)
     }
 
     pub fn submit(&self, r: Request) {

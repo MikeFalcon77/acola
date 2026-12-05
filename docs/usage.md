@@ -68,7 +68,8 @@ acola [--stats] [--trace-out FILE] [-R] [--ssh CMD | --connect CMD] [--agent PAT
   git work tree, else the current directory.
 - acola's exit status is the build's, 128 + N when signal N ended it, 70 when a result could not
   be written to the local tree (the list goes to standard error), and 255 when the connection was
-  lost. A command that does not exist on the host gives 127.
+  lost or acola failed here before the build ran (for example, it could not start its threads).
+  A command that does not exist on the host gives 127.
 - Ctrl-C, SIGTERM and SIGHUP go to the build's processes; whatever runs on 1 s later is killed.
 - `-R` serves the tree read-only: writes fail with EROFS, and nothing changes locally.
 - The build sees the tree at `~/.acola/work/<tree id>/src`, the same path on every run of the

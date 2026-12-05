@@ -212,7 +212,7 @@ pub fn run(
         p.tree.clone(),
         Arc::new(out.clone()),
         Pool::default_threads(),
-    ));
+    )?);
 
     let mut session_token = [0u8; 32];
     acola_local::platform::random_bytes(&mut session_token)?;

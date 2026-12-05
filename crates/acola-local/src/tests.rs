@@ -7,6 +7,7 @@ use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use acola_proto::{Frame, Kind, LocalMsg, Message, NodeRef};
@@ -755,7 +756,7 @@ fn pool_answers_every_request() {
     let tree = Arc::new(Tree::open(t.path()).unwrap());
     let dirs = getdir(&tree, tree.root());
     let rec = Arc::new(Recorder::default());
-    let pool = Pool::new(tree.clone(), rec.clone(), 8);
+    let pool = Pool::new(tree.clone(), rec.clone(), 8).unwrap();
     for (i, (_, d, _)) in dirs.iter().enumerate() {
         pool.submit(Request::GetDir {
             req: i as u64,
@@ -792,6 +793,29 @@ fn pool_answers_every_request() {
     reqs.sort();
     let want: Vec<u64> = (0..50).chain(1000..1050).chain(2000..2050).collect();
     assert_eq!(reqs, want);
+}
+
+#[test]
+fn a_failed_spawn_is_an_error_and_stops_the_others() {
+    let t = TempDir::new();
+    let tree = Arc::new(Tree::open(t.path()).unwrap());
+    let rec = Arc::new(Recorder::default());
+    let stopped = Arc::new(AtomicUsize::new(0));
+    let s = stopped.clone();
+    let r = Pool::with_spawner(tree, rec, 4, move |i, work| {
+        if i == 2 {
+            return Err(std::io::Error::other("no threads left"));
+        }
+        let s = s.clone();
+        Ok(std::thread::spawn(move || {
+            work();
+            s.fetch_add(1, Ordering::SeqCst);
+        }))
+    });
+    let e = r.err().expect("a failed spawn is an error");
+    assert_eq!(e.to_string(), "no threads left");
+    // Both workers started were stopped and joined before the error came back.
+    assert_eq!(stopped.load(Ordering::SeqCst), 2);
 }
 
 // ---- 4.4 applier ----
