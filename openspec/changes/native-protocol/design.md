@@ -229,15 +229,62 @@ background and in predicted order (D12).
   a corpus of 4,510 inputs, no crash. It ran with `-s none`: `acola-proto` has no `unsafe`, so
   AddressSanitizer would add little, and the host's Zig linker refuses its runtime. Its stable
   harness ran 10 minutes on the Intel Mac client too: 29.1M inputs, no panic.
-- Evolution: a message may gain fields only at its end, each behind a capability agreed in HELLO
-  (task 2.3); a decoder skips trailing bytes it does not know. Both peers are acola of nearby
-  releases (`acola --install HOST` copies the agent of the same release, D14), so this is enough; a version gap beyond it
-  ends at HELLO with an error naming both versions.
+- Compatibility, a hard requirement (tree-transport "Compatibility both ways", project-requirements
+  P8): the client and the agent are installed at different times, so a release works with every
+  peer release within the support window, older or newer, in both directions (task 2.5).
+  - Support window: a release accepts the protocol versions of every release from the 12 months
+    before it, and at least the two versions before its own. Unbounded support is impossible, so
+    `MIN_PEER_VERSION` rises only past both; a compile-time assertion beside it checks the
+    second bound.
+  - HELLO: both start with `HelloHead` (version, min_version, release, capabilities), which
+    never changes. Peers are compatible when each version is at least the other's min_version;
+    the session speaks the lower version, so the newer side speaks the older side's protocol and
+    keeps the code for every version in its window. Capabilities are the AND of both offers; a
+    bit a peer does not know is ignored. Outside the window the session ends at HELLO with an
+    error naming both releases and the side to update (the agent with `acola --install HOST`).
+    Within it nothing is installed: an agent of another release in the window is used as it is.
+  - Fixed fields never change, and a message code's layout is fixed. A message gains fields only
+    as tagged fields after its fixed fields: `tag varint | len varint | value`, tags rising from 1,
+    for data that is optional or rarely sent, whose few bytes do not matter when it is. They cost
+    nothing while absent (no bytes; one check per decode).
+  - Data that most messages of a hot path would carry, or a changed layout or meaning, is a new
+    message with its own code and fixed fields, named with a version suffix (`DIR_V2`); tagging
+    every field, as Protocol Buffers does, would put a tag on every DIR entry (see the table
+    below). Both HELLOs carry `decodes`, a 256-bit set of the message codes their sender decodes
+    (tag 2); a peer that sends none, like builds from before it, decodes protocol 1's frozen set.
+    A side sends a message only if the peer decodes its code, and otherwise the older message,
+    which retires once no release in the window needs it. Every code today is in protocol 1's
+    set, so the senders check the peer's set from the first message outside it on (task 2.6).
+    A decoder skips tags it does not know and reads a missing one as the old default. Tags remove
+    the position ambiguity of trailing fields: with fields added under two capabilities, a peer
+    that agreed only the later one could not tell where it starts. HELLO's tagged fields go out
+    before anything is agreed, so they must be safe to ignore; on other messages a field that is
+    unsafe to ignore is sent only under a capability.
+  - Records inside other records or lists stay frozen: tagged fields run to the end of a body, so
+    only message bodies have them, and they cost nothing per DIR entry. New data about list items
+    goes in a tagged field of the message, such as a list parallel to theirs, or in a new message.
+  - What a peer cannot skip (a message code, a frame flag, an enum value) stays an error: a code
+    is sent only if the peer decodes it, a flag or enum value only under a capability or a
+    version both speak. Every protocol-1 peer decodes both codec
+    flags.
+  - Capabilities past 64 bits: tag 1 of both HELLOs is kept for the next bits, so the space grows
+    without a new head.
+  - The agent's command line (`acola-agent session [--read-only]`) is a second interface between
+    the two and falls under the same rule: it never changes, since an older agent refuses
+    options it does not know before any HELLO; new session options go in the client's HELLO.
+  - The tagged block kept protocol 1 byte for byte: no message had trailing fields, and earlier
+    builds ignore bytes after the fields they know, so builds from before it interoperate with
+    builds after it [v] (2026-12-05, unit tests of `acola-proto`: an older, a middle and a newer
+    release of one message table exchange messages both ways; HELLOs with unknown tagged fields
+    decode; and from the Intel Mac client to the development host, a client and an agent built
+    before the change each ran a build with the other side built after it, reading the tree and
+    writing an output back).
+  - [?] Two real releases, both ways round, through the smoke suite (task 2.6).
 - Alternatives considered:
 
 | Format | For | Against |
 |---|---|---|
-| Protocol Buffers (`prost`) | a schema file, field-number evolution, every language, well known | a tag per field; `String` and `Vec` per name and entry on decode, so a 4,096-entry DIR page costs thousands of allocations; a `protoc` or `prost-build` step; length-delimited nesting means the header of a DATA message cannot be written before its size is known without copying. Evolution is its real strength, and D5's capability rule covers acola's case |
+| Protocol Buffers (`prost`) | a schema file, field-number evolution, every language, well known | a tag per field; `String` and `Vec` per name and entry on decode, so a 4,096-entry DIR page costs thousands of allocations; a `protoc` or `prost-build` step; length-delimited nesting means the header of a DATA message cannot be written before its size is known without copying. Evolution is its real strength; D5's tagged fields, message-code lists and capabilities cover acola's case |
 | FlatBuffers, Cap'n Proto | zero-copy reads of whole messages; Cap'n Proto has RPC with promise pipelining | alignment and offset tables make small messages 1.5–2× larger, which counts at 6 MB/s (packed Cap'n Proto shrinks it, at a decode cost); builder-style Rust APIs; acola's lanes, priorities and pushes are its own, so their RPC layers go unused |
 | serde formats (`bincode`, `postcard`, `rkyv`) | no schema to write; compact (`postcard` uses varints) | the wire format is whatever the Rust types are, so a refactor changes the protocol silently; an allocation per owned field; Rust only |
 | MessagePack, CBOR | self-describing, easy to debug | field names or indices on the wire, larger and slower to decode, no schema checks |
@@ -738,7 +785,8 @@ Scheduling:
   the many-core host). The 2-CPU host's own Rust (1.75) is too old for the workspace (edition 2024). FreeBSD and macOS
   binaries later (task 11.3). One-off checks are standalone Cargo projects under
   `native/checks/` (own `[workspace]`), built the same way by `native/checks/build.sh NAME`.
-  `acola --install HOST` picks the binary by the host's `uname -sm` and copies it.
+  `acola --install HOST` picks the binary by the host's `uname -sm` and copies it. An agent of
+  another release within the support window needs no install (D5).
 
 ### D15. Observability
 
@@ -1413,7 +1461,7 @@ Local → remote:
 
 | Frame | Class | Body |
 |---|---|---|
-| HELLO | C0 | version, capabilities, session token, tree id, cache key, root NodeRef and attributes, journal token |
+| HELLO | C0 | version, capabilities, session token, tree id, cache key, root NodeRef and attributes, journal token; tagged: the message codes it decodes (D5) |
 | RUN | C0 | argv, working directory, environment variables (D21) |
 | SIGNAL | C0 | INT, TERM or HUP (D21) |
 | CONNECT | C0 | first frame on a direct socket: a new session, or a lane number and the lane token; with `tcp-plain` also the client's key and a nonce (D17) |
@@ -1434,7 +1482,7 @@ Remote → local:
 
 | Frame | Class | Body |
 |---|---|---|
-| HELLO | U0 | version, capabilities, system and architecture (D23), CPU crypto features (D20), cache token or none, staging free space, lane token on a direct socket |
+| HELLO | U0 | version, capabilities, system and architecture (D23), CPU crypto features (D20), cache token or none, staging free space, lane token on a direct socket; tagged: the message codes it decodes (D5) |
 | AUTH | U0 | `tcp-plain` only: the listener's nonce and signature (D17) |
 | IO | U1 | stream (stdout or stderr), bytes (D21) |
 | GETDIR | U1 | req, dir, cached version if any, wanted name |

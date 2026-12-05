@@ -25,19 +25,22 @@ macro_rules! round_trips {
             check_round_trip(&m, &mut buf);
             let body = &buf[header_len(m.body_len())..];
 
-            // Unknown trailing bytes are ignored.
+            // A newer peer's tagged fields, unknown here, are skipped.
             let mut longer = body.to_vec();
-            longer.extend_from_slice(&rng.bytes(1 + case % 17));
+            let tag = 1000 + case as u64;
+            wire::put_tagged(&mut longer, tag, &rng.bytes(case % 17).as_slice());
+            wire::put_tagged(&mut longer, tag + 1, &u64::MAX);
             assert_eq!($msg::decode(m.ty(), &longer), Ok(m.clone()), "case {case}");
 
-            // Every cut inside the fields is an error, not a panic.
+            // Every cut inside a field is an error, not a panic. A cut before a tagged field
+            // leaves a shorter valid body, which encodes to the bytes kept.
             let step = (body.len() / 64).max(1);
             for cut in (0..body.len()).step_by(step) {
-                assert!(
-                    $msg::decode(m.ty(), &body[..cut]).is_err(),
-                    "{} cut {cut}",
-                    m.name()
-                );
+                if let Ok(short) = $msg::decode(m.ty(), &body[..cut]) {
+                    let mut again = Vec::new();
+                    short.encode_body(&mut again);
+                    assert_eq!(again, &body[..cut], "{} cut {cut}", m.name());
+                }
             }
 
             // A compressed frame is refused until the link decompresses it.
@@ -73,6 +76,14 @@ fn codes_names_and_directions() {
         for c in table.iter().flat_map(|m| m.classes) {
             assert_eq!(c.is_local_to_remote(), local);
         }
+    }
+}
+
+#[test]
+fn hello_tag_1_is_kept_for_more_capabilities() {
+    for m in [&LocalMsg::MESSAGES[0], &RemoteMsg::MESSAGES[0]] {
+        assert_eq!(m.name, "HELLO");
+        assert!((m.fields)().iter().all(|f| f.tag != Some(1)));
     }
 }
 

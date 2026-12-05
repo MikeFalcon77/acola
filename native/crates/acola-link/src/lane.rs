@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use acola_proto::wire::{Reader, Wire};
+use acola_proto::wire::{Body, Reader};
 use acola_proto::{Ack, Class, Frame, LocalMsg, Message, Ping, Pong};
 
 use crate::codec::{self, Codec, Decoder, Encoder};
@@ -377,8 +377,8 @@ impl Inbound {
     }
 }
 
-fn decode<'a, T: Wire<'a>>(body: &'a [u8]) -> Result<T> {
-    T::decode(&mut Reader::new(body)).map_err(Error::Proto)
+fn decode<'a, T: Body<'a>>(body: &'a [u8]) -> Result<T> {
+    T::decode_body(&mut Reader::new(body)).map_err(Error::Proto)
 }
 
 #[cfg(test)]

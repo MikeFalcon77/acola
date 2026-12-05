@@ -25,6 +25,10 @@ pub enum Error {
     UnknownType { direction: &'static str, ty: u8 },
     /// A field holds a value its type does not define.
     InvalidValue { what: &'static str, value: u64 },
+    /// A tagged field's tag is not above the previous one's (0 before the first).
+    TagOrder { tag: u64, after: u64 },
+    /// A known tagged field's value does not fill its length.
+    TaggedLength(u64),
     /// The peers' protocol versions do not overlap.
     IncompatibleVersion(Box<VersionMismatch>),
 }
@@ -49,6 +53,8 @@ impl fmt::Display for Error {
                 write!(f, "unknown message type {ty:#04x} ({direction})")
             }
             Error::InvalidValue { what, value } => write!(f, "invalid {what}: {value}"),
+            Error::TagOrder { tag, after } => write!(f, "tagged field {tag} after {after}"),
+            Error::TaggedLength(tag) => write!(f, "tagged field {tag} has bytes left over"),
             Error::IncompatibleVersion(m) => m.fmt(f),
         }
     }

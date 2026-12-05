@@ -19,6 +19,8 @@ pub struct RecordInfo {
 }
 
 pub struct FieldInfo {
+    /// The tag of a tagged field; none for a fixed field.
+    pub tag: Option<u64>,
     pub name: &'static str,
     pub ty: String,
     pub doc: &'static str,
@@ -60,17 +62,29 @@ fn para(out: &mut String, doc: &str) {
     }
 }
 
-fn field_table(out: &mut String, fields: fn() -> Vec<FieldInfo>) {
-    let fields = fields();
-    if fields.is_empty() {
-        out.push_str("Empty body.\n\n");
-        return;
+pub(crate) fn field_table(out: &mut String, fields: fn() -> Vec<FieldInfo>) {
+    let (fixed, tagged): (Vec<_>, Vec<_>) = fields().into_iter().partition(|f| f.tag.is_none());
+    if fixed.is_empty() {
+        out.push_str(if tagged.is_empty() {
+            "Empty body.\n\n"
+        } else {
+            "No fixed fields.\n\n"
+        });
+    } else {
+        out.push_str("| Field | Encoding | Notes |\n|---|---|---|\n");
+        for f in fixed {
+            let _ = writeln!(out, "| `{}` | {} | {} |", f.name, f.ty, text(f.doc));
+        }
+        out.push('\n');
     }
-    out.push_str("| Field | Encoding | Notes |\n|---|---|---|\n");
-    for f in fields {
-        writeln!(out, "| `{}` | {} | {} |", f.name, f.ty, text(f.doc)).unwrap();
+    if !tagged.is_empty() {
+        out.push_str("Tagged fields:\n\n| Tag | Field | Encoding | Notes |\n|---|---|---|---|\n");
+        for f in tagged {
+            let tag = f.tag.unwrap_or_default();
+            let _ = writeln!(out, "| {tag} | `{}` | {} | {} |", f.name, f.ty, text(f.doc));
+        }
+        out.push('\n');
     }
-    out.push('\n');
 }
 
 macro_rules! INTRO {
@@ -81,7 +95,7 @@ macro_rules! INTRO {
 Generated from the message table in `crates/acola-proto/src/messages.rs`; do not edit.
 `cargo test -p acola-proto` fails when this file is stale, and
 `ACOLA_BLESS=1 cargo test -p acola-proto` rewrites it (and fails once, to say so). The reasons behind the format are in
-`openspec/changes/native-protocol/design.md` (D5 framing, D7 priority classes).
+`openspec/changes/native-protocol/design.md` (D5 framing and compatibility, D7 priority classes).
 
 ## Frames
 
@@ -94,12 +108,14 @@ len varint | type u8 | flags u8 | body
 - `len` counts the type, flags and body bytes, so it is at least 2. A `len` above
   {max_frame} bytes ({max_mib} MiB) is an error as soon as it is read.
 - `type` is the message code from the tables below; codes are per direction. An unknown code
-  is an error.
+  is an error, so a new code is sent only when the peer has agreed to it (see Compatibility).
 - `flags` bits: `{zstd:#04x}` the body is a flush of the lane's zstd stream, `{fast:#04x}` the body is
   compressed with the fast codec (D6). At most one of them; other bits are reserved and must be
-  zero. Messages are decoded from uncompressed bodies only: the link decompresses first, and a
-  decompressed body above {max_frame} bytes is an error too.
-- `body` is the message's fields, in table order, with no tags or padding.
+  zero until the peer has agreed to a new one. Messages are decoded from uncompressed bodies
+  only: the link decompresses first, and a decompressed body above {max_frame} bytes is an error
+  too.
+- `body` is the message's fixed fields, in table order, with no tags or padding, then its
+  tagged fields, if any, to the end of the body.
 
 ## Field encodings
 
@@ -112,16 +128,42 @@ len varint | type u8 | flags u8 | body
   UTF-8. Decoders borrow them from the receive buffer.
 - An optional value is one byte 0 (absent), or 1 followed by the value.
 - A list is a varint count, then each element. A count above the bytes left is an error.
+- A tagged field is `tag varint | len varint | value`. Tags start at 1 and rise strictly within a
+  body. A known field's value is encoded as its type says and fills `len` exactly; a field whose
+  tag the decoder does not know is skipped.
 - NodeRef is a varint: the local file id, or a remote id with the top bit set (D3).
 - Times are nanoseconds since the Unix epoch. Errno values are Linux's numbers.
 
 Malformed input gives an error, never a panic; the decoder is fuzzed (`native/fuzz/`).
 
-## Evolution
+## Compatibility
 
-A message gains fields only at its end, each sent only under a capability both HELLOs offered.
-A decoder ignores bytes after the fields it knows. Records inside lists never change. A new
-message type is sent only under a capability.
+A release works with every peer release within the support window, older or newer, in both
+directions: an older client with a newer agent, and a newer client with an older agent (D5). The
+format changes only in these ways:
+
+- Fixed fields never change: not in messages, not in records, not in `HelloHead`. A message's
+  layout is fixed by its code.
+- A message gains fields only as tagged fields, for data that is optional or rarely sent, whose
+  few bytes do not matter when it is. An older peer skips them, so a field that is unsafe to
+  ignore is sent only under a capability both HELLOs offered. HELLO's tagged fields go out
+  before anything is agreed, so they must be safe to ignore. A newer peer reads a tagged field
+  that is absent as its old default.
+- Data that most messages of a hot path would carry, or a changed layout or meaning, is a new
+  message with its own code and fixed fields, named with a version suffix (`DIR_V2`). It is sent
+  only to a peer that decodes it; to other peers the newer side keeps sending the old message,
+  which retires only once no release in the support window needs it.
+- Both HELLOs list the message codes their sender decodes (`decodes`, tag 2); a peer that sends
+  no list decodes protocol 1's codes. A side sends a message only if its code is in the peer's
+  list.
+- Records inside other records or lists never change; a message carries new data about them in
+  a tagged field, such as a list parallel to theirs.
+- A new frame flag or enum value is sent only under a capability both HELLOs offered, or a
+  protocol version both speak.
+- A peer ignores capability bits it does not know. Once the 64 bits run out, tag 1 of both
+  HELLOs carries the next ones.
+- The agent's command line (`acola-agent session [--read-only]`) is part of the same contract
+  and never changes; new session options go in the client's HELLO.
 
 "
     };
@@ -140,10 +182,15 @@ pub fn protocol_md() -> String {
     out.push_str("## Versions and capabilities\n\n");
     out.push_str(
         "Both HELLOs start with `HelloHead` (`version`, `min_version`, `release`, `capabilities`), \
-         whose layout never changes, so a peer reads it before the rest of the body. Two peers are \
+         whose layout never changes, so `HelloHead::peek` reads it alone. Two peers are \
          compatible when each one's `version` is at least the other's `min_version`; the \
-         session then speaks the lower `version` and uses the capabilities both offered. \
-         Otherwise the session ends with an error naming both releases and versions.\n\n",
+         session then speaks the lower `version` and uses the capabilities both offered, so \
+         the newer side speaks the older side's protocol. Otherwise the session ends before the \
+         command starts, with an error naming both releases and versions and the side to \
+         update.\n\n\
+         Support window: a release accepts the protocol versions of every release from the 12 \
+         months before it, and at least the two versions before its own; its `min_version` \
+         rises only past both.\n\n",
     );
     writeln!(
         out,
