@@ -27,15 +27,17 @@ acola is written in Rust with its own protocol. Milestone M1, native acola over 
 fetched on demand, is done: the wire format, the link, the local tree server, the remote file
 system and the command with its output are built, the smoke suite passes, and over a WAN link
 acola is faster than the prototype on every corpus row compared (task 5.9). Next is M2: the
-metadata cache and kept outputs, for warm and incremental builds. The design, specs and tasks
-are in [openspec/](openspec/), and the order of work is in the
-[execution plan](openspec/reference/project/execution-plan.md). How to build, install and use it
-is in [docs/usage.md](docs/usage.md), and how it works (the agent's file system, the protocol,
-copying back) in [DESIGN.md](DESIGN.md). The first release, a prerelease, is
+metadata cache and kept outputs, for warm and incremental builds. How to build, install and use
+it is in [docs/usage.md](docs/usage.md). The first release, a prerelease, is
 [v2026.12.0-rc0](https://github.com/soylent-io/acola/releases/tag/v2026.12.0-rc0): Linux x86-64
 (.deb, .rpm, .tar.gz) and macOS (.zip, with the Linux agent). The benchmarks and the
 correctness run below were measured on earlier commits, all contained in it.
 
+- **Design** ([DESIGN.md](DESIGN.md)): how acola works as built: the agent's FUSE file system,
+  the native protocol, and how results are copied back.
+- **Specs and plan** ([openspec/](openspec/)): the design decisions, specs and tasks of each
+  change, and the order of work across them in the
+  [execution plan](openspec/reference/project/execution-plan.md).
 - **Benchmarks** ([BENCHMARKS.md](BENCHMARKS.md)): clean builds of a corpus of projects on the
   builder, locally, through the prototype and through native acola, from a LAN and a WAN client.
   Over the LAN, builds that keep their outputs on the host take 0–12% longer than local and are
@@ -43,8 +45,8 @@ correctness run below were measured on earlier commits, all contained in it.
   than the prototype on the 8 rows run through both.
 - **File-system correctness** ([tests/fsx/FSX.md](tests/fsx/FSX.md)): pjdfstest, fsx,
   fsstress and a write-back scenario through native acola, with the issues found ranked by their
-  effect on builds: three open (one not reproduced, no fallocate, no FIFOs or sockets in the tree)
-  and those fixed since.
+  effect on builds: two open (no fallocate, no FIFOs or sockets in the tree) and those fixed
+  since.
 
 ## Features
 
