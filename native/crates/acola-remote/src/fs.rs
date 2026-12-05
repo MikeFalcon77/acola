@@ -1,0 +1,1891 @@
+//! The remote file system's state (design.md D9, D10, D13), without FUSE: nodes and listings
+//! fetched whole and coalesced, content in the RAM store, the build's writes staged on the host's
+//! disk and journaled upstream, uploads delayed and cancellable.
+//!
+//! Operations answer through a callback, at once or when the data they wait for arrives, so no
+//! thread blocks on the network. The FUSE adapter (`fuse.rs`) and the tests drive the same code.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::fs::File;
+use std::io;
+use std::os::unix::fs::FileExt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime};
+
+use acola_proto::{
+    Class, CloseWrite, GetDir, Kind, LocalMsg, NewLink, NewNode, NewSymlink, NodeRef, Read,
+    RemoteMsg, Remove, Rename, SetAttr,
+};
+
+use crate::store::{CHUNK, Store};
+
+pub type Ino = u64;
+/// The root's inode.
+pub const ROOT: Ino = 1;
+/// An errno, in the build host's numbering.
+pub type Errno = i32;
+/// How an operation answers: at once, or once what it waits for has arrived.
+pub type Done<T> = Box<dyn FnOnce(Result<T, Errno>) + Send>;
+
+/// An answer that runs with the state locked.
+type Then<T> = Box<dyn FnOnce(&mut State, Result<T, Errno>) + Send>;
+
+/// An upload starts this long after the last close of a file (D13).
+pub const UPLOAD_DELAY: Duration = Duration::from_millis(100);
+/// Outputs of at least this size are announced by their BLAKE3 hash (D13).
+pub const HASH_MIN: u64 = 1 << 20;
+/// The sequential readahead window grows up to this many chunks (D1).
+const MAX_WINDOW: u64 = 32;
+/// WDATA is read and queued in pieces of this size.
+pub const UPLOAD_PIECE: usize = 1 << 20;
+
+/// Where the remote's messages go: the lane, or a fake in tests.
+pub trait Upstream: Send + Sync {
+    fn send(&self, msg: &RemoteMsg<'_>);
+    fn wdata(&self, content: u64, offset: u64, bytes: Vec<u8>);
+    /// Jobs of `class` not written yet.
+    fn queued(&self, class: Class) -> usize;
+}
+
+/// An object's attributes as the build sees them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attr {
+    pub ino: Ino,
+    pub kind: Kind,
+    /// Permission bits.
+    pub mode: u32,
+    pub size: u64,
+    pub mtime: i64,
+    pub ctime: i64,
+    pub nlink: u32,
+}
+
+/// An entry of a directory snapshot, for readdir.
+#[derive(Debug, Clone)]
+pub struct DirItem {
+    pub name: Box<[u8]>,
+    pub attr: Attr,
+}
+
+/// Counters for `--stats` (D15), sent in EXIT.
+#[derive(Debug, Default, Clone)]
+pub struct Counters {
+    pub dir_requests: u64,
+    pub dir_pages: u64,
+    pub read_requests: u64,
+    pub copy_requests: u64,
+    pub data_bytes: u64,
+    /// Operations that had to wait for the network, by kind.
+    pub dir_misses: u64,
+    pub data_misses: u64,
+    /// Waits that joined a request already in flight.
+    pub coalesced: u64,
+    pub store_hits: u64,
+    /// Time operations waited on the network, metadata and data (C1, C2).
+    pub stall_meta_ns: u64,
+    pub stall_data_ns: u64,
+    pub journal_ops: u64,
+    pub uploads: u64,
+    pub upload_bytes: u64,
+    pub upload_skipped: u64,
+    pub upload_cancelled: u64,
+    pub errors: u64,
+}
+
+impl Counters {
+    pub fn list(&self) -> Vec<(&'static str, u64)> {
+        vec![
+            ("dir_requests", self.dir_requests),
+            ("dir_pages", self.dir_pages),
+            ("read_requests", self.read_requests),
+            ("copy_requests", self.copy_requests),
+            ("data_bytes", self.data_bytes),
+            ("dir_misses", self.dir_misses),
+            ("data_misses", self.data_misses),
+            ("coalesced", self.coalesced),
+            ("store_hits", self.store_hits),
+            ("stall_meta_ns", self.stall_meta_ns),
+            ("stall_data_ns", self.stall_data_ns),
+            ("journal_ops", self.journal_ops),
+            ("uploads", self.uploads),
+            ("upload_bytes", self.upload_bytes),
+            ("upload_skipped", self.upload_skipped),
+            ("upload_cancelled", self.upload_cancelled),
+            ("errors", self.errors),
+        ]
+    }
+}
+
+/// A listing as far as it has arrived (D1): entries by name, the pages seen.
+#[derive(Default)]
+struct Listing {
+    entries: BTreeMap<Box<[u8]>, Ino>,
+    pages: BTreeSet<u32>,
+    last: Option<u32>,
+}
+
+impl Listing {
+    fn complete() -> Listing {
+        Listing {
+            pages: BTreeSet::from([0]),
+            last: Some(0),
+            ..Listing::default()
+        }
+    }
+
+    fn is_complete(&self) -> bool {
+        self.last
+            .is_some_and(|l| self.pages.len() as u64 == u64::from(l) + 1)
+    }
+}
+
+/// Content the build wrote, in an unlinked file in staging.
+struct Staged {
+    file: Arc<File>,
+    /// Open handles that may write.
+    writers: u32,
+    /// Changed since its last CLOSE_WRITE (or never sent).
+    dirty: bool,
+    /// The last writer's close.
+    closed: Option<Instant>,
+    /// The file is an upload's content: the next write copies it first.
+    frozen: bool,
+}
+
+struct Node {
+    r: NodeRef,
+    kind: Kind,
+    mode: u32,
+    size: u64,
+    mtime: i64,
+    ctime: i64,
+    /// The local version (D3) of the content in the store.
+    version: u64,
+    target: Box<[u8]>,
+    /// (parent, name) for each name; the first is the one journal operations use.
+    names: Vec<(Ino, Box<[u8]>)>,
+    listing: Option<Listing>,
+    /// A GETDIR is in flight.
+    fetching: bool,
+    /// The last GETDIR failed: waiters answer this, then it clears.
+    dir_error: Option<Errno>,
+    staged: Option<Staged>,
+    /// Open handles: an object without names keeps its staged content while any is open.
+    opens: u32,
+    /// The next chunk a sequential reader asks for, and the readahead window in chunks.
+    ra_next: u64,
+    ra_window: u64,
+}
+
+impl Node {
+    fn attr(&self, ino: Ino) -> Attr {
+        Attr {
+            ino,
+            kind: self.kind,
+            mode: self.mode,
+            size: self.size,
+            mtime: self.mtime,
+            ctime: self.ctime,
+            nlink: self.names.len().max(1) as u32,
+        }
+    }
+}
+
+/// What a request in flight is for.
+enum Pending {
+    Dir(Ino),
+    /// Chunks `[first, first + count)` of a file.
+    Chunks(Ino, u64, u64),
+    /// The whole file, into a staging file.
+    Copy(Ino),
+}
+
+/// A content copied up for writing: the staging file being filled.
+struct Copy {
+    file: Arc<File>,
+    failed: Option<Errno>,
+}
+
+/// An upload in progress or waiting for its hash answer.
+struct Upload {
+    content: u64,
+    object: Ino,
+    file: Arc<File>,
+    size: u64,
+    sent: u64,
+    /// Waiting for APPLIED's answer to the hash (D13).
+    asked: bool,
+}
+
+/// A file ready to be journaled: frozen in [`State::take_due`], hashed outside the lock.
+pub struct Due {
+    ino: Ino,
+    content: u64,
+    pub file: Arc<File>,
+    pub size: u64,
+    mtime: i64,
+}
+
+type Retry = Box<dyn FnOnce(&mut State, &dyn Upstream) + Send>;
+
+pub struct State {
+    nodes: HashMap<Ino, Node>,
+    by_ref: HashMap<NodeRef, Ino>,
+    next_ino: Ino,
+    next_req: u64,
+    next_remote: u64,
+    next_content: u64,
+    next_fh: u64,
+    seq: u64,
+    pending: HashMap<u64, Pending>,
+    dir_wait: HashMap<Ino, Vec<Retry>>,
+    chunk_wait: HashMap<(Ino, u64), Vec<Retry>>,
+    /// Chunks requested and not arrived; a failed one holds its errno until its waiters ran.
+    inflight: HashMap<(Ino, u64), Option<Errno>>,
+    copies: HashMap<Ino, Copy>,
+    copy_wait: HashMap<Ino, Vec<Retry>>,
+    store: Store,
+    staging: PathBuf,
+    /// Open handles: inode and whether it may write.
+    handles: HashMap<u64, (Ino, bool)>,
+    dir_snapshots: HashMap<u64, Arc<Vec<DirItem>>>,
+    uploads: VecDeque<Upload>,
+    read_only: bool,
+    pub stats: Counters,
+}
+
+/// The remote file system: [`State`] behind a lock, and where its messages go.
+pub struct Fs {
+    state: Mutex<State>,
+    up: Arc<dyn Upstream>,
+}
+
+fn now_ns() -> i64 {
+    acola_proto::wire_time(SystemTime::now())
+}
+
+fn io_errno(e: &io::Error) -> Errno {
+    e.raw_os_error().unwrap_or(libc::EIO)
+}
+
+/// Answers with the time it waited counted as a stall of metadata or data.
+fn timed<T: 'static>(data: bool, done: Done<T>) -> Then<T> {
+    let start = Instant::now();
+    Box::new(move |s: &mut State, r| {
+        let ns = start.elapsed().as_nanos() as u64;
+        if data {
+            s.stats.stall_data_ns += ns;
+        } else {
+            s.stats.stall_meta_ns += ns;
+        }
+        done(r)
+    })
+}
+
+/// What a staged write needs first.
+enum Writable {
+    Ready(Arc<File>),
+    Wait,
+}
+
+impl Fs {
+    /// A file system of the tree whose root is `root` with `attr`, staging writes in `staging`.
+    pub fn new(
+        root: NodeRef,
+        attr: &acola_proto::Attr<'_>,
+        staging: PathBuf,
+        store_cap: u64,
+        read_only: bool,
+        up: Arc<dyn Upstream>,
+    ) -> Fs {
+        let mut s = State {
+            nodes: HashMap::new(),
+            by_ref: HashMap::new(),
+            next_ino: ROOT,
+            next_req: 1,
+            next_remote: 1,
+            next_content: 1,
+            next_fh: 1,
+            seq: 0,
+            pending: HashMap::new(),
+            dir_wait: HashMap::new(),
+            chunk_wait: HashMap::new(),
+            inflight: HashMap::new(),
+            copies: HashMap::new(),
+            copy_wait: HashMap::new(),
+            store: Store::new(store_cap),
+            staging,
+            handles: HashMap::new(),
+            dir_snapshots: HashMap::new(),
+            uploads: VecDeque::new(),
+            read_only,
+            stats: Counters::default(),
+        };
+        let ino = s.learn(root, attr);
+        debug_assert_eq!(ino, ROOT);
+        Fs {
+            state: Mutex::new(s),
+            up,
+        }
+    }
+
+    pub fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&mut State, &dyn Upstream) -> R) -> R {
+        let mut s = self.lock();
+        f(&mut s, &*self.up)
+    }
+
+    /// A message from the local side for the file system: listings, data, errors, APPLIED.
+    pub fn on_msg(&self, msg: &LocalMsg<'_>) {
+        self.with(|s, up| s.on_msg(up, msg));
+    }
+
+    pub fn lookup(&self, parent: Ino, name: &[u8], done: Done<Option<Attr>>) {
+        let name: Box<[u8]> = name.into();
+        self.with(|s, up| s.lookup(up, parent, name, timed(false, done)));
+    }
+
+    pub fn getattr(&self, ino: Ino) -> Result<Attr, Errno> {
+        self.lock().attr(ino)
+    }
+
+    pub fn readlink(&self, ino: Ino) -> Result<Vec<u8>, Errno> {
+        let s = self.lock();
+        let n = s.node(ino)?;
+        if n.kind != Kind::Symlink {
+            return Err(libc::EINVAL);
+        }
+        Ok(n.target.to_vec())
+    }
+
+    /// Opens a directory once its listing is whole; the handle reads a snapshot of it.
+    pub fn opendir(&self, ino: Ino, done: Done<u64>) {
+        self.with(|s, up| s.opendir(up, ino, timed(false, done)));
+    }
+
+    pub fn readdir(&self, fh: u64) -> Option<Arc<Vec<DirItem>>> {
+        self.lock().dir_snapshots.get(&fh).cloned()
+    }
+
+    pub fn releasedir(&self, fh: u64) {
+        self.lock().dir_snapshots.remove(&fh);
+    }
+
+    /// Opens a file; `write` asks for write access, copying local content up first unless
+    /// `truncate`.
+    pub fn open(&self, ino: Ino, write: bool, truncate: bool, done: Done<u64>) {
+        self.with(|s, up| s.open(up, ino, write, truncate, timed(true, done)));
+    }
+
+    pub fn release(&self, fh: u64) {
+        self.lock().release(fh, Instant::now());
+    }
+
+    pub fn read(&self, ino: Ino, offset: u64, size: u32, done: Done<Vec<u8>>) {
+        self.with(|s, up| s.read(up, ino, offset, size as u64, true, timed(true, done)));
+    }
+
+    pub fn write(&self, fh: u64, offset: u64, data: &[u8]) -> Result<u32, Errno> {
+        self.lock().write(fh, offset, data)
+    }
+
+    pub fn create(&self, parent: Ino, name: &[u8], mode: u32, done: Done<(Attr, u64)>) {
+        let name: Box<[u8]> = name.into();
+        self.with(|s, up| s.create(up, parent, name, mode, timed(false, done)));
+    }
+
+    pub fn mkdir(&self, parent: Ino, name: &[u8], mode: u32, done: Done<Attr>) {
+        let name: Box<[u8]> = name.into();
+        self.with(|s, up| s.mkdir(up, parent, name, mode, timed(false, done)));
+    }
+
+    pub fn symlink(&self, parent: Ino, name: &[u8], target: &[u8], done: Done<Attr>) {
+        let (name, target): (Box<[u8]>, Box<[u8]>) = (name.into(), target.into());
+        self.with(|s, up| s.symlink(up, parent, name, target, timed(false, done)));
+    }
+
+    pub fn link(&self, ino: Ino, parent: Ino, name: &[u8], done: Done<Attr>) {
+        let name: Box<[u8]> = name.into();
+        self.with(|s, up| s.link(up, ino, parent, name, timed(false, done)));
+    }
+
+    pub fn unlink(&self, parent: Ino, name: &[u8], dir: bool, done: Done<()>) {
+        let name: Box<[u8]> = name.into();
+        self.with(|s, up| s.unlink(up, parent, name, dir, timed(false, done)));
+    }
+
+    pub fn rename(
+        &self,
+        parent: Ino,
+        name: &[u8],
+        new_parent: Ino,
+        new_name: &[u8],
+        flags: u32,
+        done: Done<()>,
+    ) {
+        let (name, new_name): (Box<[u8]>, Box<[u8]>) = (name.into(), new_name.into());
+        self.with(|s, up| {
+            s.rename(
+                up,
+                parent,
+                name,
+                new_parent,
+                new_name,
+                flags,
+                timed(false, done),
+            )
+        });
+    }
+
+    pub fn setattr(&self, ino: Ino, set: SetAttrs, done: Done<Attr>) {
+        self.with(|s, up| s.setattr(up, ino, set, timed(true, done)));
+    }
+
+    /// The resolved path of `node` below the root, once the listings on its way are known.
+    pub fn path_of(&self, node: NodeRef) -> Option<Vec<Box<[u8]>>> {
+        self.lock().path_of(node)
+    }
+
+    /// Files whose last close is `UPLOAD_DELAY` old, or all written files with `all`, frozen
+    /// for their CLOSE_WRITE.
+    pub fn take_due(&self, all: bool) -> Vec<Due> {
+        self.lock().take_due(Instant::now(), all)
+    }
+
+    /// Journals CLOSE_WRITE for `due` (with its hash, if it has one), then its mtime, and queues
+    /// its upload.
+    pub fn close_write(&self, due: Due, hash: Option<[u8; 32]>) {
+        self.with(|s, up| s.close_write(up, due, hash));
+    }
+
+    /// The next upload piece to send: content id, file, offset and length.
+    pub fn next_piece(&self) -> Option<(u64, Arc<File>, u64, usize)> {
+        self.lock().next_piece()
+    }
+
+    pub fn piece_sent(&self, content: u64, len: usize) {
+        self.lock().piece_sent(content, len);
+    }
+
+    /// Journals the files that are due (all written files with `all`), hashing those of
+    /// [`HASH_MIN`] or more, then queues upload pieces while the upload class holds less than
+    /// `room` bytes. Called from one thread only.
+    pub fn upload_step(&self, all: bool, room: usize) {
+        for due in self.take_due(all) {
+            let hash = if due.size >= HASH_MIN {
+                hash_file(&due.file, due.size).ok()
+            } else {
+                None
+            };
+            self.close_write(due, hash);
+        }
+        while self.up.queued(Class::U4) < room {
+            let Some((content, file, offset, len)) = self.next_piece() else {
+                break;
+            };
+            let mut buf = vec![0; len];
+            // A staged file that can't be read back (a bug or a failing disk): the piece goes
+            // empty, so the client reports the content missing.
+            if file.read_exact_at(&mut buf, offset).is_err() {
+                buf.clear();
+                self.lock().stats.errors += 1;
+            }
+            self.up.wdata(content, offset, buf);
+            self.piece_sent(content, len);
+        }
+    }
+
+    /// A written file is still to be journaled.
+    pub fn writes_pending(&self) -> bool {
+        self.lock()
+            .nodes
+            .values()
+            .any(|n| !n.names.is_empty() && n.staged.as_ref().is_some_and(|st| st.dirty))
+    }
+
+    pub fn staging_dir(&self) -> PathBuf {
+        self.lock().staging.clone()
+    }
+
+    /// No upload is queued or waits for its hash answer.
+    pub fn uploads_done(&self) -> bool {
+        self.lock().uploads.is_empty()
+    }
+
+    pub fn stats(&self) -> Counters {
+        self.lock().stats.clone()
+    }
+}
+
+/// SETATTR's changes.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SetAttrs {
+    pub mode: Option<u32>,
+    pub size: Option<u64>,
+    pub atime: Option<i64>,
+    pub mtime: Option<i64>,
+}
+
+impl State {
+    fn node(&self, ino: Ino) -> Result<&Node, Errno> {
+        self.nodes.get(&ino).ok_or(libc::ENOENT)
+    }
+
+    fn attr(&self, ino: Ino) -> Result<Attr, Errno> {
+        Ok(self.node(ino)?.attr(ino))
+    }
+
+    fn new_ino(&mut self) -> Ino {
+        let ino = self.next_ino;
+        self.next_ino += 1;
+        ino
+    }
+
+    fn new_req(&mut self) -> u64 {
+        let r = self.next_req;
+        self.next_req += 1;
+        r
+    }
+
+    fn new_node(r: NodeRef, kind: Kind, mode: u32) -> Node {
+        let t = now_ns();
+        Node {
+            r,
+            kind,
+            mode,
+            size: 0,
+            mtime: t,
+            ctime: t,
+            version: 0,
+            target: Box::default(),
+            names: Vec::new(),
+            listing: None,
+            fetching: false,
+            dir_error: None,
+            staged: None,
+            opens: 0,
+            ra_next: 0,
+            ra_window: 1,
+        }
+    }
+
+    /// The inode of local object `r`, made or updated from `a`. Objects the build changed keep
+    /// what the build gave them.
+    fn learn(&mut self, r: NodeRef, a: &acola_proto::Attr<'_>) -> Ino {
+        if let Some(&ino) = self.by_ref.get(&r) {
+            let n = self.nodes.get_mut(&ino).unwrap();
+            if n.staged.is_none() && n.listing.as_ref().is_none_or(|l| !l.is_complete()) {
+                if n.version != a.ctime as u64 {
+                    for c in 0..n.size.div_ceil(CHUNK).max(1) {
+                        self.store.remove((ino, c));
+                    }
+                }
+                (n.kind, n.mode, n.size, n.mtime, n.ctime) =
+                    (a.kind, a.mode, a.size, a.mtime, a.ctime);
+                n.version = a.ctime as u64;
+                n.target = a.target.into();
+            }
+            return ino;
+        }
+        let ino = self.new_ino();
+        let mut n = State::new_node(r, a.kind, a.mode);
+        (n.size, n.mtime, n.ctime, n.version) = (a.size, a.mtime, a.ctime, a.ctime as u64);
+        n.target = a.target.into();
+        self.nodes.insert(ino, n);
+        self.by_ref.insert(r, ino);
+        ino
+    }
+
+    fn on_msg(&mut self, up: &dyn Upstream, msg: &LocalMsg<'_>) {
+        match msg {
+            LocalMsg::Dir(d) => {
+                let ino = match d.req {
+                    Some(req) => match self.pending.get(&req) {
+                        Some(Pending::Dir(ino)) => *ino,
+                        _ => return,
+                    },
+                    None => match self.by_ref.get(&d.dir) {
+                        Some(&ino) => ino,
+                        None => return,
+                    },
+                };
+                self.dir_page(up, ino, d);
+                if let Some(req) = d.req
+                    && self.nodes[&ino]
+                        .listing
+                        .as_ref()
+                        .is_some_and(Listing::is_complete)
+                {
+                    self.pending.remove(&req);
+                }
+            }
+            LocalMsg::Data(d) => {
+                let Some(req) = d.req else { return };
+                self.data(up, req, d);
+            }
+            LocalMsg::Err(e) => {
+                if let Some(p) = self.pending.remove(&e.req) {
+                    self.stats.errors += 1;
+                    self.failed(up, p, e.errno as Errno);
+                }
+            }
+            LocalMsg::Applied(a) => {
+                for h in &a.hashed {
+                    let Some(i) = self.uploads.iter().position(|u| u.content == h.content) else {
+                        continue;
+                    };
+                    if h.have {
+                        self.uploads.remove(i);
+                        self.stats.upload_skipped += 1;
+                    } else {
+                        self.uploads[i].asked = false;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn dir_page(&mut self, up: &dyn Upstream, ino: Ino, d: &acola_proto::Dir<'_>) {
+        let complete = match &self.nodes[&ino].listing {
+            Some(l) => l.is_complete() || l.pages.contains(&d.page),
+            None => false,
+        };
+        // A whole listing is never replaced in a session: the build may have changed it.
+        if complete || self.nodes[&ino].kind != Kind::Dir {
+            return;
+        }
+        self.stats.dir_pages += 1;
+        let mut learned = Vec::with_capacity(d.entries.len());
+        for e in &d.entries {
+            let child = self.learn(e.node, &e.attr);
+            let n = self.nodes.get_mut(&child).unwrap();
+            if !n.names.iter().any(|(p, nm)| *p == ino && **nm == *e.name) {
+                n.names.push((ino, e.name.into()));
+            }
+            learned.push((Box::<[u8]>::from(e.name), child));
+        }
+        let n = self.nodes.get_mut(&ino).unwrap();
+        let l = n.listing.get_or_insert_with(Listing::default);
+        l.entries.extend(learned);
+        l.pages.insert(d.page);
+        if d.last {
+            l.last = Some(d.page);
+        }
+        if l.is_complete() {
+            n.fetching = false;
+        }
+        self.wake_dir(up, ino);
+    }
+
+    fn wake_dir(&mut self, up: &dyn Upstream, ino: Ino) {
+        for retry in self.dir_wait.remove(&ino).unwrap_or_default() {
+            retry(self, up);
+        }
+    }
+
+    fn wake_chunk(&mut self, up: &dyn Upstream, key: (Ino, u64)) {
+        for retry in self.chunk_wait.remove(&key).unwrap_or_default() {
+            retry(self, up);
+        }
+    }
+
+    fn data(&mut self, up: &dyn Upstream, req: u64, d: &acola_proto::Data<'_>) {
+        self.stats.data_bytes += d.bytes.len() as u64;
+        match self.pending.get(&req) {
+            Some(&Pending::Chunks(ino, first, count)) => {
+                let Some(n) = self.nodes.get_mut(&ino) else {
+                    self.pending.remove(&req);
+                    return;
+                };
+                if n.version != d.version {
+                    // The file changed locally: these bytes are its new version.
+                    n.version = d.version;
+                    n.ctime = d.version as i64;
+                }
+                if d.eof {
+                    n.size = d.offset + d.bytes.len() as u64;
+                }
+                let c = d.offset / CHUNK;
+                let last = d.eof || c + 1 >= first + count;
+                if d.offset.is_multiple_of(CHUNK) {
+                    self.store.insert((ino, c), d.version, d.bytes.into());
+                    self.inflight.remove(&(ino, c));
+                    self.wake_chunk(up, (ino, c));
+                }
+                if last {
+                    self.pending.remove(&req);
+                    // Chunks past the end, or not sent: their waiters retry and ask again.
+                    for c in first..first + count {
+                        if self.inflight.remove(&(ino, c)).is_some() {
+                            self.wake_chunk(up, (ino, c));
+                        }
+                    }
+                }
+            }
+            Some(&Pending::Copy(ino)) => {
+                if let Some(c) = self.copies.get_mut(&ino)
+                    && c.failed.is_none()
+                    && let Err(e) = c.file.write_all_at(d.bytes, d.offset)
+                {
+                    c.failed = Some(io_errno(&e));
+                }
+                if d.eof {
+                    self.pending.remove(&req);
+                    self.copied(up, ino, Some(d.offset + d.bytes.len() as u64));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn failed(&mut self, up: &dyn Upstream, p: Pending, errno: Errno) {
+        match p {
+            Pending::Dir(ino) => {
+                if let Some(n) = self.nodes.get_mut(&ino) {
+                    n.fetching = false;
+                    n.dir_error = Some(errno);
+                }
+                self.wake_dir(up, ino);
+                if let Some(n) = self.nodes.get_mut(&ino) {
+                    n.dir_error = None;
+                }
+            }
+            Pending::Chunks(ino, first, count) => {
+                for c in first..first + count {
+                    if let Some(e) = self.inflight.get_mut(&(ino, c)) {
+                        *e = Some(errno);
+                        self.wake_chunk(up, (ino, c));
+                        self.inflight.remove(&(ino, c));
+                    }
+                }
+            }
+            Pending::Copy(ino) => {
+                if let Some(c) = self.copies.get_mut(&ino) {
+                    c.failed = Some(errno);
+                }
+                self.copied(up, ino, None);
+            }
+        }
+    }
+
+    /// A directory's listing as far as it is known; asks for it if it is not complete.
+    fn fetch_dir(&mut self, up: &dyn Upstream, ino: Ino, wanted: Option<&[u8]>) {
+        let n = &self.nodes[&ino];
+        if n.fetching {
+            self.stats.coalesced += 1;
+            return;
+        }
+        let r = n.r;
+        let req = self.new_req();
+        self.nodes.get_mut(&ino).unwrap().fetching = true;
+        self.pending.insert(req, Pending::Dir(ino));
+        self.stats.dir_requests += 1;
+        up.send(&RemoteMsg::GetDir(GetDir {
+            req,
+            dir: r,
+            cached: None,
+            wanted,
+        }));
+    }
+
+    /// Runs `f` once the directory `ino`'s listing is whole: now, or after it arrives.
+    fn with_listing<T: 'static>(
+        &mut self,
+        up: &dyn Upstream,
+        ino: Ino,
+        wanted: Option<&[u8]>,
+        done: Then<T>,
+        f: impl FnOnce(&mut State, &dyn Upstream) -> Result<T, Errno> + Send + 'static,
+    ) {
+        if let Err(e) = self.listable(ino) {
+            return done(self, Err(e));
+        }
+        if self.complete(ino) {
+            let r = f(self, up);
+            return done(self, r);
+        }
+        let again: Option<Box<[u8]>> = wanted.map(Into::into);
+        self.wait_listing(up, ino, wanted, move |s, up| {
+            s.with_listing(up, ino, again.as_deref(), done, f)
+        });
+    }
+
+    fn lookup(
+        &mut self,
+        up: &dyn Upstream,
+        parent: Ino,
+        name: Box<[u8]>,
+        done: Then<Option<Attr>>,
+    ) {
+        // A name in a page that has arrived needs no more of the listing (D1).
+        if let Ok(n) = self.node(parent)
+            && let Some(l) = &n.listing
+            && let Some(&child) = l.entries.get(&name)
+        {
+            let a = self.attr(child);
+            return done(self, a.map(Some));
+        }
+        let wanted = name.clone();
+        self.with_listing(up, parent, Some(&wanted), done, move |s, _| {
+            let child = s.child(parent, &name);
+            child.map(|c| s.attr(c)).transpose()
+        });
+    }
+
+    fn child(&self, parent: Ino, name: &[u8]) -> Option<Ino> {
+        self.nodes[&parent]
+            .listing
+            .as_ref()?
+            .entries
+            .get(name)
+            .copied()
+    }
+
+    fn opendir(&mut self, up: &dyn Upstream, ino: Ino, done: Then<u64>) {
+        self.with_listing(up, ino, None, done, move |s, _| {
+            let l = s.nodes[&ino].listing.as_ref().unwrap();
+            let parent = s.nodes[&ino].names.first().map_or(ROOT, |p| p.0);
+            let mut items = vec![
+                DirItem {
+                    name: (*b".").into(),
+                    attr: s.attr(ino)?,
+                },
+                DirItem {
+                    name: (*b"..").into(),
+                    attr: s.attr(parent)?,
+                },
+            ];
+            for (name, &child) in &l.entries {
+                items.push(DirItem {
+                    name: name.clone(),
+                    attr: s.nodes[&child].attr(child),
+                });
+            }
+            let fh = s.next_fh;
+            s.next_fh += 1;
+            s.dir_snapshots.insert(fh, Arc::new(items));
+            Ok(fh)
+        });
+    }
+
+    fn handle(&mut self, ino: Ino, write: bool) -> u64 {
+        self.nodes.get_mut(&ino).unwrap().opens += 1;
+        let fh = self.next_fh;
+        self.next_fh += 1;
+        self.handles.insert(fh, (ino, write));
+        fh
+    }
+
+    fn open(&mut self, up: &dyn Upstream, ino: Ino, write: bool, truncate: bool, done: Then<u64>) {
+        let kind = match self.node(ino) {
+            Ok(n) => n.kind,
+            Err(e) => return done(self, Err(e)),
+        };
+        if !write {
+            let fh = self.handle(ino, false);
+            return done(self, Ok(fh));
+        }
+        if self.read_only {
+            return done(self, Err(libc::EROFS));
+        }
+        if kind != Kind::File {
+            return done(self, Err(libc::EISDIR));
+        }
+        match self.writable(up, ino, truncate.then_some(0)) {
+            Err(e) => done(self, Err(e)),
+            Ok(Writable::Ready(file)) => {
+                let n = self.nodes.get_mut(&ino).unwrap();
+                // O_TRUNC: the kernel sends no SETATTR after it (FUSE_ATOMIC_O_TRUNC).
+                if truncate && n.size > 0 {
+                    if let Err(e) = file.set_len(0) {
+                        return done(self, Err(io_errno(&e)));
+                    }
+                    let t = now_ns();
+                    (n.size, n.mtime, n.ctime) = (0, t, t);
+                }
+                let st = n.staged.as_mut().unwrap();
+                if truncate {
+                    st.dirty = true;
+                }
+                st.writers += 1;
+                let fh = self.handle(ino, true);
+                done(self, Ok(fh))
+            }
+            Ok(Writable::Wait) => {
+                self.copy_wait
+                    .entry(ino)
+                    .or_default()
+                    .push(Box::new(move |s, up| {
+                        s.open(up, ino, write, truncate, done)
+                    }))
+            }
+        }
+    }
+
+    /// The staging file the build writes `ino`'s content to: made empty with `size` 0, or
+    /// copied up from the local content first (then `Wait`); a frozen file is copied first.
+    fn writable(
+        &mut self,
+        up: &dyn Upstream,
+        ino: Ino,
+        size: Option<u64>,
+    ) -> Result<Writable, Errno> {
+        if let Some(c) = self.copies.get(&ino) {
+            return match c.failed {
+                Some(e) => Err(e),
+                None => Ok(Writable::Wait),
+            };
+        }
+        let n = &self.nodes[&ino];
+        let empty = size == Some(0) || (n.staged.is_none() && n.size == 0);
+        if n.staged.is_some() {
+            return self.thaw(ino, empty).map(Writable::Ready);
+        }
+        let file = Arc::new(self.staging_file().map_err(|e| io_errno(&e))?);
+        if empty {
+            self.stage(ino, file.clone());
+            return Ok(Writable::Ready(file));
+        }
+        // Copy up: every chunk from the store, or the whole file from the local side.
+        let (r, version, size) = (n.r, n.version, n.size);
+        let chunks = size.div_ceil(CHUNK);
+        if (0..chunks).all(|c| self.store.contains((ino, c), version)) {
+            for c in 0..chunks {
+                let bytes = self.store.get((ino, c), version).unwrap();
+                file.write_all_at(&bytes, c * CHUNK)
+                    .map_err(|e| io_errno(&e))?;
+            }
+            self.stage(ino, file.clone());
+            return Ok(Writable::Ready(file));
+        }
+        let req = self.new_req();
+        self.pending.insert(req, Pending::Copy(ino));
+        self.copies.insert(ino, Copy { file, failed: None });
+        self.stats.copy_requests += 1;
+        self.stats.data_misses += 1;
+        up.send(&RemoteMsg::Read(Read {
+            req,
+            node: r,
+            version,
+            offset: 0,
+            length: size,
+            whole: true,
+        }));
+        Ok(Writable::Wait)
+    }
+
+    /// The staged file to write to. An upload reads a frozen one, so a rewrite goes to a copy
+    /// (D13), or to a new empty file with `empty`.
+    fn thaw(&mut self, ino: Ino, empty: bool) -> Result<Arc<File>, Errno> {
+        let n = &self.nodes[&ino];
+        let st = n.staged.as_ref().ok_or(libc::EIO)?;
+        if !st.frozen {
+            return Ok(st.file.clone());
+        }
+        let file = self.staging_file().map_err(|e| io_errno(&e))?;
+        if !empty {
+            copy_file(&st.file, &file, n.size).map_err(|e| io_errno(&e))?;
+        }
+        let st = self.nodes.get_mut(&ino).unwrap().staged.as_mut().unwrap();
+        (st.file, st.frozen) = (Arc::new(file), false);
+        Ok(st.file.clone())
+    }
+
+    fn staging_file(&self) -> io::Result<File> {
+        crate::staging::anonymous_file(&self.staging)
+    }
+
+    fn stage(&mut self, ino: Ino, file: Arc<File>) {
+        let n = self.nodes.get_mut(&ino).unwrap();
+        n.staged = Some(Staged {
+            file,
+            writers: 0,
+            dirty: true,
+            closed: None,
+            frozen: false,
+        });
+    }
+
+    /// A copy-up ended: with the size the local side sent, or failed.
+    fn copied(&mut self, up: &dyn Upstream, ino: Ino, size: Option<u64>) {
+        let Some(c) = self.copies.remove(&ino) else {
+            return;
+        };
+        match (c.failed, size) {
+            (None, Some(size)) if self.nodes.contains_key(&ino) => {
+                let n = self.nodes.get_mut(&ino).unwrap();
+                n.size = size;
+                self.stage(ino, c.file);
+                // Copied, not changed yet.
+                self.nodes
+                    .get_mut(&ino)
+                    .unwrap()
+                    .staged
+                    .as_mut()
+                    .unwrap()
+                    .dirty = false;
+            }
+            (failed, _) => {
+                // Waiters see the error once, then a later open tries again.
+                self.copies.insert(
+                    ino,
+                    Copy {
+                        file: c.file,
+                        failed: Some(failed.unwrap_or(libc::EIO)),
+                    },
+                );
+                for retry in self.copy_wait.remove(&ino).unwrap_or_default() {
+                    retry(self, up);
+                }
+                self.copies.remove(&ino);
+                return;
+            }
+        }
+        for retry in self.copy_wait.remove(&ino).unwrap_or_default() {
+            retry(self, up);
+        }
+    }
+
+    fn release(&mut self, fh: u64, now: Instant) {
+        let Some((ino, write)) = self.handles.remove(&fh) else {
+            return;
+        };
+        let Some(n) = self.nodes.get_mut(&ino) else {
+            return;
+        };
+        n.opens = n.opens.saturating_sub(1);
+        if let Some(st) = n.staged.as_mut().filter(|_| write) {
+            st.writers = st.writers.saturating_sub(1);
+            if st.writers == 0 {
+                st.closed = Some(now);
+            }
+        }
+        if n.opens == 0 && n.names.is_empty() {
+            n.staged = None;
+        }
+    }
+
+    /// A read; `first` is false when it runs again after a wait, so readahead sees it once.
+    fn read(
+        &mut self,
+        up: &dyn Upstream,
+        ino: Ino,
+        offset: u64,
+        size: u64,
+        first: bool,
+        done: Then<Vec<u8>>,
+    ) {
+        let n = match self.node(ino) {
+            Ok(n) => n,
+            Err(e) => return done(self, Err(e)),
+        };
+        match n.kind {
+            Kind::File => {}
+            Kind::Dir => return done(self, Err(libc::EISDIR)),
+            _ => return done(self, Err(libc::EINVAL)),
+        }
+        if let Some(st) = &n.staged {
+            let end = offset.saturating_add(size).min(n.size);
+            let mut buf = vec![0; end.saturating_sub(offset) as usize];
+            let r = read_at(&st.file, &mut buf, offset).map(|k| {
+                buf.truncate(k);
+                buf
+            });
+            return done(self, r.map_err(|e| io_errno(&e)));
+        }
+        if self.copies.contains_key(&ino) {
+            // Content being copied up: read it once it is staged.
+            return self
+                .copy_wait
+                .entry(ino)
+                .or_default()
+                .push(Box::new(move |s, up| {
+                    s.read(up, ino, offset, size, first, done)
+                }));
+        }
+        let (version, file_size) = (n.version, n.size);
+        let end = offset.saturating_add(size).min(file_size);
+        if offset >= end {
+            return done(self, Ok(Vec::new()));
+        }
+        let (c0, c1) = (offset / CHUNK, (end - 1) / CHUNK);
+        // A failed chunk answers its waiters with its errno.
+        if let Some(e) = (c0..=c1).find_map(|c| self.inflight.get(&(ino, c)).copied().flatten()) {
+            return done(self, Err(e));
+        }
+        let missing: Vec<u64> = (c0..=c1)
+            .filter(|&c| !self.store.contains((ino, c), version))
+            .collect();
+        if let Some(&wait) = missing.first()
+            && self.inflight.contains_key(&(ino, wait))
+        {
+            self.stats.coalesced += 1;
+        }
+        // What the reader waits for goes before what it may read next.
+        self.request_chunks(up, ino, &missing);
+        if first {
+            self.readahead(up, ino, c0, c1);
+        }
+        if let Some(&wait) = missing.first() {
+            self.stats.data_misses += 1;
+            return self
+                .chunk_wait
+                .entry((ino, wait))
+                .or_default()
+                .push(Box::new(move |s: &mut State, up| {
+                    s.read(up, ino, offset, size, false, done)
+                }));
+        }
+        self.stats.store_hits += 1;
+        let mut out = Vec::with_capacity((end - offset) as usize);
+        for c in c0..=c1 {
+            let bytes = self.store.get((ino, c), version).unwrap();
+            let from = offset.max(c * CHUNK) - c * CHUNK;
+            let to = (end.min((c + 1) * CHUNK) - c * CHUNK).min(bytes.len() as u64);
+            if from < to {
+                out.extend_from_slice(&bytes[from as usize..to as usize]);
+            }
+        }
+        done(self, Ok(out))
+    }
+
+    /// Sequential reads grow the window ahead of the reader (D1); others reset it.
+    fn readahead(&mut self, up: &dyn Upstream, ino: Ino, c0: u64, c1: u64) {
+        let n = self.nodes.get_mut(&ino).unwrap();
+        let chunks = n.size.div_ceil(CHUNK);
+        if chunks <= 1 {
+            return;
+        }
+        if c0 == n.ra_next || c0 + 1 == n.ra_next {
+            if c1 >= n.ra_next {
+                n.ra_window = (n.ra_window * 2).min(MAX_WINDOW);
+            }
+        } else {
+            n.ra_window = 1;
+        }
+        n.ra_next = c1 + 1;
+        let (version, window) = (n.version, n.ra_window);
+        let ahead: Vec<u64> = (c1 + 1..(c1 + 1 + window).min(chunks))
+            .filter(|&c| {
+                !self.store.contains((ino, c), version) && !self.inflight.contains_key(&(ino, c))
+            })
+            .collect();
+        if !ahead.is_empty() {
+            self.request_chunks(up, ino, &ahead);
+        }
+    }
+
+    /// One READ per run of consecutive chunks not in flight.
+    fn request_chunks(&mut self, up: &dyn Upstream, ino: Ino, chunks: &[u64]) {
+        let n = &self.nodes[&ino];
+        let (r, version, size) = (n.r, n.version, n.size);
+        let mut want: Vec<u64> = chunks
+            .iter()
+            .copied()
+            .filter(|c| !self.inflight.contains_key(&(ino, *c)))
+            .collect();
+        want.sort_unstable();
+        let mut i = 0;
+        while i < want.len() {
+            let mut j = i + 1;
+            while j < want.len() && want[j] == want[j - 1] + 1 {
+                j += 1;
+            }
+            let (first, count) = (want[i], (j - i) as u64);
+            let req = self.new_req();
+            for c in first..first + count {
+                self.inflight.insert((ino, c), None);
+            }
+            self.pending.insert(req, Pending::Chunks(ino, first, count));
+            self.stats.read_requests += 1;
+            let whole = size <= CHUNK;
+            up.send(&RemoteMsg::Read(Read {
+                req,
+                node: r,
+                version,
+                offset: first * CHUNK,
+                length: count * CHUNK,
+                whole,
+            }));
+            i = j;
+        }
+    }
+
+    fn write(&mut self, fh: u64, offset: u64, data: &[u8]) -> Result<u32, Errno> {
+        let &(ino, write) = self.handles.get(&fh).ok_or(libc::EBADF)?;
+        if !write {
+            return Err(libc::EBADF);
+        }
+        // Frozen by a CLOSE_WRITE while this handle stayed open: written to a copy.
+        let file = self.thaw(ino, false)?;
+        file.write_all_at(data, offset).map_err(|e| io_errno(&e))?;
+        let n = self.nodes.get_mut(&ino).unwrap();
+        n.staged.as_mut().unwrap().dirty = true;
+        let t = now_ns();
+        n.size = n.size.max(offset + data.len() as u64);
+        (n.mtime, n.ctime) = (t, t);
+        Ok(data.len() as u32)
+    }
+
+    /// Checks that the build may change `parent`, and that `name` is a valid new name there.
+    fn changeable(&self, parent: Ino) -> Result<(), Errno> {
+        if self.read_only {
+            return Err(libc::EROFS);
+        }
+        if self.node(parent)?.r.is_mount_point() {
+            return Err(libc::EROFS);
+        }
+        Ok(())
+    }
+
+    fn remote_id(&mut self) -> NodeRef {
+        let r = NodeRef(NodeRef::REMOTE | self.next_remote);
+        self.next_remote += 1;
+        r
+    }
+
+    fn journal<'a>(&mut self, up: &dyn Upstream, msg: impl FnOnce(u64) -> RemoteMsg<'a>) {
+        self.seq += 1;
+        self.stats.journal_ops += 1;
+        up.send(&msg(self.seq));
+    }
+
+    /// Adds a new object named `name` in `parent`.
+    fn add_child(&mut self, parent: Ino, name: Box<[u8]>, node: Node) -> Ino {
+        let ino = self.new_ino();
+        let r = node.r;
+        self.nodes.insert(ino, node);
+        self.by_ref.insert(r, ino);
+        self.link_name(ino, parent, name);
+        ino
+    }
+
+    fn link_name(&mut self, ino: Ino, parent: Ino, name: Box<[u8]>) {
+        self.nodes
+            .get_mut(&ino)
+            .unwrap()
+            .names
+            .push((parent, name.clone()));
+        let l = self
+            .nodes
+            .get_mut(&parent)
+            .unwrap()
+            .listing
+            .as_mut()
+            .unwrap();
+        l.entries.insert(name, ino);
+        self.touch(parent);
+    }
+
+    /// Takes `name` out of `parent`; the object goes when its last name does.
+    fn unlink_name(&mut self, parent: Ino, name: &[u8]) -> Option<Ino> {
+        let l = self.nodes.get_mut(&parent)?.listing.as_mut()?;
+        let ino = l.entries.remove(name)?;
+        self.touch(parent);
+        let n = self.nodes.get_mut(&ino).unwrap();
+        n.names.retain(|(p, nm)| !(*p == parent && **nm == *name));
+        if n.names.is_empty() {
+            self.forget(ino);
+        }
+        Some(ino)
+    }
+
+    /// An object without names: its staged content and uploads go.
+    fn forget(&mut self, ino: Ino) {
+        if let Some(n) = self.nodes.get_mut(&ino).filter(|n| n.opens == 0) {
+            n.staged = None;
+        }
+        let before = self.uploads.len();
+        self.uploads.retain(|u| u.object != ino);
+        self.stats.upload_cancelled += (before - self.uploads.len()) as u64;
+    }
+
+    fn touch(&mut self, dir: Ino) {
+        let t = now_ns();
+        if let Some(n) = self.nodes.get_mut(&dir) {
+            (n.mtime, n.ctime) = (t, t);
+        }
+    }
+
+    fn create(
+        &mut self,
+        up: &dyn Upstream,
+        parent: Ino,
+        name: Box<[u8]>,
+        mode: u32,
+        done: Then<(Attr, u64)>,
+    ) {
+        if let Err(e) = self.changeable(parent) {
+            return done(self, Err(e));
+        }
+        let wanted = name.clone();
+        self.with_listing(up, parent, Some(&wanted), done, move |s, up| {
+            if s.child(parent, &name).is_some() {
+                return Err(libc::EEXIST);
+            }
+            let file = Arc::new(s.staging_file().map_err(|e| io_errno(&e))?);
+            let r = s.remote_id();
+            let ino = s.add_child(
+                parent,
+                name.clone(),
+                State::new_node(r, Kind::File, mode & 0o7777),
+            );
+            s.stage(ino, file);
+            s.nodes
+                .get_mut(&ino)
+                .unwrap()
+                .staged
+                .as_mut()
+                .unwrap()
+                .writers = 1;
+            let pr = s.nodes[&parent].r;
+            s.journal(up, |seq| {
+                RemoteMsg::Create(NewNode {
+                    seq,
+                    parent: pr,
+                    name: &name,
+                    object: r,
+                    mode: mode & 0o7777,
+                })
+            });
+            let fh = s.handle(ino, true);
+            Ok((s.attr(ino)?, fh))
+        });
+    }
+
+    fn mkdir(
+        &mut self,
+        up: &dyn Upstream,
+        parent: Ino,
+        name: Box<[u8]>,
+        mode: u32,
+        done: Then<Attr>,
+    ) {
+        if let Err(e) = self.changeable(parent) {
+            return done(self, Err(e));
+        }
+        let wanted = name.clone();
+        self.with_listing(up, parent, Some(&wanted), done, move |s, up| {
+            if s.child(parent, &name).is_some() {
+                return Err(libc::EEXIST);
+            }
+            let r = s.remote_id();
+            let mut node = State::new_node(r, Kind::Dir, mode & 0o7777);
+            node.listing = Some(Listing::complete());
+            let ino = s.add_child(parent, name.clone(), node);
+            let pr = s.nodes[&parent].r;
+            s.journal(up, |seq| {
+                RemoteMsg::Mkdir(NewNode {
+                    seq,
+                    parent: pr,
+                    name: &name,
+                    object: r,
+                    mode: mode & 0o7777,
+                })
+            });
+            s.attr(ino)
+        });
+    }
+
+    fn symlink(
+        &mut self,
+        up: &dyn Upstream,
+        parent: Ino,
+        name: Box<[u8]>,
+        target: Box<[u8]>,
+        done: Then<Attr>,
+    ) {
+        if let Err(e) = self.changeable(parent) {
+            return done(self, Err(e));
+        }
+        let wanted = name.clone();
+        self.with_listing(up, parent, Some(&wanted), done, move |s, up| {
+            if s.child(parent, &name).is_some() {
+                return Err(libc::EEXIST);
+            }
+            let r = s.remote_id();
+            let mut node = State::new_node(r, Kind::Symlink, 0o777);
+            node.size = target.len() as u64;
+            node.target = target.clone();
+            let ino = s.add_child(parent, name.clone(), node);
+            let pr = s.nodes[&parent].r;
+            s.journal(up, |seq| {
+                RemoteMsg::Symlink(NewSymlink {
+                    seq,
+                    parent: pr,
+                    name: &name,
+                    object: r,
+                    target: &target,
+                })
+            });
+            s.attr(ino)
+        });
+    }
+
+    fn link(
+        &mut self,
+        up: &dyn Upstream,
+        ino: Ino,
+        parent: Ino,
+        name: Box<[u8]>,
+        done: Then<Attr>,
+    ) {
+        if let Err(e) = self.changeable(parent) {
+            return done(self, Err(e));
+        }
+        let wanted = name.clone();
+        self.with_listing(up, parent, Some(&wanted), done, move |s, up| {
+            let kind = s.node(ino)?.kind;
+            if kind == Kind::Dir {
+                return Err(libc::EPERM);
+            }
+            if s.child(parent, &name).is_some() {
+                return Err(libc::EEXIST);
+            }
+            s.link_name(ino, parent, name.clone());
+            let (pr, r) = (s.nodes[&parent].r, s.nodes[&ino].r);
+            s.journal(up, |seq| {
+                RemoteMsg::Link(NewLink {
+                    seq,
+                    parent: pr,
+                    name: &name,
+                    object: r,
+                })
+            });
+            s.attr(ino)
+        });
+    }
+
+    fn unlink(
+        &mut self,
+        up: &dyn Upstream,
+        parent: Ino,
+        name: Box<[u8]>,
+        dir: bool,
+        done: Then<()>,
+    ) {
+        if let Err(e) = self.changeable(parent) {
+            return done(self, Err(e));
+        }
+        // The parent's listing, and a directory's own, to know it is empty.
+        let child = self.child(parent, &name);
+        for d in [Some(parent), child.filter(|_| dir)].into_iter().flatten() {
+            if let Err(e) = self.listable(d) {
+                return done(self, Err(e));
+            }
+            if !self.complete(d) {
+                let wanted = (d == parent).then(|| name.clone());
+                return self.wait_listing(up, d, wanted.as_deref(), move |s, up| {
+                    s.unlink(up, parent, name, dir, done)
+                });
+            }
+        }
+        let r = (|| {
+            let child = self.child(parent, &name).ok_or(libc::ENOENT)?;
+            match (self.nodes[&child].kind == Kind::Dir, dir) {
+                (true, false) => return Err(libc::EISDIR),
+                (false, true) => return Err(libc::ENOTDIR),
+                _ => {}
+            }
+            if dir && !self.listing_empty(child) {
+                return Err(libc::ENOTEMPTY);
+            }
+            self.unlink_name(parent, &name);
+            let pr = self.nodes[&parent].r;
+            self.journal(up, |seq| {
+                let m = Remove {
+                    seq,
+                    parent: pr,
+                    name: &name,
+                };
+                if dir {
+                    RemoteMsg::Rmdir(m)
+                } else {
+                    RemoteMsg::Unlink(m)
+                }
+            });
+            Ok(())
+        })();
+        done(self, r)
+    }
+
+    fn listing_empty(&self, ino: Ino) -> bool {
+        self.nodes[&ino]
+            .listing
+            .as_ref()
+            .is_some_and(|l| l.entries.is_empty())
+    }
+
+    /// A directory whose listing can be fetched: not a file, no error pending.
+    fn listable(&self, ino: Ino) -> Result<(), Errno> {
+        let n = self.node(ino)?;
+        if n.kind != Kind::Dir {
+            return Err(libc::ENOTDIR);
+        }
+        n.dir_error.map_or(Ok(()), Err)
+    }
+
+    fn complete(&self, ino: Ino) -> bool {
+        self.nodes[&ino]
+            .listing
+            .as_ref()
+            .is_some_and(Listing::is_complete)
+    }
+
+    /// Asks for directory `ino`'s listing and runs `retry` once it has arrived (or failed).
+    fn wait_listing(
+        &mut self,
+        up: &dyn Upstream,
+        ino: Ino,
+        wanted: Option<&[u8]>,
+        retry: impl FnOnce(&mut State, &dyn Upstream) + Send + 'static,
+    ) {
+        self.stats.dir_misses += 1;
+        self.fetch_dir(up, ino, wanted);
+        self.dir_wait.entry(ino).or_default().push(Box::new(retry));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rename(
+        &mut self,
+        up: &dyn Upstream,
+        parent: Ino,
+        name: Box<[u8]>,
+        new_parent: Ino,
+        new_name: Box<[u8]>,
+        flags: u32,
+        done: Then<()>,
+    ) {
+        if let Err(e) = self.changeable(parent).and(self.changeable(new_parent)) {
+            return done(self, Err(e));
+        }
+        if flags & !acola_proto::rename_flags::NOREPLACE != 0 {
+            return done(self, Err(libc::EINVAL));
+        }
+        // Both listings, and that of a directory being replaced, to know it is empty.
+        let target = self
+            .child(new_parent, &new_name)
+            .filter(|t| self.nodes[t].kind == Kind::Dir);
+        for d in [Some(parent), Some(new_parent), target]
+            .into_iter()
+            .flatten()
+        {
+            if let Err(e) = self.listable(d) {
+                return done(self, Err(e));
+            }
+            if !self.complete(d) {
+                let wanted = if d == parent {
+                    Some(name.clone())
+                } else if d == new_parent {
+                    Some(new_name.clone())
+                } else {
+                    None
+                };
+                return self.wait_listing(up, d, wanted.as_deref(), move |s, up| {
+                    s.rename(up, parent, name, new_parent, new_name, flags, done)
+                });
+            }
+        }
+        let r = self.rename_now(up, parent, &name, new_parent, &new_name, flags);
+        done(self, r)
+    }
+
+    fn rename_now(
+        &mut self,
+        up: &dyn Upstream,
+        parent: Ino,
+        name: &[u8],
+        new_parent: Ino,
+        new_name: &[u8],
+        flags: u32,
+    ) -> Result<(), Errno> {
+        let src = self.child(parent, name).ok_or(libc::ENOENT)?;
+        let src_dir = self.nodes[&src].kind == Kind::Dir;
+        if src_dir && self.is_ancestor(src, new_parent) {
+            return Err(libc::EINVAL);
+        }
+        if let Some(dst) = self.child(new_parent, new_name) {
+            if dst == src {
+                return Ok(());
+            }
+            if flags & acola_proto::rename_flags::NOREPLACE != 0 {
+                return Err(libc::EEXIST);
+            }
+            match (src_dir, self.nodes[&dst].kind == Kind::Dir) {
+                (true, false) => return Err(libc::ENOTDIR),
+                (false, true) => return Err(libc::EISDIR),
+                (true, true) if !self.listing_empty(dst) => return Err(libc::ENOTEMPTY),
+                _ => {}
+            }
+            self.unlink_name(new_parent, new_name);
+        }
+        let l = self
+            .nodes
+            .get_mut(&parent)
+            .unwrap()
+            .listing
+            .as_mut()
+            .unwrap();
+        l.entries.remove(name);
+        self.touch(parent);
+        let n = self.nodes.get_mut(&src).unwrap();
+        for (p, nm) in n.names.iter_mut() {
+            if *p == parent && **nm == *name {
+                (*p, *nm) = (new_parent, new_name.into());
+            }
+        }
+        let l = self
+            .nodes
+            .get_mut(&new_parent)
+            .unwrap()
+            .listing
+            .as_mut()
+            .unwrap();
+        l.entries.insert(new_name.into(), src);
+        self.touch(new_parent);
+        let (pr, npr) = (self.nodes[&parent].r, self.nodes[&new_parent].r);
+        self.journal(up, |seq| {
+            RemoteMsg::Rename(Rename {
+                seq,
+                parent: pr,
+                name,
+                new_parent: npr,
+                new_name,
+                flags,
+            })
+        });
+        Ok(())
+    }
+
+    fn is_ancestor(&self, a: Ino, mut b: Ino) -> bool {
+        loop {
+            if a == b {
+                return true;
+            }
+            match self.nodes[&b].names.first() {
+                Some(&(p, _)) if b != ROOT => b = p,
+                _ => return false,
+            }
+        }
+    }
+
+    fn setattr(&mut self, up: &dyn Upstream, ino: Ino, set: SetAttrs, done: Then<Attr>) {
+        let kind = match self.node(ino) {
+            Ok(n) => n.kind,
+            Err(e) => return done(self, Err(e)),
+        };
+        if self.read_only && (set.mode.is_some() || set.size.is_some() || set.mtime.is_some()) {
+            return done(self, Err(libc::EROFS));
+        }
+        if let Some(size) = set.size {
+            if kind != Kind::File {
+                return done(self, Err(libc::EISDIR));
+            }
+            match self.writable(up, ino, Some(size)) {
+                Err(e) => return done(self, Err(e)),
+                Ok(Writable::Wait) => {
+                    return self
+                        .copy_wait
+                        .entry(ino)
+                        .or_default()
+                        .push(Box::new(move |s, up| s.setattr(up, ino, set, done)));
+                }
+                Ok(Writable::Ready(file)) => {
+                    if let Err(e) = file.set_len(size) {
+                        return done(self, Err(io_errno(&e)));
+                    }
+                    let n = self.nodes.get_mut(&ino).unwrap();
+                    n.size = size;
+                    let st = n.staged.as_mut().unwrap();
+                    st.dirty = true;
+                    if st.writers == 0 {
+                        st.closed = Some(Instant::now());
+                    }
+                }
+            }
+        }
+        let n = self.nodes.get_mut(&ino).unwrap();
+        let t = now_ns();
+        if let Some(m) = set.mode {
+            n.mode = m & 0o7777;
+        }
+        if let Some(m) = set.mtime {
+            n.mtime = m;
+        }
+        if set.mode.is_some() || set.size.is_some() || set.mtime.is_some() {
+            n.ctime = t;
+        }
+        // A file whose CLOSE_WRITE is still to come gets its mtime with it.
+        let later = n.staged.as_ref().is_some_and(|st| st.dirty);
+        let (mode, mtime) = (set.mode.map(|m| m & 0o7777), set.mtime.filter(|_| !later));
+        if mode.is_some() || mtime.is_some() {
+            let r = n.r;
+            self.journal(up, |seq| {
+                RemoteMsg::SetAttr(SetAttr {
+                    seq,
+                    object: r,
+                    mode,
+                    size: None,
+                    atime: mtime.and(set.atime),
+                    mtime,
+                })
+            });
+        }
+        let a = self.attr(ino);
+        done(self, a)
+    }
+
+    fn path_of(&self, node: NodeRef) -> Option<Vec<Box<[u8]>>> {
+        let mut ino = *self.by_ref.get(&node)?;
+        let mut path = Vec::new();
+        while ino != ROOT {
+            let (p, name) = self.nodes[&ino].names.first()?;
+            path.push(name.clone());
+            ino = *p;
+        }
+        path.reverse();
+        Some(path)
+    }
+
+    fn take_due(&mut self, now: Instant, all: bool) -> Vec<Due> {
+        let mut due = Vec::new();
+        let mut inos: Vec<Ino> = self
+            .nodes
+            .iter()
+            .filter(|(_, n)| {
+                n.staged.as_ref().is_some_and(|st| {
+                    st.dirty
+                        && !n.names.is_empty()
+                        && (all
+                            || st.writers == 0
+                                && st
+                                    .closed
+                                    .is_some_and(|c| now.duration_since(c) >= UPLOAD_DELAY))
+                })
+            })
+            .map(|(&ino, _)| ino)
+            .collect();
+        inos.sort_unstable();
+        for ino in inos {
+            let content = self.next_content;
+            self.next_content += 1;
+            let n = self.nodes.get_mut(&ino).unwrap();
+            let st = n.staged.as_mut().unwrap();
+            (st.dirty, st.frozen) = (false, true);
+            due.push(Due {
+                ino,
+                content,
+                file: st.file.clone(),
+                size: n.size,
+                mtime: n.mtime,
+            });
+        }
+        due
+    }
+
+    fn close_write(&mut self, up: &dyn Upstream, due: Due, hash: Option<[u8; 32]>) {
+        // Removed meanwhile: nothing to send.
+        let Some(n) = self.nodes.get(&due.ino).filter(|n| !n.names.is_empty()) else {
+            return;
+        };
+        let (r, mtime) = (n.r, due.mtime);
+        // An earlier content of the same file is replaced by this one.
+        let before = self.uploads.len();
+        self.uploads.retain(|u| u.object != due.ino);
+        self.stats.upload_cancelled += (before - self.uploads.len()) as u64;
+        self.journal(up, |seq| {
+            RemoteMsg::CloseWrite(CloseWrite {
+                seq,
+                object: r,
+                content: due.content,
+                size: due.size,
+                hash,
+            })
+        });
+        self.journal(up, |seq| {
+            RemoteMsg::SetAttr(SetAttr {
+                seq,
+                object: r,
+                mode: None,
+                size: None,
+                atime: None,
+                mtime: Some(mtime),
+            })
+        });
+        if due.size > 0 {
+            self.stats.uploads += 1;
+            self.uploads.push_back(Upload {
+                content: due.content,
+                object: due.ino,
+                file: due.file,
+                size: due.size,
+                sent: 0,
+                asked: hash.is_some(),
+            });
+        }
+    }
+
+    fn next_piece(&mut self) -> Option<(u64, Arc<File>, u64, usize)> {
+        let u = self.uploads.iter().find(|u| !u.asked)?;
+        let len = (u.size - u.sent).min(UPLOAD_PIECE as u64) as usize;
+        Some((u.content, u.file.clone(), u.sent, len))
+    }
+
+    fn piece_sent(&mut self, content: u64, len: usize) {
+        self.stats.upload_bytes += len as u64;
+        if let Some(i) = self.uploads.iter().position(|u| u.content == content) {
+            let u = &mut self.uploads[i];
+            u.sent += len as u64;
+            if u.sent >= u.size {
+                self.uploads.remove(i);
+            }
+        }
+    }
+}
+
+fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+    let mut n = 0;
+    while n < buf.len() {
+        match file.read_at(&mut buf[n..], offset + n as u64) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(n)
+}
+
+fn hash_file(file: &File, size: u64) -> io::Result<[u8; 32]> {
+    let mut h = blake3::Hasher::new();
+    let mut buf = vec![0; 1 << 20];
+    let mut at = 0;
+    while at < size {
+        let k = read_at(file, &mut buf[..(size - at).min(1 << 20) as usize], at)?;
+        if k == 0 {
+            break;
+        }
+        h.update(&buf[..k]);
+        at += k as u64;
+    }
+    Ok(*h.finalize().as_bytes())
+}
+
+fn copy_file(from: &File, to: &File, size: u64) -> io::Result<()> {
+    let mut buf = vec![0; 1 << 20];
+    let mut at = 0;
+    while at < size {
+        let k = read_at(from, &mut buf[..(size - at).min(1 << 20) as usize], at)?;
+        if k == 0 {
+            break;
+        }
+        to.write_all_at(&buf[..k], at)?;
+        at += k as u64;
+    }
+    Ok(())
+}

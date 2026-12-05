@@ -138,6 +138,12 @@ protocol! {
             /// Local version after the apply.
             version: u64,
         }
+        /// The answer to a CLOSE_WRITE that carried a hash (D13).
+        HashAnswer {
+            content: u64,
+            /// The target already holds this content: the remote sends no WDATA for it.
+            have: bool,
+        }
         /// A first touch of an item by the build (D12).
         TouchItem {
             /// Milliseconds since the session started.
@@ -290,6 +296,8 @@ protocol! {
             seq: u64,
             errors: Vec<ApplyError<'a>>,
             outputs: Vec<AppliedOutput>,
+            /// Answers to CLOSE_WRITEs with a hash, each once.
+            hashed: Vec<HashAnswer>,
         }
         ErrReply {
             req: u64,

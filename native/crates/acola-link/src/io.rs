@@ -63,8 +63,14 @@ impl Handle {
         self.0.lock().out.discard(class);
     }
 
+    /// Bytes queued in `class` and not cut into frames yet.
     pub fn queued(&self, class: Class) -> usize {
         self.0.lock().out.queued(class)
+    }
+
+    /// The lane has stopped: the peer closed it, or it failed.
+    pub fn stopped(&self) -> bool {
+        self.0.lock().stopped
     }
 
     /// Reads the outbound state, e.g. its statistics or estimates.
@@ -133,6 +139,11 @@ impl Link {
 
     pub fn handle(&self) -> Handle {
         self.handle.clone()
+    }
+
+    /// Both threads have ended: [`Link::join`] returns at once.
+    pub fn finished(&self) -> bool {
+        self.reader.is_finished() && self.writer.is_finished()
     }
 
     /// Waits for both threads: after [`Handle::close`] and the peer's end of the stream.

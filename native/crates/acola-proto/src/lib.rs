@@ -29,6 +29,45 @@ pub use message::Message;
 pub use messages::*;
 pub use wire::NodeRef;
 
+/// The inverse of [`hex`] for `N` bytes.
+pub fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
+    if s.len() != 2 * N {
+        return None;
+    }
+    let mut out = [0u8; N];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(out)
+}
+
+/// Files up to this size move whole; larger ones in chunks of it (D1).
+pub const CHUNK: u64 = 256 << 10;
+
+/// RENAME's flags, by their Linux `renameat2` values.
+pub mod rename_flags {
+    pub const NOREPLACE: u32 = 1;
+    pub const EXCHANGE: u32 = 2;
+}
+
+/// A time on the wire (nanoseconds since the epoch, D3) as a `SystemTime`.
+pub fn system_time(ns: i64) -> std::time::SystemTime {
+    let d = std::time::Duration::from_nanos(ns.unsigned_abs());
+    if ns >= 0 {
+        std::time::SystemTime::UNIX_EPOCH + d
+    } else {
+        std::time::SystemTime::UNIX_EPOCH - d
+    }
+}
+
+/// A `SystemTime` as it goes on the wire.
+pub fn wire_time(t: std::time::SystemTime) -> i64 {
+    match t.duration_since(std::time::SystemTime::UNIX_EPOCH) {
+        Ok(d) => d.as_nanos() as i64,
+        Err(e) => -(e.duration().as_nanos() as i64),
+    }
+}
+
 /// Lower-case hex: how both sides name a tree id (D24), e.g. the host's `~/.acola/work/<tree id>`.
 pub fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;

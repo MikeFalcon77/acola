@@ -38,7 +38,11 @@ check() { # check NAME CONDITION...
 	if "$@"; then ok "$name"; else fail "$name"; fi
 }
 skip() { echo "skip $1 ($2)"; } # skip NAME REASON
-run() { (cd "$tmp/$1" && shift && timeout -9 120 "$rb" "$@"); }
+# timeout's KILL option: -s KILL (GNU, uutils) or -9 (some BSD builds). Split on purpose.
+# shellcheck disable=SC2086
+{ tkill='-s KILL' && timeout $tkill 1 true; } 2>/dev/null || tkill=-9
+# shellcheck disable=SC2086
+run() { (cd "$tmp/$1" && shift && timeout $tkill 120 "$rb" "$@"); }
 remote() { ssh -o BatchMode=yes "$host" "$@"; }
 elf() { file "$1" 2>/dev/null | grep -q 'ELF 64-bit'; }
 proto_id() { ! $proto || (cd "$tmp/$1" && "$rb" --id); }
@@ -126,6 +130,11 @@ check "a failing build's exit code (cargo: 101, got $rc)" \
 	sh -c '[ "$1" -eq 101 ] && grep -q "no bin target named" "$2"' - "$rc" "$tmp/fail.log"
 run smoke "$host" test ! -e victim.txt
 check "a file deleted locally is gone on the host" test "$rc$?" = 1010
+
+# The build gets SIGINT at its default: a shell that sends itself SIGINT dies of it.
+run smoke "$host" sh -c 'kill -INT $$; exit 0' >/dev/null 2>&1
+rc=$?
+check "SIGINT is not ignored in the build (exit 130, got $rc)" test "$rc" -eq 130
 
 # Ctrl-C: SIGINT to the client's process group. A watcher on the host waits
 # for the build, then times from our "go" line until the build has gone.

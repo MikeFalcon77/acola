@@ -103,11 +103,18 @@ if [ -f "$src/.acola-scratch" ]; then
 	done <"$src/.acola-scratch"
 fi
 
-# Optional toolchain setup on this host (PATH, JAVA_HOME, CARGO_HOME…).
+# Optional toolchain setup on this host (PATH, JAVA_HOME, CARGO_HOME…): a file, or a directory
+# with bin/ and an optional profile.
 # shellcheck disable=SC1091
-[ ! -r "$base/env" ] || . "$base/env"
+if [ -d "$base/env" ]; then
+	PATH=$base/env/bin:$PATH
+	[ ! -r "$base/env/profile" ] || . "$base/env/profile"
+elif [ -r "$base/env" ]; then
+	. "$base/env"
+fi
 
 cd "$src"
 rc=0
-"$@" || rc=$?
+# As a background job we run with SIGINT and SIGQUIT ignored; sh cannot reset them, env can.
+env --default-signal=INT,QUIT "$@" || rc=$?
 exit "$rc"

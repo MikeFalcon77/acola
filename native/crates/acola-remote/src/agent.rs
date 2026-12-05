@@ -1,0 +1,386 @@
+//! `acola-agent session`: the build host's side of a session (design.md D2, D13, D21). It
+//! answers HELLO, mounts the tree for the build in its namespaces, runs RUN's command with its
+//! output in IO frames, forwards SIGNAL, uploads results, and sends EXIT after the last of them.
+
+use std::ffi::OsString;
+use std::io::{self, Read};
+use std::os::unix::ffi::OsStringExt;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use acola_link::io::{Handle, Link};
+use acola_link::lane::Config;
+use acola_link::{Error, Job, Result, WDataOut, codec};
+use acola_proto::hello::{OFFER, cpu};
+use acola_proto::{
+    Class, Exit, HelloHead, Io, LocalMsg, Message, NodeRef, RemoteHello, RemoteMsg, SigNum, Stat,
+    Stream,
+};
+
+use crate::fs::{Fs, Upstream};
+use crate::platform::{self, Launch};
+use crate::{store, workdir};
+
+/// IO frames hold at most this much (D21).
+const IO_FRAME: usize = 16 << 10;
+/// The pipes are read while less than this much output waits to be sent (D21).
+const IO_QUEUE: usize = 1 << 20;
+/// IO frames of both streams keep the order the agent read them in.
+const IO_KEY: u64 = u64::MAX;
+/// Upload data queued ahead of the link.
+const UPLOAD_ROOM: usize = 2 << 20;
+
+pub struct Options {
+    pub home: PathBuf,
+    /// The agent's own binary.
+    pub agent: PathBuf,
+    pub read_only: bool,
+}
+
+/// The lane as the file system's upstream.
+struct Lane(Handle);
+
+impl Upstream for Lane {
+    fn send(&self, msg: &RemoteMsg<'_>) {
+        self.0.send(Job::message(msg));
+    }
+    fn wdata(&self, content: u64, offset: u64, bytes: Vec<u8>) {
+        self.0.send(Job::wdata(WDataOut {
+            content,
+            offset,
+            bytes,
+        }));
+    }
+    fn queued(&self, class: Class) -> usize {
+        self.0.queued(class)
+    }
+}
+
+/// RUN, owned.
+struct RunCmd {
+    argv: Vec<OsString>,
+    cwd: NodeRef,
+    env: Vec<(OsString, OsString)>,
+}
+
+#[derive(Default)]
+struct Shared {
+    fs: OnceLock<Arc<Fs>>,
+    work: OnceLock<PathBuf>,
+    run: Mutex<Option<RunCmd>>,
+    /// The process group to signal, once the build runs, and the signal waiting for it.
+    signal: Mutex<(Option<u32>, Option<i32>)>,
+    bye: AtomicBool,
+    cv: Condvar,
+    lock: Mutex<()>,
+}
+
+impl Shared {
+    fn notify(&self) {
+        let _g = self.lock.lock().unwrap();
+        self.cv.notify_all();
+    }
+
+    /// Waits until `ready` holds or `link` has stopped; false if it stopped first.
+    fn wait(&self, h: &Handle, timeout: Duration, ready: impl Fn() -> bool) -> bool {
+        let end = Instant::now() + timeout;
+        let mut g = self.lock.lock().unwrap();
+        while !ready() {
+            if h.stopped() || Instant::now() >= end {
+                return false;
+            }
+            g = self
+                .cv
+                .wait_timeout(g, Duration::from_millis(20))
+                .unwrap()
+                .0;
+        }
+        true
+    }
+}
+
+/// Runs a session on `input` and `output` (the agent's stdin and stdout).
+pub fn run(
+    opts: Options,
+    input: impl Read + Send + 'static,
+    output: impl io::Write + Send + 'static,
+) -> Result<()> {
+    let shared = Arc::new(Shared::default());
+    let s = shared.clone();
+    let opts = Arc::new(opts);
+    let o = opts.clone();
+    let link = Link::start(
+        Config::new(false, codec::Config::default()),
+        input,
+        output,
+        move |h, ty, body| frame(h, &s, &o, ty, body),
+    )?;
+    let h = link.handle();
+    let result = session(&h, &shared, &opts);
+    h.close();
+    match &result {
+        Ok(()) => {
+            let _ = link.join();
+        }
+        // The client waits for EXIT, so its end of the stream never comes: exiting (the
+        // caller reports the error) ends the ssh channel, and with it the client's session.
+        Err(_) => {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !h.stopped() && Instant::now() < end {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+    result
+}
+
+fn frame(h: &Handle, s: &Shared, opts: &Options, ty: u8, body: &[u8]) -> Result<()> {
+    let msg = LocalMsg::decode(ty, body)?;
+    match &msg {
+        LocalMsg::Hello(hello) => {
+            acola_proto::negotiate(&HelloHead::ours(OFFER), &hello.head)?;
+            let root = workdir::work_root(&opts.home);
+            let work = workdir::open_tree(&root, &hello.tree_id)?;
+            let root = root.clone();
+            // Other trees' state unused for long goes now (D24), off the lane's thread.
+            thread::spawn(move || {
+                let _ = workdir::expire(&root, std::time::SystemTime::now(), workdir::MAX_AGE);
+            });
+            let staging = crate::staging::session_dir(&work)?;
+            let free = platform::free_space(&staging);
+            let fs = Fs::new(
+                hello.root,
+                &hello.root_attr,
+                staging,
+                store::default_cap(),
+                opts.read_only,
+                Arc::new(Lane(h.clone())),
+            );
+            let _ = s.fs.set(Arc::new(fs));
+            let _ = s.work.set(work);
+            h.send(Job::message(&RemoteMsg::Hello(RemoteHello {
+                head: HelloHead::ours(OFFER),
+                system: std::env::consts::OS.as_bytes(),
+                arch: std::env::consts::ARCH.as_bytes(),
+                cpu: if acola_link::cipher::cpu_has_aes() {
+                    cpu::AES
+                } else {
+                    0
+                },
+                cache: None,
+                staging_free: free,
+                lane_token: None,
+            })));
+        }
+        LocalMsg::Run(r) => {
+            *s.run.lock().unwrap() = Some(RunCmd {
+                argv: r
+                    .argv
+                    .iter()
+                    .map(|a| OsString::from_vec(a.to_vec()))
+                    .collect(),
+                cwd: r.cwd,
+                env: r
+                    .env
+                    .iter()
+                    .map(|e| {
+                        (
+                            OsString::from_vec(e.name.to_vec()),
+                            OsString::from_vec(e.value.to_vec()),
+                        )
+                    })
+                    .collect(),
+            });
+        }
+        LocalMsg::Signal(sig) => {
+            let n = match sig.signal {
+                SigNum::Int => libc::SIGINT,
+                SigNum::Term => libc::SIGTERM,
+                SigNum::Hup => libc::SIGHUP,
+            };
+            let mut g = s.signal.lock().unwrap();
+            g.1 = Some(n);
+            if let Some(pgid) = g.0 {
+                platform::signal_build(pgid, n);
+            }
+        }
+        LocalMsg::Bye(_) => s.bye.store(true, Ordering::SeqCst),
+        _ => match s.fs.get() {
+            Some(fs) => fs.on_msg(&msg),
+            None => return Err(Error::Peer(format!("{} before HELLO", msg.name()))),
+        },
+    }
+    s.notify();
+    Ok(())
+}
+
+fn session(h: &Handle, s: &Arc<Shared>, opts: &Options) -> Result<()> {
+    let ready = || s.fs.get().is_some() && s.run.lock().unwrap().is_some();
+    if !s.wait(h, Duration::from_secs(600), ready) {
+        return Ok(());
+    }
+    let fs = s.fs.get().unwrap().clone();
+    let run = s.run.lock().unwrap().take().unwrap();
+    // The working directory, once the listings on its way have arrived (D2).
+    let cwd = OnceLock::new();
+    let found = s.wait(h, Duration::from_secs(60), || {
+        fs.path_of(run.cwd).map(|p| cwd.set(p)).is_some()
+    });
+    if !found {
+        return Err(Error::Peer(
+            "RUN's working directory was never listed".into(),
+        ));
+    }
+    let cwd: PathBuf = cwd
+        .into_inner()
+        .unwrap()
+        .iter()
+        .map(|n| OsString::from_vec(n.to_vec()))
+        .collect();
+    let launch = Launch {
+        agent: opts.agent.clone(),
+        work: s.work.get().unwrap().clone(),
+        cwd,
+        argv: run.argv,
+        env: run.env,
+    };
+    let mut build = platform::launch(&launch)?;
+    let session = fuser::Session::from_fd(
+        crate::fuse::Fuse::new(fs.clone()),
+        build.fuse.try_clone()?,
+        fuser::SessionACL::All,
+        fuser::Config::default(),
+    )?;
+    let fuse = thread::Builder::new()
+        .name("acola-fuse".into())
+        .spawn(move || session.run())?;
+    let pgid = build.child.id();
+    {
+        let mut g = s.signal.lock().unwrap();
+        g.0 = Some(pgid);
+        if let Some(n) = g.1 {
+            platform::signal_build(pgid, n);
+        }
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let finishing = Arc::new(AtomicBool::new(false));
+    let uploader = {
+        let (fs, stop, finishing) = (fs.clone(), stop.clone(), finishing.clone());
+        thread::Builder::new()
+            .name("acola-upload".into())
+            .spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    fs.upload_step(finishing.load(Ordering::SeqCst), UPLOAD_ROOM);
+                    thread::sleep(Duration::from_millis(10));
+                }
+            })?
+    };
+    let out = pump(h, build.child.stdout.take().unwrap(), Stream::Stdout)?;
+    let err = pump(h, build.child.stderr.take().unwrap(), Stream::Stderr)?;
+
+    // Wait for the build; a signal kills it after KILL_AFTER, a lost link at once.
+    let status = loop {
+        if let Some(st) = build.child.try_wait()? {
+            break Some(st);
+        }
+        let signalled = s.signal.lock().unwrap().1.is_some();
+        if h.stopped() {
+            platform::kill_build(&mut build.child);
+            let _ = build.child.wait();
+            break None;
+        }
+        if signalled {
+            let deadline = Instant::now() + platform::KILL_AFTER;
+            while Instant::now() < deadline && build.child.try_wait()?.is_none() {
+                thread::sleep(Duration::from_millis(10));
+            }
+            if build.child.try_wait()?.is_none() {
+                platform::kill_build(&mut build.child);
+            }
+            break Some(build.child.wait()?);
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let _ = out.join();
+    let _ = err.join();
+    drop(build.fuse);
+    let _ = fuse.join();
+    let Some(status) = status else {
+        stop.store(true, Ordering::SeqCst);
+        let _ = uploader.join();
+        return Ok(());
+    };
+
+    // Results: every written file journaled and uploaded, then EXIT after the last frame.
+    finishing.store(true, Ordering::SeqCst);
+    let drained = || {
+        fs.uploads_done()
+            && !fs.writes_pending()
+            && [Class::U1, Class::U3, Class::U4]
+                .iter()
+                .all(|&c| h.queued(c) == 0)
+    };
+    s.wait(h, Duration::from_secs(24 * 3600), drained);
+    stop.store(true, Ordering::SeqCst);
+    let _ = uploader.join();
+    let stats = fs.stats();
+    let list: Vec<(&str, u64)> = stats.list();
+    h.send(Job::message(&RemoteMsg::Exit(Exit {
+        code: status.code(),
+        signal: status.signal().map(|s| s as u32),
+        stats: list
+            .iter()
+            .map(|&(name, value)| Stat {
+                name: name.as_bytes(),
+                value,
+            })
+            .collect(),
+        cache: None,
+    })));
+    s.wait(h, Duration::from_secs(600), || s.bye.load(Ordering::SeqCst));
+    Ok(())
+}
+
+/// Reads one of the build's output pipes into IO frames, while the queue has room.
+fn pump(
+    h: &Handle,
+    mut pipe: impl Read + Send + 'static,
+    stream: Stream,
+) -> io::Result<thread::JoinHandle<()>> {
+    let h = h.clone();
+    thread::Builder::new()
+        .name("acola-io".into())
+        .spawn(move || {
+            let mut buf = vec![0u8; IO_FRAME];
+            loop {
+                while h.queued(Class::U1) >= IO_QUEUE && !h.stopped() {
+                    thread::sleep(Duration::from_millis(2));
+                }
+                let n = match pipe.read(&mut buf) {
+                    Ok(0) => return,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => return,
+                };
+                h.send(Job::ordered(
+                    &RemoteMsg::Io(Io {
+                        stream,
+                        bytes: &buf[..n],
+                    }),
+                    IO_KEY,
+                ));
+            }
+        })
+}
+
+/// `acola-agent forget ID`: removes a tree's host state (D24).
+pub fn forget(home: &Path, id: &str) -> io::Result<bool> {
+    let bytes = acola_proto::unhex::<16>(id)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a tree id"))?;
+    workdir::forget(&workdir::work_root(home), &bytes)
+}

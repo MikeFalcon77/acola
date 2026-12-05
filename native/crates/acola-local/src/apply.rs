@@ -6,15 +6,15 @@
 //! once the last byte arrives. Operations that cannot be applied are collected for APPLIED and
 //! for exit 70.
 
+use acola_proto::system_time;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, FileTimes, Permissions};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
 
-use acola_proto::{Applied, AppliedOutput, ApplyError, LocalMsg, NodeRef, RemoteMsg};
+use acola_proto::{Applied, AppliedOutput, ApplyError, HashAnswer, LocalMsg, NodeRef, RemoteMsg};
 
 use crate::node::{Located, Tree};
 use crate::platform::{self, RawEntry, Stat, err, rename_flags};
@@ -78,6 +78,7 @@ pub enum OpKind {
         object: NodeRef,
         content: u64,
         size: u64,
+        hash: Option<[u8; 32]>,
     },
 }
 
@@ -161,6 +162,7 @@ impl Op {
                     object: m.object,
                     content: m.content,
                     size: m.size,
+                    hash: m.hash,
                 },
             ),
             _ => return None,
@@ -185,6 +187,7 @@ pub struct Report {
     pub seq: u64,
     pub errors: Vec<Failure>,
     pub outputs: Vec<AppliedOutput>,
+    pub hashed: Vec<HashAnswer>,
 }
 
 impl Report {
@@ -202,6 +205,7 @@ impl Report {
             seq: self.seq,
             errors,
             outputs: self.outputs.clone(),
+            hashed: self.hashed.clone(),
         }))
     }
 }
@@ -300,6 +304,8 @@ pub struct Applier {
     /// Failures already in a report.
     reported: usize,
     outputs: Vec<AppliedOutput>,
+    /// Answers to hashed CLOSE_WRITEs not reported yet.
+    hashed: Vec<HashAnswer>,
 }
 
 impl Applier {
@@ -320,6 +326,7 @@ impl Applier {
             failures: Vec::new(),
             reported: 0,
             outputs: Vec::new(),
+            hashed: Vec::new(),
         }
     }
 
@@ -410,7 +417,13 @@ impl Applier {
             seq: waiting.map_or(done, |w| w.min(done)),
             errors,
             outputs: std::mem::take(&mut self.outputs),
+            hashed: std::mem::take(&mut self.hashed),
         }
+    }
+
+    /// Whether [`Applier::report`] has errors, outputs or hash answers not reported yet.
+    pub fn has_news(&self) -> bool {
+        self.failures.len() > self.reported || !self.outputs.is_empty() || !self.hashed.is_empty()
     }
 
     /// Every failure so far.
@@ -585,6 +598,7 @@ impl Applier {
                 object,
                 content,
                 size,
+                hash,
             } => self.close_write(
                 object,
                 Content {
@@ -592,6 +606,7 @@ impl Applier {
                     size,
                     seq,
                 },
+                hash,
             ),
         }
     }
@@ -877,7 +892,19 @@ impl Applier {
         Ok(())
     }
 
-    fn close_write(&mut self, object: NodeRef, content: Content) -> Step {
+    fn close_write(&mut self, object: NodeRef, content: Content, hash: Option<[u8; 32]>) -> Step {
+        let r = self.take_content(object, content, hash);
+        // A hashed upload waits for its answer: one that cannot be applied is not wanted.
+        if r.is_err() && hash.is_some() {
+            self.hashed.push(HashAnswer {
+                content: content.id,
+                have: true,
+            });
+        }
+        r
+    }
+
+    fn take_content(&mut self, object: NodeRef, content: Content, hash: Option<[u8; 32]>) -> Step {
         if let Some(f) = self.broken.remove(&content.id) {
             self.drop_file(object);
             self.mark_failed(object);
@@ -906,9 +933,70 @@ impl Applier {
             self.discard(old.id);
             self.dropped.insert(old.id);
         }
+        if let Some(hash) = hash {
+            let have = self.keep_same(object, content, &hash);
+            self.hashed.push(HashAnswer {
+                content: content.id,
+                have,
+            });
+            if have {
+                return Ok(());
+            }
+        }
         self.follow(object);
         self.try_place(object);
         Ok(())
+    }
+
+    /// A file the build rewrote with the content it already has on disk (D13): kept as it is,
+    /// with the mode the build gave it. True if so; the content is then never uploaded.
+    fn keep_same(&mut self, obj: NodeRef, c: Content, hash: &[u8; 32]) -> bool {
+        let p = &self.pending[&obj];
+        if !p.replaces || p.names.len() != 1 || self.uploads.contains_key(&c.id) {
+            return false;
+        }
+        let (parent, name) = p.names[0].clone();
+        let same = self.tree.dir_fd(parent).and_then(|dir| {
+            let file = platform::open_read_at(dir.as_fd(), &name)?;
+            let st = platform::fstat(file.as_fd())?;
+            if st.kind != acola_proto::Kind::File || st.size != c.size {
+                return Ok(None);
+            }
+            let mut h = blake3::Hasher::new();
+            h.update_reader(&file)?;
+            Ok((h.finalize().as_bytes() == hash).then_some((dir, st)))
+        });
+        let Ok(Some((dir, st))) = same else {
+            return false;
+        };
+        let p = self.take_pending(obj).unwrap();
+        if let Some(mode) = p.mode
+            && mode & 0o7777 != st.mode & 0o7777
+            && let Err(e) = platform::set_mode_at(dir.as_fd(), &name, mode)
+        {
+            let path = self.tree.display_in(parent, &name);
+            self.report_fail(c.seq, Err(fail_at(e, path)));
+        }
+        self.dropped.insert(c.id);
+        let st = platform::stat_at(dir.as_fd(), &name).unwrap_or(st);
+        self.outputs.push(AppliedOutput {
+            content: c.id,
+            node: NodeRef(st.ino),
+            version: st.version(),
+        });
+        let node = self.tree.learn(
+            parent,
+            &RawEntry {
+                name: name.to_vec(),
+                stat: st,
+                mount_point: false,
+            },
+        );
+        if obj.is_remote() {
+            self.objects
+                .insert(obj, node.map_or(Object::Failed, Object::Local));
+        }
+        true
     }
 
     /// Puts a pending file in place once all its content is there.
@@ -1024,13 +1112,4 @@ pub(crate) fn is_temp(name: &[u8]) -> bool {
         .and_then(|n| n.strip_suffix(b".tmp"))
         .and_then(|n| n.split_last_chunk::<13>())
         .is_some_and(|(id, r)| r[0] == b'-' && hex(id) && hex(&r[1..]))
-}
-
-fn system_time(ns: i64) -> SystemTime {
-    let d = Duration::from_nanos(ns.unsigned_abs());
-    if ns >= 0 {
-        SystemTime::UNIX_EPOCH + d
-    } else {
-        SystemTime::UNIX_EPOCH - d
-    }
 }

@@ -266,9 +266,15 @@ pub struct NodeRef(pub u64);
 
 impl NodeRef {
     pub const REMOTE: u64 = 1 << 63;
+    /// A mount point inside the tree, shown as an empty read-only directory (D3).
+    pub const MOUNT: u64 = 1 << 62;
 
     pub fn is_remote(self) -> bool {
         self.0 & Self::REMOTE != 0
+    }
+
+    pub fn is_mount_point(self) -> bool {
+        self.0 & Self::MOUNT != 0 && !self.is_remote()
     }
 }
 

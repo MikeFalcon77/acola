@@ -1,6 +1,8 @@
 //! Priority scheduler (D5, D7): strict order between classes; within a class, shortest remaining
 //! first with aging and round-robin by file; data cut into frames of the link's bulk size.
 
+use std::collections::HashMap;
+
 use acola_proto::{Class, Data, LocalMsg, Message, NodeRef, RemoteMsg, WData};
 
 /// How much faster than its size a waiting job's score drops: a job ages by twice the bytes its
@@ -51,6 +53,8 @@ pub struct Job {
     /// Round-robin key: the file the data belongs to; `None` for messages of no file.
     file: Option<u64>,
     kind: Kind,
+    /// Leaves after the earlier ordered jobs of its key, e.g. build output (D21).
+    ordered: bool,
     /// Data bytes already cut.
     pos: usize,
     /// A frame was cut (data of zero bytes still sends one).
@@ -69,11 +73,21 @@ impl Job {
         Job::new(class, None, Kind::Whole { ty, body })
     }
 
+    /// A whole message that keeps its order among the jobs of `key`, e.g. build output (D21).
+    pub fn ordered<'a, M: Message<'a>>(m: &M, key: u64) -> Job {
+        Job {
+            file: Some(key),
+            ordered: true,
+            ..Job::message(m)
+        }
+    }
+
     fn new(class: Class, file: Option<u64>, kind: Kind) -> Job {
         Job {
             class,
             file,
             kind,
+            ordered: false,
             pos: 0,
             started: false,
         }
@@ -246,7 +260,15 @@ impl Scheduler {
         let clock = self.clock[i];
         let queue = &mut self.queues[i];
         let score = |e: &Entry| e.job.remaining() as i64 - AGE_WEIGHT * (clock - e.mark) as i64;
+        // An ordered job waits for the earlier ordered jobs of its key.
+        let mut first: HashMap<Option<u64>, u64> = HashMap::new();
+        for e in queue.iter().filter(|e| e.job.ordered) {
+            let seq = first.entry(e.job.file).or_insert(e.seq);
+            *seq = (*seq).min(e.seq);
+        }
+        let eligible = |e: &Entry| !e.job.ordered || first[&e.job.file] == e.seq;
         let best = (0..queue.len())
+            .filter(|&k| eligible(&queue[k]))
             .min_by_key(|&k| (score(&queue[k]), queue[k].seq))
             .expect("a non-empty class");
         let piece = queue[best].job.cut(cut);
@@ -311,6 +333,37 @@ mod tests {
         let p = s.pop(|_| true, 4096).unwrap();
         assert_eq!((p.class, decode(&p)), (Class::C2, (6, 0, 0, true)));
         assert!(s.is_empty());
+    }
+
+    #[test]
+    fn jobs_of_one_file_keep_their_order() {
+        use acola_proto::{Io, Stream};
+        let mut s = Scheduler::new();
+        let io = |n: usize| {
+            Job::ordered(
+                &RemoteMsg::Io(Io {
+                    stream: Stream::Stdout,
+                    bytes: &vec![b'x'; n],
+                }),
+                9,
+            )
+        };
+        for n in [5000, 10, 300] {
+            s.push(io(n));
+        }
+        s.push(Job::message(&RemoteMsg::GetAttr(GetAttr {
+            req: 1,
+            node: NodeRef(1),
+        })));
+        let mut got = vec![];
+        while let Some(p) = s.pop(|_| true, 4096) {
+            got.push(match RemoteMsg::decode(p.ty, &p.body).unwrap() {
+                RemoteMsg::Io(io) => io.bytes.len(),
+                _ => 0,
+            });
+        }
+        // The short request still overtakes the output.
+        assert_eq!(got, [0, 5000, 10, 300]);
     }
 
     #[test]

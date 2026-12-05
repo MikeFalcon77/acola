@@ -39,7 +39,8 @@ Build host (Linux):
 - Unprivileged user namespaces, kernel 4.18+ (FUSE in a user namespace).
   Ubuntu 23.10+ blocks them through AppArmor
   (`kernel.apparmor_restrict_unprivileged_userns=1`): add a profile or relax it.
-- util-linux `unshare`, `mountpoint`.
+- util-linux `unshare`, `mountpoint`; an `env` with `--default-signal` (GNU coreutils 8.31+ or
+  uutils).
 
 ```sh
 acola --install buildhost        # copies acola-agent to ~/.acola/bin/
@@ -52,6 +53,9 @@ toolchains outside the default `PATH`:
 PATH=$HOME/.acola/toolchains/jdk/bin:$HOME/.acola/toolchains/maven/bin:$PATH
 export PATH
 ```
+
+`~/.acola/env` may instead be a directory: its `bin` goes first in `PATH`, and its
+`profile`, if any, is sourced.
 
 ## Per-project config
 

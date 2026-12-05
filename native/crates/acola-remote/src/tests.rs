@@ -1,0 +1,545 @@
+//! The file system's state against a fake upstream: what goes over the link for what the build
+//! does (tasks 5.2–5.4).
+
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use acola_proto::{
+    Applied, Attr as WireAttr, Class, Data, Dir, Entry, ErrReply, HashAnswer, Kind, LocalMsg,
+    Message, NodeRef, RemoteMsg,
+};
+
+use crate::fs::{Attr, Done, Errno, Fs, ROOT, SetAttrs, Upstream};
+use crate::store::CHUNK;
+
+#[derive(Default)]
+struct Up {
+    msgs: Mutex<Vec<(u8, Vec<u8>)>>,
+    wdata: Mutex<Vec<(u64, u64, usize)>>,
+}
+
+impl Upstream for Up {
+    fn send(&self, msg: &RemoteMsg<'_>) {
+        let mut body = Vec::new();
+        msg.encode_body(&mut body);
+        self.msgs.lock().unwrap().push((msg.ty(), body));
+    }
+    fn wdata(&self, content: u64, offset: u64, bytes: Vec<u8>) {
+        self.wdata
+            .lock()
+            .unwrap()
+            .push((content, offset, bytes.len()));
+    }
+    fn queued(&self, _: Class) -> usize {
+        0
+    }
+}
+
+impl Up {
+    /// Names of the messages sent since the last call.
+    fn take(&self) -> Vec<(u8, Vec<u8>)> {
+        std::mem::take(&mut *self.msgs.lock().unwrap())
+    }
+}
+
+fn names(msgs: &[(u8, Vec<u8>)]) -> Vec<&'static str> {
+    msgs.iter()
+        .map(|(ty, body)| RemoteMsg::decode(*ty, body).unwrap().name())
+        .collect()
+}
+
+fn attr(kind: Kind, size: u64) -> WireAttr<'static> {
+    WireAttr {
+        kind,
+        mode: if kind == Kind::Dir { 0o755 } else { 0o644 },
+        size,
+        mtime: 1_000,
+        ctime: 1_000,
+        nlink: 1,
+        birth: None,
+        target: b"",
+    }
+}
+
+struct T {
+    up: Arc<Up>,
+    fs: Arc<Fs>,
+    _staging: tempfile::TempDir,
+}
+
+fn setup() -> T {
+    setup_with(false)
+}
+
+fn setup_with(read_only: bool) -> T {
+    let staging = tempfile::tempdir().unwrap();
+    let up = Arc::new(Up::default());
+    let fs = Arc::new(Fs::new(
+        NodeRef(2),
+        &attr(Kind::Dir, 0),
+        staging.path().to_path_buf(),
+        64 << 20,
+        read_only,
+        up.clone(),
+    ));
+    T {
+        up,
+        fs,
+        _staging: staging,
+    }
+}
+
+/// A callback and the receiver it answers to.
+fn answer<V: Send + 'static>() -> (Done<V>, Receiver<Result<V, Errno>>) {
+    let (tx, rx) = channel();
+    (
+        Box::new(move |r| {
+            let _ = tx.send(r);
+        }),
+        rx,
+    )
+}
+
+fn now<V>(rx: &Receiver<Result<V, Errno>>) -> Result<V, Errno> {
+    rx.recv_timeout(Duration::from_secs(1)).expect("answered")
+}
+
+fn pending<V: std::fmt::Debug>(rx: &Receiver<Result<V, Errno>>) {
+    assert!(rx.try_recv().is_err(), "not answered yet");
+}
+
+/// The request id of the only message, which must be named `name`.
+fn req_of(msgs: &[(u8, Vec<u8>)], name: &str) -> u64 {
+    assert_eq!(names(msgs), [name]);
+    match RemoteMsg::decode(msgs[0].0, &msgs[0].1).unwrap() {
+        RemoteMsg::GetDir(g) => g.req,
+        RemoteMsg::Read(r) => r.req,
+        m => panic!("{}", m.name()),
+    }
+}
+
+fn dir_reply(fs: &Fs, req: u64, dir: NodeRef, entries: &[(&[u8], u64, Kind, u64)]) {
+    let entries = entries
+        .iter()
+        .map(|&(name, node, kind, size)| Entry {
+            name,
+            node: NodeRef(node),
+            attr: attr(kind, size),
+        })
+        .collect();
+    fs.on_msg(&LocalMsg::Dir(Dir {
+        req: Some(req),
+        dir,
+        version: 1,
+        page: 0,
+        last: true,
+        entries,
+    }));
+}
+
+fn lookup(fs: &Fs, parent: u64, name: &str) -> Receiver<Result<Option<Attr>, Errno>> {
+    let (done, rx) = answer();
+    fs.lookup(parent, name.as_bytes(), done);
+    rx
+}
+
+/// The root listed with `entries`; returns their inodes by name order.
+fn listed(t: &T, entries: &[(&[u8], u64, Kind, u64)]) {
+    let rx = lookup(&t.fs, ROOT, "x");
+    let req = req_of(&t.up.take(), "GETDIR");
+    dir_reply(&t.fs, req, NodeRef(2), entries);
+    now(&rx).unwrap();
+}
+
+fn ino(t: &T, parent: u64, name: &str) -> u64 {
+    now(&lookup(&t.fs, parent, name)).unwrap().unwrap().ino
+}
+
+#[test]
+fn lookups_in_a_new_directory_send_one_request() {
+    let t = setup();
+    let names: Vec<String> = (0..50).map(|i| format!("h{i}.h")).collect();
+    let rxs: Vec<_> = names.iter().map(|n| lookup(&t.fs, ROOT, n)).collect();
+    let req = req_of(&t.up.take(), "GETDIR");
+    rxs.iter().for_each(pending);
+    // 10 of the 50 exist.
+    let present: Vec<(Vec<u8>, u64)> = (0..10)
+        .map(|i| (format!("h{}.h", i * 5).into_bytes(), 100 + i))
+        .collect();
+    let entries: Vec<(&[u8], u64, Kind, u64)> = present
+        .iter()
+        .map(|(n, id)| (n.as_slice(), *id, Kind::File, 10))
+        .collect();
+    dir_reply(&t.fs, req, NodeRef(2), &entries);
+    let found = rxs.iter().filter(|rx| now(rx).unwrap().is_some()).count();
+    assert_eq!(found, 10);
+    // Missing names stay answered without another request.
+    assert_eq!(now(&lookup(&t.fs, ROOT, "h1.h")).unwrap(), None);
+    assert!(t.up.take().is_empty());
+    assert_eq!(t.fs.stats().dir_requests, 1);
+}
+
+#[test]
+fn a_failed_listing_answers_its_waiters_and_is_asked_again() {
+    let t = setup();
+    let rx = lookup(&t.fs, ROOT, "a");
+    let req = req_of(&t.up.take(), "GETDIR");
+    t.fs.on_msg(&LocalMsg::Err(ErrReply {
+        req,
+        errno: libc::EACCES as u32,
+    }));
+    assert_eq!(now(&rx), Err(libc::EACCES));
+    let _rx = lookup(&t.fs, ROOT, "a");
+    req_of(&t.up.take(), "GETDIR");
+}
+
+#[test]
+fn concurrent_reads_of_one_small_file_send_one_request() {
+    let t = setup();
+    listed(&t, &[(b"a.h", 10, Kind::File, 5)]);
+    let a = ino(&t, ROOT, "a.h");
+    let rxs: Vec<_> = (0..64)
+        .map(|_| {
+            let (o, orx) = answer();
+            t.fs.open(a, false, false, o);
+            now(&orx).unwrap();
+            let (done, rx) = answer();
+            t.fs.read(a, 0, 4096, done);
+            rx
+        })
+        .collect();
+    let msgs = t.up.take();
+    let req = req_of(&msgs, "READ");
+    let RemoteMsg::Read(r) = RemoteMsg::decode(msgs[0].0, &msgs[0].1).unwrap() else {
+        unreachable!()
+    };
+    assert!(r.whole, "a small file moves whole");
+    t.fs.on_msg(&LocalMsg::Data(Data {
+        req: Some(req),
+        node: NodeRef(10),
+        version: 1_000,
+        offset: 0,
+        eof: true,
+        raw: false,
+        bytes: b"hello",
+    }));
+    for rx in &rxs {
+        assert_eq!(now(rx).unwrap(), b"hello");
+    }
+    // Later reads are served from the store.
+    let (done, rx) = answer();
+    t.fs.read(a, 1, 10, done);
+    assert_eq!(now(&rx).unwrap(), b"ello");
+    assert!(t.up.take().is_empty());
+}
+
+#[test]
+fn sequential_reads_grow_the_readahead_window() {
+    let t = setup();
+    let size = 16 * CHUNK;
+    listed(&t, &[(b"big", 11, Kind::File, size)]);
+    let big = ino(&t, ROOT, "big");
+    let mut asked = Vec::new();
+    let mut offset = 0;
+    while offset < size {
+        let (done, rx) = answer();
+        t.fs.read(big, offset, 128 << 10, done);
+        for (ty, body) in t.up.take() {
+            let RemoteMsg::Read(r) = RemoteMsg::decode(ty, &body).unwrap() else {
+                panic!()
+            };
+            asked.push((r.offset / CHUNK, r.length / CHUNK));
+            let content = vec![1u8; (r.length.min(size - r.offset)) as usize];
+            for (i, piece) in content.chunks(CHUNK as usize).enumerate() {
+                let at = r.offset + i as u64 * CHUNK;
+                t.fs.on_msg(&LocalMsg::Data(Data {
+                    req: Some(r.req),
+                    node: NodeRef(11),
+                    version: 1_000,
+                    offset: at,
+                    eof: at + piece.len() as u64 == size,
+                    raw: false,
+                    bytes: piece,
+                }));
+            }
+        }
+        assert_eq!(now(&rx).unwrap().len(), 128 << 10);
+        offset += 128 << 10;
+    }
+    // Each chunk asked for once, in growing runs.
+    let total: u64 = asked.iter().map(|a| a.1).sum();
+    assert_eq!(total, 16, "{asked:?}");
+    assert!(asked.iter().any(|a| a.1 >= 4), "{asked:?}");
+    assert!(asked.len() <= 6, "{asked:?}");
+}
+
+/// Creates `name` in the root and writes `data`; returns its inode and handle.
+fn write_file(t: &T, name: &str, data: &[u8]) -> (u64, u64) {
+    let (done, rx) = answer();
+    t.fs.create(ROOT, name.as_bytes(), 0o644, done);
+    let (a, fh) = now(&rx).unwrap();
+    assert_eq!(t.fs.write(fh, 0, data), Ok(data.len() as u32));
+    (a.ino, fh)
+}
+
+fn uploads(t: &T) {
+    t.fs.upload_step(true, usize::MAX);
+}
+
+#[test]
+fn write_then_rename_sends_the_content_once() {
+    let t = setup();
+    listed(&t, &[]);
+    let (_, fh) = write_file(&t, "out.tmp", b"result");
+    t.fs.release(fh);
+    // Not due before the delay.
+    assert!(t.fs.take_due(false).is_empty());
+    let (done, rx) = answer();
+    t.fs.rename(ROOT, b"out.tmp", ROOT, b"out", 0, done);
+    now(&rx).unwrap();
+    uploads(&t);
+    assert_eq!(
+        names(&t.up.take()),
+        ["CREATE", "RENAME", "CLOSE_WRITE", "SETATTR"]
+    );
+    assert_eq!(t.up.wdata.lock().unwrap().len(), 1);
+    assert_eq!(t.fs.stats().upload_bytes, 6);
+}
+
+#[test]
+fn a_file_removed_before_its_upload_is_never_sent() {
+    let t = setup();
+    listed(&t, &[]);
+    let (_, fh) = write_file(&t, "scratch.o", b"tmp");
+    t.fs.release(fh);
+    let (done, rx) = answer();
+    t.fs.unlink(ROOT, b"scratch.o", false, done);
+    now(&rx).unwrap();
+    uploads(&t);
+    assert_eq!(names(&t.up.take()), ["CREATE", "UNLINK"]);
+    assert!(t.up.wdata.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_upload_waits_until_the_delay_after_the_last_close() {
+    let t = setup();
+    listed(&t, &[]);
+    let (_, fh) = write_file(&t, "o", b"x");
+    assert!(t.fs.take_due(false).is_empty(), "still open");
+    t.fs.release(fh);
+    assert!(t.fs.take_due(false).is_empty(), "closed just now");
+    std::thread::sleep(crate::fs::UPLOAD_DELAY + Duration::from_millis(20));
+    assert_eq!(t.fs.take_due(false).len(), 1);
+}
+
+#[test]
+fn opening_with_o_trunc_empties_the_file() {
+    let t = setup();
+    listed(&t, &[(b"f", 12, Kind::File, 10)]);
+    let f = ino(&t, ROOT, "f");
+    let open_trunc = || {
+        let (done, rx) = answer();
+        t.fs.open(f, true, true, done);
+        now(&rx).unwrap()
+    };
+    // Local content, then a staged file: both start empty.
+    for data in [&b"abc"[..], b"x"] {
+        let fh = open_trunc();
+        assert_eq!(t.fs.getattr(f).unwrap().size, 0);
+        t.fs.write(fh, 0, data).unwrap();
+        t.fs.release(fh);
+        assert_eq!(t.fs.getattr(f).unwrap().size, data.len() as u64);
+    }
+    let due = t.fs.take_due(true);
+    assert_eq!(due.iter().map(|d| d.size).collect::<Vec<_>>(), [1]);
+}
+
+#[test]
+fn a_hashed_output_waits_for_the_answer() {
+    let t = setup();
+    listed(&t, &[(b"lib.a", 12, Kind::File, 0)]);
+    let a = ino(&t, ROOT, "lib.a");
+    // Rewritten from scratch: no copy-up.
+    let (done, rx) = answer();
+    t.fs.open(a, true, true, done);
+    let fh = now(&rx).unwrap();
+    let big = vec![7u8; 3 << 20];
+    t.fs.write(fh, 0, &big).unwrap();
+    t.fs.release(fh);
+    let due = t.fs.take_due(true);
+    assert_eq!(due.len(), 1);
+    let hash = *blake3::hash(&big).as_bytes();
+    let content = {
+        let d = &due[0];
+        assert_eq!(d.size, big.len() as u64);
+        d.size
+    };
+    let _ = content;
+    for d in due {
+        t.fs.close_write(d, Some(hash));
+    }
+    let msgs = t.up.take();
+    assert_eq!(names(&msgs), ["CLOSE_WRITE", "SETATTR"]);
+    let RemoteMsg::CloseWrite(cw) = RemoteMsg::decode(msgs[0].0, &msgs[0].1).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!((cw.object, cw.hash), (NodeRef(12), Some(hash)));
+    assert!(t.fs.next_piece().is_none(), "no WDATA before the answer");
+    t.fs.on_msg(&LocalMsg::Applied(Applied {
+        seq: 2,
+        errors: vec![],
+        outputs: vec![],
+        hashed: vec![HashAnswer {
+            content: cw.content,
+            have: true,
+        }],
+    }));
+    assert!(t.fs.uploads_done());
+    assert_eq!(t.fs.stats().upload_skipped, 1);
+}
+
+#[test]
+fn a_changed_hashed_output_is_sent_when_asked() {
+    let t = setup();
+    listed(&t, &[]);
+    let (_, fh) = write_file(&t, "big", &vec![1u8; 2 << 20]);
+    t.fs.release(fh);
+    // Hashed: no WDATA before the answer.
+    t.fs.upload_step(true, usize::MAX);
+    let content = t.fs.lock().stats.journal_ops; // CREATE, CLOSE_WRITE, SETATTR
+    assert_eq!(content, 3);
+    assert!(t.up.wdata.lock().unwrap().is_empty());
+    t.fs.on_msg(&LocalMsg::Applied(Applied {
+        seq: 0,
+        errors: vec![],
+        outputs: vec![],
+        hashed: vec![HashAnswer {
+            content: 1,
+            have: false,
+        }],
+    }));
+    uploads(&t);
+    assert_eq!(t.fs.stats().upload_bytes, 2 << 20);
+    assert!(t.fs.uploads_done());
+}
+
+#[test]
+fn writing_an_existing_file_copies_it_up_first() {
+    let t = setup();
+    listed(&t, &[(b"log", 13, Kind::File, 4)]);
+    let log = ino(&t, ROOT, "log");
+    let (done, rx) = answer();
+    t.fs.open(log, true, false, done);
+    let msgs = t.up.take();
+    let req = req_of(&msgs, "READ");
+    pending(&rx);
+    t.fs.on_msg(&LocalMsg::Data(Data {
+        req: Some(req),
+        node: NodeRef(13),
+        version: 1_000,
+        offset: 0,
+        eof: true,
+        raw: false,
+        bytes: b"abcd",
+    }));
+    let fh = now(&rx).unwrap();
+    t.fs.write(fh, 4, b"ef").unwrap();
+    let (done, rx) = answer();
+    t.fs.read(log, 0, 100, done);
+    assert_eq!(now(&rx).unwrap(), b"abcdef");
+    t.fs.release(fh);
+    uploads(&t);
+    assert_eq!(names(&t.up.take()), ["CLOSE_WRITE", "SETATTR"]);
+    assert_eq!(t.fs.stats().upload_bytes, 6);
+}
+
+#[test]
+fn a_rewrite_during_the_upload_writes_to_a_copy() {
+    let t = setup();
+    listed(&t, &[]);
+    let (o, fh) = write_file(&t, "o", b"first");
+    t.fs.release(fh);
+    let d = t.fs.take_due(true).pop().unwrap();
+    let frozen = d.file.clone();
+    t.fs.close_write(d, None);
+    let (done, rx) = answer();
+    t.fs.open(o, true, false, done);
+    let fh = now(&rx).unwrap();
+    t.fs.write(fh, 0, b"FIRST").unwrap();
+    let mut buf = [0u8; 5];
+    std::os::unix::fs::FileExt::read_exact_at(&*frozen, &mut buf, 0).unwrap();
+    assert_eq!(&buf, b"first", "the upload's content stays");
+    t.fs.release(fh);
+    let d = t.fs.take_due(true).pop().unwrap();
+    t.fs.close_write(d, None);
+    // The first content's upload is replaced by the second's.
+    assert_eq!(t.fs.stats().upload_cancelled, 1);
+}
+
+#[test]
+fn directories_are_removed_only_when_empty() {
+    let t = setup();
+    listed(&t, &[(b"d", 20, Kind::Dir, 0)]);
+    let d = ino(&t, ROOT, "d");
+    let (done, rx) = answer();
+    t.fs.unlink(ROOT, b"d", true, done);
+    // The directory's own listing first.
+    let req = req_of(&t.up.take(), "GETDIR");
+    dir_reply(&t.fs, req, NodeRef(20), &[(b"f", 21, Kind::File, 1)]);
+    assert_eq!(now(&rx), Err(libc::ENOTEMPTY));
+    let (done, rx) = answer();
+    t.fs.unlink(d, b"f", false, done);
+    now(&rx).unwrap();
+    let (done, rx) = answer();
+    t.fs.unlink(ROOT, b"d", true, done);
+    now(&rx).unwrap();
+    assert_eq!(names(&t.up.take()), ["UNLINK", "RMDIR"]);
+    assert_eq!(now(&lookup(&t.fs, ROOT, "d")).unwrap(), None);
+}
+
+#[test]
+fn read_only_refuses_writes() {
+    let t = setup_with(true);
+    listed(&t, &[(b"f", 30, Kind::File, 1)]);
+    let f = ino(&t, ROOT, "f");
+    let (done, rx) = answer();
+    t.fs.create(ROOT, b"x", 0o644, done);
+    assert_eq!(now(&rx).map(|_| ()), Err(libc::EROFS));
+    let (done, rx) = answer();
+    t.fs.open(f, true, false, done);
+    assert_eq!(now(&rx), Err(libc::EROFS));
+    let (done, rx) = answer();
+    t.fs.setattr(
+        f,
+        SetAttrs {
+            mode: Some(0o600),
+            ..SetAttrs::default()
+        },
+        done,
+    );
+    assert_eq!(now(&rx).map(|_| ()), Err(libc::EROFS));
+    assert!(t.up.take().is_empty());
+}
+
+#[test]
+fn hard_links_are_one_inode_and_paths_resolve() {
+    let t = setup();
+    listed(
+        &t,
+        &[
+            (b"a", 40, Kind::File, 1),
+            (b"b", 40, Kind::File, 1),
+            (b"src", 41, Kind::Dir, 0),
+        ],
+    );
+    assert_eq!(ino(&t, ROOT, "a"), ino(&t, ROOT, "b"));
+    let src = ino(&t, ROOT, "src");
+    let rx = lookup(&t.fs, src, "lib");
+    let req = req_of(&t.up.take(), "GETDIR");
+    dir_reply(&t.fs, req, NodeRef(41), &[(b"lib", 42, Kind::Dir, 0)]);
+    now(&rx).unwrap();
+    let path = t.fs.path_of(NodeRef(42)).unwrap();
+    assert_eq!(path, [b"src".to_vec().into(), b"lib".to_vec().into()]);
+    assert_eq!(t.fs.path_of(NodeRef(2)).unwrap(), Vec::<Box<[u8]>>::new());
+}

@@ -12,4 +12,4 @@ mod tests;
 pub use apply::{Applier, Failure, Op, Report};
 pub use identity::{Registry, TreeEntry, tree_root};
 pub use node::Tree;
-pub use serve::{Pool, Request, Transport, serve};
+pub use serve::{Pool, Request, Transport, push_path, root_attr, serve};
