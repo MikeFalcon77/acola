@@ -1,6 +1,6 @@
 # Tasks
 
-Needs native-protocol's M1 (`openspec/reference/project/execution-plan.md`, step S14); group 4
+Needs native-protocol's M1 (`openspec/reference/project/execution-plan.md`, step S17); group 4
 also needs persistent-mode. Tests run on a Windows 11 machine from the user against a Linux build host over a WAN link.
 
 ## 1. Groundwork and checks

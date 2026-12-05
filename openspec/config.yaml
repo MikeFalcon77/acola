@@ -7,12 +7,12 @@ context: |
   socket mode uses no ssh (acola's listener on the build host, keys added once on both sides).
   sshfs/ is a naïve proof of concept, called the prototype (POSIX sh, sftp-server + sshfs),
   that showed the idea works; it stays unchanged as the reference. native/ is the Rust implementation with its own protocol (change native-protocol).
-  After native-protocol come persistent-mode (local daemon, long-lived remote sessions),
-  server-mode and cluster-mode (coordinator and fleet); windows-client adds the
-  Windows client, tool-integration presets, shims and kernel builds, and build-environments
-  remote environments and cross toolchains, and container-hosts Docker, Podman and Kubernetes
-  builders started on demand, all after native-protocol's M1. Project-wide specs and decisions
-  are in change project-requirements.
+  After native-protocol's M1 come build-environments (remote environments and cross
+  toolchains) and tool-integration (presets, shims and kernel builds), then persistent-mode
+  (local daemon, long-lived remote sessions), server-mode and cluster-mode (coordinator and
+  fleet); container-hosts adds Docker, Podman and Kubernetes builders started on demand, and
+  windows-client the Windows client. Project-wide specs and decisions are in change
+  project-requirements.
   Documents that span changes are in openspec/reference/project/ (README.md, requirements.md,
   execution-plan.md): the project requirements with the comparison of existing tools, and the
   order of work across changes. They are not specs.

@@ -1,6 +1,6 @@
 # Tasks
 
-Needs native-protocol's M1 (step S17 in `openspec/reference/project/execution-plan.md`); C7 also
+Needs native-protocol's M1 (step S16 in `openspec/reference/project/execution-plan.md`); C7 also
 build-environments' E1.
 
 ## 1. Groundwork

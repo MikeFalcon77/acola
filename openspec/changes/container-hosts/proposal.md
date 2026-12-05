@@ -32,4 +32,4 @@ build, and remove it when it is no longer used, with the same command and result
 
 - Code: launchers in the client, using the `docker`, `podman` and `kubectl` command-line tools the
   user already has (no client libraries, the user's contexts and credentials as they are).
-- Step S17 in `openspec/reference/project/execution-plan.md`.
+- Step S16 in `openspec/reference/project/execution-plan.md`.

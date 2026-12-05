@@ -41,5 +41,5 @@ lists Windows among the client platforms.
   git index) [?] task 1.1.
 - Builds: `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` binaries.
 - Hosts: a Windows 11 machine from the user for the tests; build hosts are unchanged.
-- Order: after native-protocol's M1 (`openspec/reference/project/execution-plan.md`, step S14);
+- Order: after native-protocol's M1 (`openspec/reference/project/execution-plan.md`, step S17);
   the persistent-mode part after persistent-mode.

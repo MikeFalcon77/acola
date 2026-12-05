@@ -1,6 +1,6 @@
 # Tasks
 
-Needs native-protocol's M1 (`openspec/reference/project/execution-plan.md`, step S16); task 4.4
+Needs native-protocol's M1 (`openspec/reference/project/execution-plan.md`, step S11); task 4.4
 also needs server-mode. Gates run now on a Linux build host from an older Intel Mac client
 (`openspec/config.yaml` maps these kinds to what is available); group 5
 repeats them elsewhere and blocks no step.

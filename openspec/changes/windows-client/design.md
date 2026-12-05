@@ -121,7 +121,7 @@ the remote sees NodeRefs, UTF-8 names and POSIX attributes from every client.
 
 ## Migration Plan
 
-- After native-protocol's M1 (`openspec/reference/project/execution-plan.md`, step S14), the
+- After native-protocol's M1 (`openspec/reference/project/execution-plan.md`, step S17), the
   one-shot client: tasks 1–3. Persistent mode on Windows after persistent-mode: task 4.
 
 ## Open Questions

@@ -45,4 +45,4 @@ None.
   and `~/.acola/server/`. No root, unless the host restricts unprivileged user namespaces or
   does not delegate the cgroup controllers to users; `check` names the administrator's step then.
 - Clients: a server is configured like any host; nothing changes for one-shot or persistent mode.
-- Step S12 in `openspec/reference/project/execution-plan.md`.
+- Step S14 in `openspec/reference/project/execution-plan.md`.

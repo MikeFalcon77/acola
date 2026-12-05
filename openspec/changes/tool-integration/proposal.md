@@ -56,4 +56,4 @@ None: the capabilities this builds on are not archived yet.
 - Hosts: the tools themselves come from the host or from a build environment (change
   build-environments).
 - Order: after native-protocol's M1, large trees after M4
-  (`openspec/reference/project/execution-plan.md`, step S15).
+  (`openspec/reference/project/execution-plan.md`, step S12).
