@@ -108,29 +108,30 @@ warm = "cd native && cargo fetch"
 clean = "git clean -fdxq && cd native && CARGO_TARGET_DIR=$c/target/acola cargo clean"
 build = "cd native && CARGO_TARGET_DIR=$c/target/acola cargo build --release --workspace"
 
+# Dropped: Bun's install of Mattermost fails, and npm alone gives no Bun comparison.
 # Mattermost's webapp (npm workspaces; postinstall builds the platform packages, then webpack),
 # built two ways in one shallow checkout. npm installs from its warmed cache; Bun's cache is
 # emptied for every run, so Bun's install downloads every package. Wants Node 24 and npm 11.
-[mattermost-npm]
-repo = "https://github.com/mattermost/mattermost"
-src = "mattermost"
-tag = "v12.1.1"
-commit = "e3b9a7f69af5aab484992cbec2f3f98bba40e597"
-shallow = "true"
-warm = "cd webapp && npm ci"
-clean = "s='webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib' && git clean -fdxq $(printf -- '-e /%s ' $s) && for d in $s; do [ ! -d $d ] || find $d -mindepth 1 -delete; done"
-scratch = "webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib"
-build = "cd webapp && npm ci && npm run build"
-
-[mattermost-bun]
-repo = "https://github.com/mattermost/mattermost"
-src = "mattermost"
-tag = "v12.1.1"
-commit = "e3b9a7f69af5aab484992cbec2f3f98bba40e597"
-shallow = "true"
-clean = "s='webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib' && git clean -fdxq $(printf -- '-e /%s ' $s) && for d in $s; do [ ! -d $d ] || find $d -mindepth 1 -delete; done && bun pm cache rm"
-scratch = "webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib"
-build = "cd webapp && bun install --no-verify && bun run build"
+# [mattermost-npm]
+# repo = "https://github.com/mattermost/mattermost"
+# src = "mattermost"
+# tag = "v12.1.1"
+# commit = "e3b9a7f69af5aab484992cbec2f3f98bba40e597"
+# shallow = "true"
+# warm = "cd webapp && npm ci"
+# clean = "s='webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib' && git clean -fdxq $(printf -- '-e /%s ' $s) && for d in $s; do [ ! -d $d ] || find $d -mindepth 1 -delete; done"
+# scratch = "webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib"
+# build = "cd webapp && npm ci && npm run build"
+#
+# [mattermost-bun]
+# repo = "https://github.com/mattermost/mattermost"
+# src = "mattermost"
+# tag = "v12.1.1"
+# commit = "e3b9a7f69af5aab484992cbec2f3f98bba40e597"
+# shallow = "true"
+# clean = "s='webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib' && git clean -fdxq $(printf -- '-e /%s ' $s) && for d in $s; do [ ! -d $d ] || find $d -mindepth 1 -delete; done && bun pm cache rm"
+# scratch = "webapp/node_modules webapp/channels/node_modules webapp/platform/components/node_modules webapp/platform/shared/node_modules webapp/.parcel-cache webapp/channels/dist webapp/platform/client/lib webapp/platform/components/.rollup.cache webapp/platform/components/dist webapp/platform/mattermost-redux/lib webapp/platform/shared/dist webapp/platform/types/lib"
+# build = "cd webapp && bun install --no-verify && bun run build"
 
 # Kernels. Linux is the release tarball, checked against kernel.org's signed sha256sums.asc.
 [linux]
