@@ -66,8 +66,9 @@ local scratchdir", which write their outputs into the tree, so every output cros
 
 - git fails through acola PoC: the build completes, but its `git` binary is not written back
   into the tree (footnote 3).
-- Apache Maven, JUnit 5 and Jellyfin failed by running out of file descriptors (footnotes 4–6);
-  re-runs with 1a17134 are queued.
+- Apache Maven's warm-up fails with 1a17134 the same way as git (footnote 4).
+- JUnit 5 and Jellyfin failed by running out of file descriptors (footnotes 5 and 6); re-runs
+  with 1a17134 are queued.
 - These rows have no WAN sshfs time.
 
 ## Benchmark results
@@ -129,9 +130,9 @@ builder's disk: `node_modules/` and `built/` for TypeScript.
 3. make finished, but the client could not write the built `git` binary back into the Mac's tree
    ("not applied: git: Stale NFS file handle", 148 times; git's built-in commands are hard links
    to it). The tree was left with an empty `git`, and acola exited with 70 after 683.0 s.
-4. The warm-up (`mvn -T 1C -DskipTests package`, which fills the download cache) failed in
-   `maven-core`: the compiler plugin could not write `target/maven-status/.../createdFiles.lst`
-   ("Too many open files").
+4. The warm-up (`mvn -T 1C -DskipTests package`, which fills the download cache) failed: the
+   client could not write 6 of its outputs back into the Mac's tree ("not applied: ... Stale NFS
+   file handle"), the error of footnote 3.
 5. Gradle could not create a generated Kotlin accessor under `plugins/common/build/` ("Too many
    open files"): over the LAN after 65.0 s, and over the WAN already in the
    warm-up (`gradlew --parallel assemble`, which fills the download cache).
