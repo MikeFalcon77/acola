@@ -48,8 +48,7 @@ local scratchdir", which write their outputs into the tree, so every output cros
 
 - git takes 18% longer than Local through acola PoC, against 77% through sshfs; JUnit 5 6%,
   against 14%.
-- Jellyfin fails through acola PoC: footnote 6 below, the agent running out of file descriptors
-  (fixed in 1a17134, re-run queued).
+- Jellyfin takes 346% longer, slower than sshfs's 321% (42.1 s against 39.8 s, single runs).
 - Apache Maven fails the same license check through sshfs and acola PoC (footnote 1).
 
 ### WAN, local scratchdir
@@ -103,7 +102,7 @@ local scratchdir", which write their outputs into the tree, so every output cros
 | git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | — | ✅ 14.6 s (+18%) | ❌ failed³ |
 | Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download | — | 23.4 s | ❌ failed¹ | — | ❌ failed¹ | ❌ failed⁴ |
 | JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | — | ✅ 130.4 s (+6%) | ❌ failed⁵ |
-| Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 9.1–9.8 s | 39.8 s (+321%) | — | ❌ failed⁶ | ❌ failed⁶ |
+| Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 9.1–9.8 s | 39.8 s (+321%) | — | ❓ 42.1 s (+346%) | ❌ failed⁶ |
 | **Kernel/world** |  |  |  |  |  |  |  |  |
 | Linux (v7.3.7) | `defconfig` | — | — | 105.2 s | 169.8 s (+61%) | — | ✅ 118.2 s (+12%) | 630.0 s (+499%) |
 | Linux (v7.3.7) | `allmodconfig` | — | — | 1299.5 s | 2094.6 s (+61%) | — | ✅ 1453.0 s (+12%) | 2053.0 s (+58%) |
@@ -138,7 +137,6 @@ builder's disk: `node_modules/` and `built/` for TypeScript.
 5. The warm-up (`gradlew --parallel assemble`, which fills the download cache) failed: the client
    could not write Gradle's `.gradle/noVersion/buildLogic.lock` back into the Mac's tree ("Stale
    NFS file handle", 8 times), the error of footnote 3.
-6. The clean step's `git checkout .` could not recreate 1,639 files ("Too many open files"), the
-   same count over the LAN and the WAN.
+6. The clean step's `git checkout .` could not recreate 1,639 files ("Too many open files").
 7. bmake stopped in the `libraries` stage of `buildworld` after 502.8 s. The next run overwrote
    the log before the error line was read, so the cause is not known.
