@@ -73,9 +73,6 @@ its own mark.
 
 ⏳ **Native protocol** ([native-protocol](openspec/changes/native-protocol/proposal.md), M1–M6)
 
-A FUSE file system on the agent that implements acola's native protocol: the build host's view
-of your tree, served on demand from your machine over one connection.
-
 - ✅ **Fast start**: the build starts right after the handshake; nothing is copied first.
 - ✅ **Commands as they are**: the command, stdout and stderr as separate streams, and Ctrl-C
   over every transport; output is complete before the exit code.
