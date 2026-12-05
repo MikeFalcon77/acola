@@ -70,8 +70,8 @@ output dirs on the host", which write their outputs into the tree, so every outp
   check that fails over the LAN (footnote 1).
 - JUnit 5's warm-up fails the same way as git with 1a17134 and 8f64023 (footnote 3); its re-run
   with 3bcc827 is queued.
-- Jellyfin takes 1163.0 s with 8f64023, 3910% longer than Local; dotnet's own timing covers
-  118.1 s of it. With the earlier build it took 473.0 s (footnote 6).
+- Jellyfin takes 493.0 s with 3bcc827, 1600% longer than Local; dotnet's own timing covers
+  108.6 s of it (footnote 6).
 - These rows have no WAN sshfs time.
 
 ## Benchmark results
@@ -88,7 +88,7 @@ output dirs on the host", which write their outputs into the tree, so every outp
 |---|---|
 | LAN sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.2p1 `sftp-server` |
 | WAN sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.5p1 `sftp-server` |
-| acola PoC | @ 7cbc3a2, 2026-12-04<br>@ 1a17134, 2026-12-05: LAN git, JUnit 5, Jellyfin and TypeScript with npm; WAN JUnit 5 also with the Mac client @ 7cbc3a2 (client code unchanged in 1a17134)<br>@ 8f64023, 2026-12-05: WAN JUnit 5 and Jellyfin<br>@ 3bcc827, 2026-12-05: WAN git and Apache Maven |
+| acola PoC | @ 7cbc3a2, 2026-12-04<br>@ 1a17134, 2026-12-05: LAN git, JUnit 5, Jellyfin and TypeScript with npm; WAN JUnit 5 also with the Mac client @ 7cbc3a2 (client code unchanged in 1a17134)<br>@ 8f64023, 2026-12-05: WAN JUnit 5<br>@ 3bcc827, 2026-12-05: WAN git, Apache Maven and Jellyfin |
 
 | Project | Build | Build cache | Mac | Local | LAN reverse sshfs | WAN reverse sshfs | LAN acola PoC | WAN acola PoC |
 |---|---|---|---|---|---|---|---|---|
@@ -104,7 +104,7 @@ output dirs on the host", which write their outputs into the tree, so every outp
 | git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | — | ✅ 14.6 s (+18%) | 409.0 s (+3198%) |
 | Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download | — | 23.4 s | ❌ failed¹ | — | ❌ failed¹ | 430.0 s (+1738%) |
 | JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | — | ✅ 130.4 s (+6%) | ❌ failed³ |
-| Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 29.0 s⁶ | 41.3 s (+42%)⁶ | — | ❓ 42.6 s (+47%)⁶ | 1163.0 s (+3910%)⁶ |
+| Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 29.0 s⁶ | 41.3 s (+42%)⁶ | — | ❓ 42.6 s (+47%)⁶ | 493.0 s (+1600%)⁶ |
 | **Kernel/world** |  |  |  |  |  |  |  |  |
 | Linux (v7.3.7) | `defconfig` | — | — | 105.2 s | 169.8 s (+61%) | — | ✅ 118.2 s (+12%) | 630.0 s (+499%) |
 | Linux (v7.3.7) | `allmodconfig` | — | — | 1299.5 s | 2094.6 s (+61%) | — | ✅ 1453.0 s (+12%) | 2053.0 s (+58%) |
@@ -145,6 +145,7 @@ packages on the builder's disk: `node_modules/` and `built/` for TypeScript.
    earlier runs found still running from the previous build. LAN: the median of 3 runs on
    2026-12-05, one column after the other in each round: Local 28.2–31.0 s, LAN reverse sshfs
    39.8–44.0 s, LAN acola PoC 41.6–42.7 s, of which dotnet itself reported 31.1–31.8 s. WAN: one
-   run with acola PoC @ 8f64023, of which dotnet reported 118.1 s; with the earlier build (Mac
-   client @ 7cbc3a2, agent @ 1a17134) it took 473.0 s, dotnet 102.9 s. With warm build servers, Local took 9.1–9.8 s, LAN
-   reverse sshfs 39.8 s, and acola PoC 42.1 s over the LAN and 427.0 s over the WAN.
+   run with acola PoC @ 3bcc827, of which dotnet reported 108.6 s; single runs with earlier
+   builds took 473.0 s (Mac client @ 7cbc3a2, agent @ 1a17134; dotnet 102.9 s) and 1163.0 s
+   (8f64023; dotnet 118.1 s). With warm build servers, Local took 9.1–9.8 s, LAN reverse sshfs
+   39.8 s, and acola PoC 42.1 s over the LAN and 427.0 s over the WAN.
