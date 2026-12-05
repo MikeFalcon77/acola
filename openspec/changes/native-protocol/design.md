@@ -1196,7 +1196,7 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   transforms and build cache, any target or object directory outside `$obj`) are emptied before
   every timed build, with Gradle's daemon stopped, so no column reuses an earlier build's work.
   Bun's cache is emptied too, since its row measures Bun's install. The table's Build cache
-  column says "warm download", "cold download" for Bun, or "—" for a row with neither cache.
+  column says "warm download", "cold" for Bun, or "—" for a row with neither cache.
   Every timed corpus build is a clean build: "cold" and "warm" in the tasks name the state of
   acola's own caches (metadata cache, kept content, traces), never the build's. The one
   exception is an incremental build after an edit (tasks 6.7 and 10.3, persistent-mode task 5.2),
