@@ -2,8 +2,9 @@
 
 From the correctness run of 2026-12-05 (acola 8f64023); details, repros and counts are in
 [fs-correctness-2026-12-05.md](fs-correctness-2026-12-05.md) (§ = its issue number). Issues
-fixed since are listed under "Fixed", with the commit; they wait for a re-run. Issues from the
-benchmark builds of the same day are included (no §).
+fixed since are listed under "Fixed", with the commit. The suites were re-run on main 3bcc827
+(Mac client sha256 b70fa15d…, agent 3c48bd8c…; the report's "Re-run on main"): every fix holds,
+and nothing new was found. Issues from the benchmark builds of the same day are included (no §).
 
 Severity is judged by what a build does: regular files, directories, symlinks and hard links.
 Device nodes are out of scope. Within each section the more serious issue comes first.
@@ -12,7 +13,7 @@ Device nodes are out of scope. Within each section the more serious issue comes 
 
 | # | Issue | Effect on builds | Minimal repro (build command) | Kind | Where | § |
 |---|---|---|---|---|---|---|
-| M4 | Gradle could not read its own cache `gradle/plugins/.gradle/8.14/executionHistory/executionHistory.bin` in the second warm JUnit 5 WAN run (8f64023 on both sides): "Could not read entry … from cache" | The build fails | Not reproduced: a 3 MiB file rewritten with pwrite and mmap at random offsets, one descriptor held open, pauses of 0–1.5 s around the upload delay, read back after each step and at the next session's start, three sessions, with 8f64023 and with the fixes: no mismatch | unknown; may follow from the ESTALE failures (Fixed, first row) leaving Gradle's files out of step | — | — |
+| M4 | Gradle could not read its own cache `gradle/plugins/.gradle/8.14/executionHistory/executionHistory.bin` in the second warm JUnit 5 WAN run (8f64023 on both sides): "Could not read entry … from cache" | The build fails | Not reproduced: a 3 MiB file rewritten with pwrite and mmap at random offsets, one descriptor held open, pauses of 0–1.5 s around the upload delay, read back after each step and at the next session's start, three sessions, with 8f64023, with the fixes and on main 3bcc827: no mismatch | unknown; may follow from the ESTALE failures (Fixed, first row) leaving Gradle's files out of step | — | — |
 | L1 | No fallocate in any mode (EOPNOTSUPP) | glibc `posix_fallocate` and Go's linker fall back to writing; direct `fallocate(2)` callers fail; large outputs are slower | `fallocate -l 1M f` | gap, undocumented | no `fallocate` in `acola-remote/src/fuse.rs` | 8 |
 | L2 | mkfifo and Unix-socket bind in the tree return EPERM | Test suites or tools that put a FIFO or socket in the source tree fail; most use /tmp | `mkfifo p` gives `Operation not permitted` | gap, undocumented | `acola-remote/src/fuse.rs` `mknod` | 5 |
 
@@ -28,12 +29,13 @@ Device nodes are out of scope. Within each section the more serious issue comes 
 
 ## Fixed
 
-In a70f836; the old numbers are those of this file's first version (38b3655).
+In a70f836, confirmed by the re-run on main 3bcc827; the old numbers are those of this file's
+first version (38b3655).
 
 | Was | Issue | Fix | § |
 |---|---|---|---|
 | new | A file on disk rewritten by the build and placed as a new file, then changed again under the id the build host knows it by, failed with ESTALE ("Stale NFS file handle", exit 70). Maven WAN warm: `dependencies.lst`, 5 test-repo jars and zips, `.mvn/.gitkeep`; JUnit 5 WAN: Gradle's `.gradle/noVersion/buildLogic.lock`, 8 times | The applier finds such a file by its old id; repro from the Mac to the build host: a lock file kept and rewritten 8 times, 0.2 s apart, from the second session on. Not C1's cause | — |
-| C1 | A rewrite of a multiply-linked file landed on another name of the inode (the last one linked), not on the name written; removing that name lost the new content, exit 0 | A rewritten file with other hard links is written in place once all its content is there, so every name gets it (design.md D13) | 1 |
+| C1 | A rewrite of a multiply-linked file landed on another name of the inode (the last one linked), not on the name written; removing that name lost the new content, exit 0. Also the 0-byte `git` and its 144 links in the WAN benchmark's git build (`rm -f git-X && ln git git-X` after `git` was written) | A rewritten file with other hard links is written in place once all its content is there, so every name gets it (design.md D13) | 1 |
 | — | A rewrite of a hard-linked file that existed before the build split its links (documented D13 deviation) | The same change: every name, seen by the build or not, gets the content | 11 |
 | M1 | Build-side st_nlink was the number of names the agent had seen, at least 1 | The client's count, changed by the build's links, unlinks and subdirectories; 0 for an open file without names | 3 |
 | M2 | Results that couldn't be applied were listed as `?48bcea` or `unknown object 8000…` | A file gone from disk is named by its last known name; an operation on a file removed before its content arrived is not a failure | 2 |
@@ -44,9 +46,12 @@ In a70f836; the old numbers are those of this file's first version (38b3655).
 
 ## What passed
 
-- fsx: 14 of 14 on both clients (buffered, mmap, O_DIRECT, 8 concurrent, about 5.8M ops), and
+- fsx: 14 of 14 on both clients, in both runs (buffered, mmap, O_DIRECT, 8 concurrent, about 5.8M ops), and
   the client's files match the build's byte for byte.
-- Write-back scenario: everything without a rewritten hard link. That covers the 21-link
-  binary, rename over existing names, a name recreated 10 times, chmod, mtimes before the birth
-  time and in the future, symlinks, empty directories, directory renames and type changes.
+- Write-back scenario: everything on the re-run (the first run failed only for rewritten hard
+  links). That covers the 21-link binary, rewritten hard links, rename over existing names, a
+  name recreated 10 times, chmod, mtimes before the birth time and in the future, symlinks,
+  empty directories, directory renames and type changes.
+- fsstress: on the re-run, no entry differs from the build's view (Linux), and on the Mac only
+  the long symlinks of L3 are missing.
 - pjdfstest: identical per-test results from the Linux and Mac clients.

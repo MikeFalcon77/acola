@@ -1,7 +1,48 @@
 # File-system correctness run, 2026-12-05
 
 First run of POSIX and stress suites through native acola at 8f64023 (`feature/remote-fs-c4a4aa`
-with the birth-time fix). Nothing was fixed; this lists what was found.
+with the birth-time fix). Nothing was fixed; this lists what was found. The fixes (a70f836) were
+re-run the same day on main; see "Re-run on main" below.
+
+## Re-run on main (3bcc827, the fixes of a70f836)
+
+Same suites, parameters and trees as below, with the installed binaries instead of `--agent`:
+
+- **Mac client:** `acola` sha256 b70fa15dfb20e4cd…;
+- **agent:** the build host's installed `acola-agent` sha256 3c48bd8c1af1c1fa…;
+- **Linux client:** that same agent binary, run as `acola`, from the build host to itself.
+
+All results below used this pair. Earlier partial runs on other builds of main were discarded.
+
+| Suite | Client | Result | Before (8f64023) |
+|---|---|---|---|
+| fsx, 14 runs | Linux, Mac | 14 of 14; client files match the build's byte for byte | same |
+| fsstress seeds 11, 22, 33, then 12 | Linux | rc 0, 0 not applied, no entry differs (3,208–6,571 entries) | 66 / 47 / 24 / 304 entries differ; seed 22 exit 70 |
+| fsstress seeds 11, 22, then 12 | Mac | exit 70: 318 / 333 / 321 not applied, all symlink targets of 1 KiB or more and their later renames (L3); 184 / 204 / 190 entries only on the build; nothing else differs | the same, plus 75 nlink-only entries in seed 12 |
+| pjdfstest (8,798 tests) | Linux | 2,774 pass. Of the tests that pass in the baseline, 89 fail directly and 646 as cascades, all from mkfifo, mknod of a FIFO or socket and bind (issue 5) | 125 direct, 648 cascades; utimensat/09 bailed out after 1 of 7, now 7 of 7 |
+| pjdfstest | Mac | the same, test for test; exit 70 with 29 not applied: 27 paths over 1,024 bytes and 2 top directories of such paths (issue 10) | 50 not applied (adds 6 long names, issue 4, and 15 set-id EPERM, issue 9) |
+| write-back scenario, 2 sessions | Linux | no difference from the build | issue 1 |
+| write-back scenario | Mac | only modes: umask (Not acola) and `m2755` arriving as 0755 (setgid dropped, the fix for issue 9) | issues 1, 9 |
+
+Issues 1, 2, 3, 4, 6, 7, 9 and 11 are fixed in these runs; 5, 8 and 10 are unchanged.
+
+Probes from the Mac, same pair:
+
+- issue 1's repros: `a` reads `onetwo`; with pre-existing links every name gets the new content
+  and nlink stays 3;
+- the git Makefile pattern behind the 0-byte `git` of the WAN benchmark (an issue 1 case):
+  ```sh
+  : > git; sleep 0.3; head -c 13000000 /dev/urandom > git.new; cat git.new > git; sleep 0.3
+  i=1; while [ $i -le 144 ]; do rm -f git-b$i && ln git git-b$i; i=$((i+1)); done
+  sleep 0.5; printf v >> git
+  ```
+  and `install -m 755` over a file with 3 links: every name matches the build;
+- the ESTALE pattern of the Maven and Gradle benchmarks, three sessions: jars copied, then
+  `touch -r` and an append after they were placed; and a lock file rewritten in place 8 times
+  0.2 s apart, then removed and recreated
+  (`fd=os.open(lock, O_RDWR|O_CREAT); os.pwrite(fd, data, 0); os.close(fd)`): no ESTALE, exit 0;
+- atime kept, directory nlink 2 + subdirectories, ENAMETOOLONG for a 256-byte name;
+- still open: `mkfifo` gives EPERM, `fallocate` EOPNOTSUPP.
 
 ## Setup
 
