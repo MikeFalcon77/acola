@@ -68,8 +68,7 @@ local scratchdir", which write their outputs into the tree, so every output cros
   into the tree (footnote 3).
 - The warm-ups of Apache Maven and JUnit 5 fail with 1a17134 the same way as git (footnotes 4
   and 5).
-- Jellyfin failed by running out of file descriptors (footnote 6); its re-run with 1a17134 is
-  queued.
+- Jellyfin takes 427.0 s, 4419% longer than Local (dotnet itself reports 93.6 s).
 - These rows have no WAN sshfs time.
 
 ## Benchmark results
@@ -102,13 +101,13 @@ local scratchdir", which write their outputs into the tree, so every output cros
 | git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | — | ✅ 14.6 s (+18%) | ❌ failed³ |
 | Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download | — | 23.4 s | ❌ failed¹ | — | ❌ failed¹ | ❌ failed⁴ |
 | JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | — | ✅ 130.4 s (+6%) | ❌ failed⁵ |
-| Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 9.1–9.8 s | 39.8 s (+321%) | — | ❓ 42.1 s (+346%) | ❌ failed⁶ |
+| Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 9.1–9.8 s | 39.8 s (+321%) | — | ❓ 42.1 s (+346%) | 427.0 s (+4419%) |
 | **Kernel/world** |  |  |  |  |  |  |  |  |
 | Linux (v7.3.7) | `defconfig` | — | — | 105.2 s | 169.8 s (+61%) | — | ✅ 118.2 s (+12%) | 630.0 s (+499%) |
 | Linux (v7.3.7) | `allmodconfig` | — | — | 1299.5 s | 2094.6 s (+61%) | — | ✅ 1453.0 s (+12%) | 2053.0 s (+58%) |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | — | 354.6 s | 365.6 s (+3%) | — | ✅ 358.0 s (+1%) | 545.0 s (+54%) |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | — | 96.6 s | ❌ failed² | — | ✅ 106.4 s (+10%) | 637.0 s (+559%) |
-| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildworld` through `make.py`, objdir `obj-world` | — | — | 1419.5 s | ❌ failed⁷ | — | ✅ 1439.9 s (+1%) | 2011.0 s (+42%) |
+| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildworld` through `make.py`, objdir `obj-world` | — | — | 1419.5 s | ❌ failed⁶ | — | ✅ 1439.9 s (+1%) | 2011.0 s (+42%) |
 
 `make.py` builds its own bmake in each objdir, so `buildworld` (in `obj-world`) and
 `kernel-toolchain` (in `obj-GENERIC`) each include that bootstrap; `buildkernel` reuses
@@ -137,6 +136,5 @@ builder's disk: `node_modules/` and `built/` for TypeScript.
 5. The warm-up (`gradlew --parallel assemble`, which fills the download cache) failed: the client
    could not write Gradle's `.gradle/noVersion/buildLogic.lock` back into the Mac's tree ("Stale
    NFS file handle", 8 times), the error of footnote 3.
-6. The clean step's `git checkout .` could not recreate 1,639 files ("Too many open files").
-7. bmake stopped in the `libraries` stage of `buildworld` after 502.8 s. The next run overwrote
+6. bmake stopped in the `libraries` stage of `buildworld` after 502.8 s. The next run overwrote
    the log before the error line was read, so the cause is not known.
