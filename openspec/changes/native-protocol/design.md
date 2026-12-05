@@ -1153,7 +1153,7 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   supported tool, pinned by commit in `native/bench/corpus.toml`, plus acola building itself.
   Candidates, timed in task 1.5; one outside 5–10 minutes is replaced by the next candidate:
 
-| Tool | Project (candidates) | Command | Checks (tool-integration T9) |
+| Tool | Project (candidates) | Command | Checks and tests (tool-integration T9, T11) |
 |---|---|---|---|
 | Cargo (self-hosted) | acola's own `native/` workspace | `cargo build --release` | clippy |
 | Make, autotools | curl | `./configure --with-openssl && make` | — |

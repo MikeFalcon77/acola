@@ -26,6 +26,12 @@ case, out-of-tree output directories, and tens of thousands of files read per bu
   mount the tree at the same path as on the local machine.
 - Large trees: the Linux kernel, FreeBSD's buildworld and buildkernel (on a FreeBSD host, or
   cross-built from a Linux host with FreeBSD's `tools/build/make.py`).
+- Unit tests on the build host: each preset names its test stage (`cargo test`, `go test`,
+  `mvn test`, `pytest`, `dotnet test`, `ctest` and others). Output, exit code and reports are
+  those of the same command run directly on the host, with local paths in reports. By default no
+  target is set, so tests run for the host's own arch. A pinned target the host cannot run is
+  overridden with the host's target (unless the project keeps it), and acola says so. Tests that
+  need the client run locally, are skipped, or fail, with a message.
 - `acola init` writes a commented `.acola.toml` from what it detects; `acola --explain` shows
   what applies to a build.
 - Example projects for each tool, which are also the integration tests.
@@ -35,7 +41,8 @@ case, out-of-tree output directories, and tens of thousands of files read per bu
 ### New Capabilities
 
 - `build-tool-integration`: unmodified builds of popular tools, the shim switch, presets, the
-  persistent scratch directory, artifact fetching, paths in outputs, and large source trees.
+  persistent scratch directory, artifact fetching, paths in outputs, unit tests on the build
+  host, and large source trees.
 
 ### Modified Capabilities
 

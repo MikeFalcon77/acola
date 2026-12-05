@@ -42,6 +42,91 @@ local paths in SARIF reports.
 - **THEN** `trivy.sarif` is in the local tree, its locations name local paths, and the local
   machine downloaded no vulnerability database
 
+### Requirement: Unit tests on the build host
+A supported tool's test stage (`cargo test`, `go test`, `pytest` and others, as each preset
+names them) SHALL run on the build host through the same switch as builds. Output, exit code and
+reports SHALL be those of the same command run directly on the build host, with local paths in
+JUnit XML, lcov and Cobertura reports. Reports SHALL come back whatever the exit code, and
+`acola --explain` SHALL name the test stage, its target and each report's place.
+
+#### Scenario: Cargo tests on the build host
+- **WHEN** `acola HOST -- cargo test --workspace` runs in a Cargo workspace with one failing test
+- **THEN** the tests run on the build host, the failing test's output reaches the local
+  terminal, and acola exits with `cargo test`'s exit code
+
+#### Scenario: Reports come back
+- **WHEN** `ACOLA_HOST=buildhost mvn test` runs in a Maven project of modules `a` and `b`, built
+  in that order, where `b` has one failing test
+- **THEN** the local `a/target/surefire-reports/` and `b/target/surefire-reports/` hold the
+  reports of that run, their file paths name the local tree, and acola exits non-zero
+
+#### Scenario: Coverage paths
+- **WHEN** `acola HOST -- cargo llvm-cov --lcov --output-path lcov.info` runs in a Cargo project,
+  and `acola HOST -- npm test` in a project whose Jest writes `coverage/cobertura-coverage.xml`
+- **THEN** both files are in the local tree, the absolute `SF:` lines of `lcov.info` and the
+  `<source>` entries of the Cobertura file name the local tree
+
+#### Scenario: Test stage explained
+- **WHEN** `acola --explain HOST -- dotnet test` runs in a .NET solution
+- **THEN** it names `dotnet test` as the test stage, the target the tests will run for, and where
+  each report will land
+
+### Requirement: Target of remote tests
+By default, acola SHALL set no target for a test stage, so the tests run for the build host's own
+arch and OS. A pinned target the build host can run SHALL be kept. For a pinned target it cannot
+run, acola SHALL build the tests for the build host's target and print one line saying so,
+unless the project asks to keep the pinned target. A target given on the command line SHALL never
+be overridden.
+
+#### Scenario: No target set
+- **WHEN** `cargo test` runs through acola in a workspace that sets no target
+- **THEN** the test binaries are built for the build host's target and run there
+
+#### Scenario: Target pinned to the client
+- **WHEN** `cargo test` runs through acola on an x86-64 Linux build host in a workspace whose
+  `.cargo/config.toml` sets `build.target = "aarch64-apple-darwin"`
+- **THEN** the tests are built for `x86_64-unknown-linux-gnu` and run, and one line on stderr names
+  both targets and says that tests only for macOS did not run
+
+#### Scenario: Runnable pinned target
+- **WHEN** a workspace sets `build.target = "i686-unknown-linux-gnu"` and `cargo test` runs
+  through acola on an x86-64 Linux build host with the 32-bit loader, libraries and linker, and
+  the i686 standard library
+- **THEN** the tests are built for `i686-unknown-linux-gnu` and run, with no override line
+
+#### Scenario: Target on the command line
+- **WHEN** `acola HOST -- cargo test --target aarch64-apple-darwin` runs on an x86-64 Linux build
+  host
+- **THEN** acola does not override the target and handles the tests as tests that need the client
+
+#### Scenario: Pinned target kept
+- **WHEN** the workspace of "Target pinned to the client" sets `[test] target = "pinned"` in
+  `.acola.toml`
+- **THEN** acola does not override the target and handles the tests as tests that need the client
+
+### Requirement: Tests that need the client
+When tests cannot run on the build host (declared, detected by the preset, or a kept or
+explicit target the build host cannot run), acola SHALL print the reason. It SHALL then run the
+command locally (the default), skip it and exit 0, or exit 78 without running it, as
+`.acola.toml` says. Locally, a command that would run no tests (CTest without a local build
+directory) SHALL exit 78, and a missing tool 127.
+
+#### Scenario: Declared client-only tests
+- **WHEN** `acola HOST -- cargo test` runs in a project whose `.acola.toml` has `[test] remote =
+  false` and a `[test] reason`
+- **THEN** acola prints the reason, runs `cargo test` with the local tool, and exits with its exit
+  code
+
+#### Scenario: Detected client-only tests
+- **WHEN** `dotnet test` runs through acola on a Linux build host in a solution with a test
+  project for `net8.0-windows`
+- **THEN** acola prints that the project needs Windows and runs `dotnet test` with the local tool
+
+#### Scenario: Skipped or failed with a message
+- **WHEN** the project of "Declared client-only tests" sets `[test] fallback = "skip"`, or
+  `"fail"`
+- **THEN** acola prints the reason, runs nothing, and exits 0, or 78
+
 ### Requirement: Scratch and artifacts per tool
 For each detected tool, acola SHALL keep the tool's bulky intermediate outputs on the host and
 SHALL send back only its artifacts, as its preset defines. A project's `.acola.toml` SHALL be able

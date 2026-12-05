@@ -42,6 +42,7 @@ MacBook included, and teams that share build hosts.
 | R19 | Build environments set up easily, without root, as the agent's user: OS packages in a unified environment, toolchains, cross-compilation for the supported tools, with examples that work as written | build-environments | build-environments |
 | R20 | Linters, type checkers and security scanners (golangci-lint, govulncheck, clippy, tsc, ESLint, Trivy, Semgrep and others) offload as transparently as builds, with examples | build-tool-integration | tool-integration (T9) |
 | R21 | Any way into a host: a custom ssh command, a connect command (`virtctl ssh`, `kubectl exec`), and direct sessions through forwarded ports | tree-transport | native-protocol (D26) |
+| R22 | Unit tests run on the build host as builds do (Cargo, Go, Maven, Gradle, npm, Bun, Python, .NET, CTest, SwiftPM, Make), with output, exit code and reports as the same command gives directly on the host (local paths in reports), for the host's own arch by default; tests that need the client run locally, are skipped or fail, with a message | build-tool-integration | tool-integration (T11) |
 
 Where the rest is:
 
