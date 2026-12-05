@@ -70,10 +70,12 @@ format changes only in these ways:
   protocol version both speak.
 - A peer ignores capability bits it does not know. Once the 64 bits run out, tag 1 of both
   HELLOs carries the next ones.
+- The agent's command line (`acola-agent session [--read-only]`) is part of the same contract
+  and never changes; new session options go in the client's HELLO.
 
 ## Versions and capabilities
 
-Both HELLOs start with `HelloHead` (`version`, `min_version`, `release`, `capabilities`), whose layout never changes, so a peer reads it before the rest of the body. Two peers are compatible when each one's `version` is at least the other's `min_version`; the session then speaks the lower `version` and uses the capabilities both offered, so the newer side speaks the older side's protocol. Otherwise the session ends before the command starts, with an error naming both releases and versions and the side to update.
+Both HELLOs start with `HelloHead` (`version`, `min_version`, `release`, `capabilities`), whose layout never changes, so `HelloHead::peek` reads it alone. Two peers are compatible when each one's `version` is at least the other's `min_version`; the session then speaks the lower `version` and uses the capabilities both offered, so the newer side speaks the older side's protocol. Otherwise the session ends before the command starts, with an error naming both releases and versions and the side to update.
 
 Support window: a release accepts the protocol versions of every release from the 12 months before it, and at least the two versions before its own; its `min_version` rises only past both.
 

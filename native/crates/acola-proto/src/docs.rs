@@ -162,6 +162,8 @@ format changes only in these ways:
   protocol version both speak.
 - A peer ignores capability bits it does not know. Once the 64 bits run out, tag 1 of both
   HELLOs carries the next ones.
+- The agent's command line (`acola-agent session [--read-only]`) is part of the same contract
+  and never changes; new session options go in the client's HELLO.
 
 "
     };
@@ -180,7 +182,7 @@ pub fn protocol_md() -> String {
     out.push_str("## Versions and capabilities\n\n");
     out.push_str(
         "Both HELLOs start with `HelloHead` (`version`, `min_version`, `release`, `capabilities`), \
-         whose layout never changes, so a peer reads it before the rest of the body. Two peers are \
+         whose layout never changes, so `HelloHead::peek` reads it alone. Two peers are \
          compatible when each one's `version` is at least the other's `min_version`; the \
          session then speaks the lower `version` and uses the capabilities both offered, so \
          the newer side speaks the older side's protocol. Otherwise the session ends before the \

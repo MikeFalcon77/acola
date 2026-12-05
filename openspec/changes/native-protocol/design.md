@@ -269,6 +269,9 @@ background and in predicted order (D12).
     flags.
   - Capabilities past 64 bits: tag 1 of both HELLOs is kept for the next bits, so the space grows
     without a new head.
+  - The agent's command line (`acola-agent session [--read-only]`) is a second interface between
+    the two and falls under the same rule: it never changes, since an older agent refuses
+    options it does not know before any HELLO; new session options go in the client's HELLO.
   - The tagged block kept protocol 1 byte for byte: no message had trailing fields, and earlier
     builds ignore bytes after the fields they know, so builds from before it interoperate with
     builds after it [v] (2026-12-05, unit tests of `acola-proto`: an older, a middle and a newer
