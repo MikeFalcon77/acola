@@ -430,7 +430,7 @@ impl Filesystem for Fuse {
     fn readdirplus(
         &self,
         _req: &Request,
-        _ino: INodeNo,
+        ino: INodeNo,
         fh: FileHandle,
         offset: u64,
         mut reply: ReplyDirectoryPlus,
@@ -438,24 +438,20 @@ impl Filesystem for Fuse {
         let Some(items) = self.fs.readdir(fh.0) else {
             return reply.error(FuseErrno::EBADF);
         };
-        // Attributes as they are now, a page of entries at a time.
-        let mut i = offset as usize;
-        'pages: while i < items.len() {
-            let page = &items[i..items.len().min(i + 256)];
-            for (it, attr) in page.iter().zip(self.fs.attrs_now(page)) {
-                i += 1;
-                let Some(attr) = attr else { continue };
-                let a = file_attr(&attr);
-                if reply.add(
-                    a.ino,
-                    i as u64,
-                    OsStr::from_bytes(&it.name),
-                    &TTL,
-                    &a,
-                    Generation(0),
-                ) {
-                    break 'pages;
-                }
+        for (i, it) in items.iter().enumerate().skip(offset as usize) {
+            let Some(attr) = self.fs.entry_now(ino.0, it) else {
+                continue;
+            };
+            let a = file_attr(&attr);
+            if reply.add(
+                a.ino,
+                i as u64 + 1,
+                OsStr::from_bytes(&it.name),
+                &TTL,
+                &a,
+                Generation(0),
+            ) {
+                break;
             }
         }
         reply.ok();

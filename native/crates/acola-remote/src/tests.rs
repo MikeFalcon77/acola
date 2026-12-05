@@ -316,31 +316,34 @@ fn many_written_files_keep_few_open() {
 }
 
 #[test]
-fn a_listing_opened_before_a_write_gives_the_size_after_it() {
+fn a_listing_opened_before_a_change_gives_the_entries_after_it() {
     let t = setup();
     listed(&t, &[]);
     let (o, fh) = write_file(&t, "a.o", b"header");
     let (_, gone) = write_file(&t, "gone.o", b"x");
+    let (_, moved) = write_file(&t, "old.o", b"y");
     let (done, rx) = answer();
     t.fs.opendir(ROOT, done);
     let dir = now(&rx).unwrap();
-    // Another job finishes a.o, and removes gone.o, after the opendir.
+    // Other jobs finish a.o, remove gone.o and rename old.o, after the opendir.
     t.fs.write(fh, 6, &[0; 4000]).unwrap();
     t.fs.release(fh);
     t.fs.release(gone);
     let (done, rx) = answer();
     t.fs.unlink(ROOT, b"gone.o", false, done);
     now(&rx).unwrap();
+    t.fs.release(moved);
+    let (done, rx) = answer();
+    t.fs.rename(ROOT, b"old.o", ROOT, b"new.o", 0, done);
+    now(&rx).unwrap();
     let items = t.fs.readdir(dir).unwrap();
-    let now = t.fs.attrs_now(&items);
-    let at = |name: &[u8]| items.iter().position(|it| &*it.name == name).unwrap();
-    assert_eq!(items[at(b"a.o")].attr.size, 6, "the snapshot's");
-    assert_eq!(
-        now[at(b"a.o")].as_ref().map(|a| (a.ino, a.size)),
-        Some((o, 4006))
-    );
-    assert!(now[at(b"gone.o")].is_none());
-    assert!(now[at(b".")].is_some());
+    let item = |name: &[u8]| items.iter().find(|it| &*it.name == name).unwrap();
+    let now = |name: &[u8]| t.fs.entry_now(ROOT, item(name));
+    assert_eq!(item(b"a.o").attr.size, 6, "the snapshot's");
+    assert_eq!(now(b"a.o").map(|a| (a.ino, a.size)), Some((o, 4006)));
+    assert!(now(b"gone.o").is_none());
+    assert!(now(b"old.o").is_none(), "a renamed name is gone");
+    assert_eq!(now(b".").map(|a| a.ino), Some(ROOT));
 }
 
 #[test]
@@ -517,7 +520,7 @@ fn a_rewrite_during_the_upload_writes_to_a_copy() {
     let (o, fh) = write_file(&t, "o", b"first");
     t.fs.release(fh);
     let d = t.fs.take_due(true).pop().unwrap();
-    let frozen = d.file.clone();
+    let frozen = d.blob.clone();
     t.fs.close_write(d, None);
     let (done, rx) = answer();
     t.fs.open(o, true, false, done);

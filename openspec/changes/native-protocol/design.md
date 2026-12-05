@@ -425,14 +425,14 @@ Remote → local:
   `HAS_INODE_DAX`; neither offers `HAS_RESEND`, `ALLOW_IDMAP` or `REQUEST_TIMEOUT` [v].
 - READDIRPLUS always, not `READDIRPLUS_AUTO`: with AUTO the kernel went back to READDIR after the
   first batch when no lookups followed, and 975 of 1000 later `stat`s went upstream [v].
-- A directory handle lists the names as they were at its open, but READDIRPLUS gives each
-  entry's attributes as they are when the page is read, and leaves out entries removed since.
+- A directory handle lists the names as they were at its open, but READDIRPLUS looks each name
+  up when the page is read: its object and attributes now, and nothing for a name gone since.
   - [v] Fixed 2026-12-05: READDIRPLUS gave the attributes of the open. Under a parallel build,
     a listing opened while `as` wrote an object carried its older, smaller size; the kernel took
     it (the reply came after the write) and cut its cached pages, so `ar` and `ld` read objects
     without their section headers ("corrupt string table index"). Through acola over the LAN, 4
     of 6 git builds failed so; after the fix 8 of 8 passed. Test: a listing opened before a
-    write gives the size after it (`acola-remote` tests).
+    write, an unlink and a rename gives the entries after them (`acola-remote` tests).
 - `MAX_PAGES` reaches the kernel's limit of 256 pages, so 1 MiB is the largest useful `max_write`
   (`fuser` sizes `max_pages` from it): an 8 MiB O_DIRECT read comes as 1 MiB READs [v]. Both
   hosts cap `max_readahead` at 128 KiB, so buffered reads come as 128 KiB READs, 256 KiB after

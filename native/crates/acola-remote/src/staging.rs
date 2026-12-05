@@ -3,10 +3,9 @@
 //! by name. The session removes its directory when it ends; one killed leaves it to the next
 //! session of the tree, which removes every directory whose lock no session holds.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -17,7 +16,6 @@ pub const OPEN_CAP: usize = 256;
 /// A session's staging directory, `<tree dir>/staging/<id>/`, locked by `<id>.lock` beside it.
 pub struct Staging {
     dir: PathBuf,
-    lock: PathBuf,
     /// Holds the lock for the session's life.
     _lock: File,
     cap: usize,
@@ -27,11 +25,8 @@ pub struct Staging {
 #[derive(Default)]
 struct Open {
     next: u64,
-    tick: u64,
-    /// Blob id → file and its last use.
-    files: HashMap<u64, (Arc<File>, u64)>,
-    /// Last use → blob id.
-    lru: BTreeMap<u64, u64>,
+    /// Open files by blob id, least recently used first.
+    files: VecDeque<(u64, Arc<File>)>,
 }
 
 /// One staged file. Its name goes when the last reference does.
@@ -53,20 +48,13 @@ impl Staging {
         let (lock, file) = loop {
             let mut r = [0u8; 8];
             random(&mut r);
-            let id = acola_proto::hex(&r);
-            let lock = root.join(format!("{id}.lock"));
-            let file = match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW)
-                .open(&lock)
-            {
+            let lock = root.join(format!("{}.lock", acola_proto::hex(&r)));
+            let file = match open(&lock, true) {
                 Ok(f) => f,
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
             };
-            flock(&file, libc::LOCK_EX)?;
+            file.lock()?;
             // A cleanup that took the lock first removed the name: try another.
             if fs::metadata(&lock).is_ok_and(|m| m.ino() == file.metadata().map_or(0, |m| m.ino()))
             {
@@ -77,7 +65,6 @@ impl Staging {
         fs::DirBuilder::new().mode(0o700).create(&dir)?;
         Ok(Arc::new(Staging {
             dir,
-            lock,
             _lock: file,
             cap: cap.max(1),
             open: Mutex::new(Open::default()),
@@ -88,7 +75,7 @@ impl Staging {
     /// stay readable while open.
     pub fn remove_all(&self) {
         let _ = fs::remove_dir_all(&self.dir);
-        let _ = fs::remove_file(&self.lock);
+        let _ = fs::remove_file(self.dir.with_extension("lock"));
     }
 
     /// The directory staged files are in.
@@ -96,17 +83,20 @@ impl Staging {
         &self.dir
     }
 
-    /// A new empty staged file.
-    pub fn create(self: &Arc<Self>) -> io::Result<Blob> {
-        let mut o = self.lock_open();
-        let id = o.next;
-        o.next += 1;
-        let file = open(&self.path(id), true)?;
-        self.keep(&mut o, id, Arc::new(file));
-        Ok(Blob {
+    /// A new empty staged file, and the file open.
+    pub fn create(self: &Arc<Self>) -> io::Result<(Blob, Arc<File>)> {
+        let id = {
+            let mut o = self.lock_open();
+            o.next += 1;
+            o.next
+        };
+        let file = Arc::new(open(&self.path(id), true)?);
+        self.keep(id, &file);
+        let blob = Blob {
             id,
             staging: self.clone(),
-        })
+        };
+        Ok((blob, file))
     }
 
     /// Staged files open now, counting only those the cache holds.
@@ -122,40 +112,40 @@ impl Staging {
         self.open.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Caches `file` as `id`'s, closing the least recently used beyond the cap.
-    fn keep(&self, o: &mut Open, id: u64, file: Arc<File>) -> Arc<File> {
-        while o.files.len() >= self.cap {
-            let Some((_, old)) = o.lru.pop_first() else {
-                break;
-            };
-            o.files.remove(&old);
-        }
-        o.tick += 1;
-        let tick = o.tick;
-        o.lru.insert(tick, id);
-        o.files.insert(id, (file.clone(), tick));
-        file
+    /// Caches `file` as `id`'s, most recently used; the least recently used beyond the cap
+    /// close once the lock is released.
+    fn keep(&self, id: u64, file: &Arc<File>) {
+        let mut o = self.lock_open();
+        // Two readers that both missed: one entry.
+        o.files.retain(|(k, _)| *k != id);
+        o.files.push_back((id, file.clone()));
+        let excess = o.files.len().saturating_sub(self.cap);
+        let _closed: Vec<_> = o.files.drain(..excess).collect();
+        drop(o);
     }
 
     fn file(&self, id: u64) -> io::Result<Arc<File>> {
-        let mut o = self.lock_open();
-        o.tick += 1;
-        let tick = o.tick;
-        if let Some((file, used)) = o.files.get_mut(&id) {
-            let (file, old) = (file.clone(), std::mem::replace(used, tick));
-            o.lru.remove(&old);
-            o.lru.insert(tick, id);
-            return Ok(file);
+        {
+            let mut o = self.lock_open();
+            if let Some(i) = o.files.iter().position(|(k, _)| *k == id) {
+                let hit = o.files.remove(i).unwrap();
+                let file = hit.1.clone();
+                o.files.push_back(hit);
+                return Ok(file);
+            }
         }
-        let file = open(&self.path(id), false)?;
-        Ok(self.keep(&mut o, id, Arc::new(file)))
+        let file = Arc::new(open(&self.path(id), false)?);
+        self.keep(id, &file);
+        Ok(file)
     }
 
     fn remove(&self, id: u64) {
-        let mut o = self.lock_open();
-        if let Some((_, tick)) = o.files.remove(&id) {
-            o.lru.remove(&tick);
-        }
+        let closed = {
+            let mut o = self.lock_open();
+            let i = o.files.iter().position(|(k, _)| *k == id);
+            i.and_then(|i| o.files.remove(i))
+        };
+        drop(closed);
         let _ = fs::remove_file(self.path(id));
     }
 }
@@ -180,7 +170,7 @@ impl Drop for Blob {
 }
 
 /// Removes the session directories in `root` whose lock no session holds, and directories
-/// without a lock file.
+/// left without a lock file by a removal that failed halfway.
 fn remove_stale(root: &Path) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
@@ -188,14 +178,9 @@ fn remove_stale(root: &Path) {
     for e in entries.flatten() {
         let path = e.path();
         if path.extension().is_some_and(|x| x == "lock") {
-            let Ok(f) = OpenOptions::new()
-                .write(true)
-                .custom_flags(libc::O_NOFOLLOW)
-                .open(&path)
-            else {
-                continue;
-            };
-            if flock(&f, libc::LOCK_EX | libc::LOCK_NB).is_ok() {
+            // Held until the files are gone.
+            let Ok(f) = open(&path, false) else { continue };
+            if f.try_lock().is_ok() {
                 let _ = fs::remove_dir_all(path.with_extension(""));
                 let _ = fs::remove_file(&path);
             }
@@ -205,7 +190,7 @@ fn remove_stale(root: &Path) {
     }
 }
 
-/// A staged file, read-write, owner-only; never through a symlink.
+/// A staged or lock file, read-write, owner-only; never through a symlink.
 fn open(path: &Path, new: bool) -> io::Result<File> {
     OpenOptions::new()
         .read(true)
@@ -214,19 +199,6 @@ fn open(path: &Path, new: bool) -> io::Result<File> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
-}
-
-fn flock(f: &File, op: libc::c_int) -> io::Result<()> {
-    loop {
-        // SAFETY: flock on an open descriptor.
-        if unsafe { libc::flock(f.as_raw_fd(), op) } == 0 {
-            return Ok(());
-        }
-        let e = io::Error::last_os_error();
-        if e.kind() != io::ErrorKind::Interrupted {
-            return Err(e);
-        }
-    }
 }
 
 /// Random bytes; the names only need to differ between concurrent sessions.
@@ -260,8 +232,8 @@ mod tests {
         let s = Staging::new(d.path(), 4).unwrap();
         let blobs: Vec<Blob> = (0..100u8)
             .map(|i| {
-                let b = s.create().unwrap();
-                b.file().unwrap().write_all_at(&[i; 3], 0).unwrap();
+                let (b, f) = s.create().unwrap();
+                f.write_all_at(&[i; 3], 0).unwrap();
                 b
             })
             .collect();
@@ -282,7 +254,7 @@ mod tests {
     fn an_ended_session_leaves_nothing() {
         let d = tempfile::tempdir().unwrap();
         let s = Staging::new(d.path(), OPEN_CAP).unwrap();
-        let b = s.create().unwrap();
+        let (b, _) = s.create().unwrap();
         drop(s);
         assert_eq!(names(&d.path().join("staging")), 2);
         drop(b);
@@ -294,7 +266,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("staging");
         let live = Staging::new(d.path(), OPEN_CAP).unwrap();
-        let kept = live.create().unwrap();
+        let (kept, _) = live.create().unwrap();
         // A killed session: its directory and lock file stay, the lock is free.
         fs::create_dir_all(root.join("dead")).unwrap();
         fs::write(root.join("dead/0"), b"x").unwrap();

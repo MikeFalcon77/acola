@@ -23,6 +23,7 @@ use acola_proto::{
 
 use crate::fs::{Fs, Upstream};
 use crate::platform::{self, Launch};
+use crate::staging::{OPEN_CAP, Staging};
 use crate::{store, workdir};
 
 /// IO frames hold at most this much (D21).
@@ -154,7 +155,7 @@ fn frame(h: &Handle, s: &Shared, opts: &Options, ty: u8, body: &[u8]) -> Result<
             thread::spawn(move || {
                 let _ = workdir::expire(&root, std::time::SystemTime::now(), workdir::MAX_AGE);
             });
-            let staging = crate::staging::Staging::new(&work, crate::staging::OPEN_CAP)?;
+            let staging = Staging::new(&work, OPEN_CAP)?;
             let free = platform::free_space(staging.dir());
             let fs = Fs::new(
                 hello.root,
