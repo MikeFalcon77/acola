@@ -332,8 +332,7 @@ fn session(h: &Handle, s: &Arc<Shared>, opts: &Options) -> Result<()> {
     // Results: every written file journaled and uploaded, then EXIT after the last frame.
     finishing.store(true, Ordering::SeqCst);
     let drained = || {
-        fs.uploads_done()
-            && !fs.writes_pending()
+        fs.results_done()
             && [Class::U1, Class::U3, Class::U4]
                 .iter()
                 .all(|&c| h.queued(c) == 0)

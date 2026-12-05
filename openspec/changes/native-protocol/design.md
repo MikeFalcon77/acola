@@ -746,6 +746,12 @@ Scheduling:
   `hashed` list, a field added for this; the remote sends WDATA only after `have = false`.
 - EXIT leaves when every written file is journaled and its upload queued out. Lost: the build is
   killed; the client applies what arrived whole and reports the rest (exit 255).
+- Fixed (M5 of the file-system harness): a file taken for journaling but still being hashed,
+  outside the state's lock, counted as neither written nor uploading, so EXIT could leave between
+  its CLOSE_WRITE and its WDATA: an output of 1 MiB or more written at the build's end then
+  failed with `content never arrived` (3 of 8 runs of the write-back scenario). The agent now
+  counts such files and checks every condition under one lock. Test: `acola-remote`'s
+  `results_wait_for_a_file_being_hashed`; the write-back scenario passed 10 of 10 runs.
 - [v] (`acola-remote` and `acola-local` unit tests, 2026-12-04): write-then-rename sends the
   content once; a file removed before its upload sends nothing; the upload waits 100 ms after the
   last close; a rewrite during the upload goes to a copy; a hashed output waits for the answer,

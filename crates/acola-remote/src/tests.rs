@@ -465,8 +465,33 @@ fn a_hashed_output_waits_for_the_answer() {
             have: true,
         }],
     }));
-    assert!(t.fs.uploads_done());
+    assert!(t.fs.results_done());
     assert_eq!(t.fs.stats().upload_skipped, 1);
+}
+
+#[test]
+fn results_wait_for_a_file_being_hashed() {
+    let t = setup();
+    listed(&t, &[]);
+    let (_, fh) = write_file(&t, "big", &vec![1u8; 2 << 20]);
+    t.fs.release(fh);
+    assert!(!t.fs.results_done(), "written, not journaled");
+    // Taken for journaling, hashed outside the lock: the session can't end yet.
+    let due = t.fs.take_due(true).pop().unwrap();
+    assert!(!t.fs.results_done(), "being hashed");
+    t.fs.close_write(due, Some([0; 32]));
+    assert!(!t.fs.results_done(), "waiting for the hash answer");
+    t.fs.on_msg(&LocalMsg::Applied(Applied {
+        seq: 0,
+        errors: vec![],
+        outputs: vec![],
+        hashed: vec![HashAnswer {
+            content: 1,
+            have: false,
+        }],
+    }));
+    uploads(&t);
+    assert!(t.fs.results_done());
 }
 
 #[test]
@@ -491,7 +516,7 @@ fn a_changed_hashed_output_is_sent_when_asked() {
     }));
     uploads(&t);
     assert_eq!(t.fs.stats().upload_bytes, 2 << 20);
-    assert!(t.fs.uploads_done());
+    assert!(t.fs.results_done());
 }
 
 #[test]

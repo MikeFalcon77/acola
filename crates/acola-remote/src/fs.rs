@@ -267,6 +267,9 @@ pub struct State {
     handles: HashMap<u64, (Ino, bool)>,
     dir_snapshots: HashMap<u64, Arc<Vec<DirItem>>>,
     uploads: VecDeque<Upload>,
+    /// Files [`State::take_due`] took that [`State::close_write`] has not journaled yet: they are
+    /// hashed outside the lock.
+    journaling: usize,
     read_only: bool,
     pub stats: Counters,
 }
@@ -336,6 +339,7 @@ impl Fs {
             handles: HashMap::new(),
             dir_snapshots: HashMap::new(),
             uploads: VecDeque::new(),
+            journaling: 0,
             read_only,
             stats: Counters::default(),
         };
@@ -533,14 +537,6 @@ impl Fs {
         }
     }
 
-    /// A written file is still to be journaled.
-    pub fn writes_pending(&self) -> bool {
-        self.lock()
-            .nodes
-            .values()
-            .any(|n| !n.names.is_empty() && n.staged.as_ref().is_some_and(|st| st.dirty))
-    }
-
     /// Removes the session's staged files (D13), at its end.
     pub fn remove_staging(&self) {
         self.staging.remove_all();
@@ -550,9 +546,16 @@ impl Fs {
         self.staging.dir()
     }
 
-    /// No upload is queued or waits for its hash answer.
-    pub fn uploads_done(&self) -> bool {
-        self.lock().uploads.is_empty()
+    /// Every written file is journaled and uploaded (or its upload skipped): no upload is queued
+    /// or waits for its hash answer, and no file waits to be journaled.
+    pub fn results_done(&self) -> bool {
+        let s = self.lock();
+        s.uploads.is_empty()
+            && s.journaling == 0
+            && !s
+                .nodes
+                .values()
+                .any(|n| !n.names.is_empty() && n.staged.as_ref().is_some_and(|st| st.dirty))
     }
 
     pub fn stats(&self) -> Counters {
@@ -1871,10 +1874,12 @@ impl State {
                 mtime: n.mtime,
             });
         }
+        self.journaling += due.len();
         due
     }
 
     fn close_write(&mut self, up: &dyn Upstream, due: Due, hash: Option<[u8; 32]>) {
+        self.journaling -= 1;
         // Removed meanwhile: nothing to send.
         let Some(n) = self.nodes.get(&due.ino).filter(|n| !n.names.is_empty()) else {
             return;
