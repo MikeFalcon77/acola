@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use acola_link::io::{Handle, Link};
 use acola_link::lane::Config;
-use acola_link::{Job, Result, codec};
+use acola_link::{Error, Job, Result, codec};
 use acola_local::{Applier, Failure, Op, Pool, Request, Transport, TreeEntry};
 use acola_local::{Tree, push_path, root_attr};
 use acola_proto::hello::OFFER;
@@ -37,6 +37,8 @@ pub struct Params {
     pub umask: u32,
     /// `--trace-out`: a line per message.
     pub trace: Option<File>,
+    /// `-R`: the agent serves the tree read-only, so a result from it is a protocol error.
+    pub read_only: bool,
 }
 
 /// How the build ended.
@@ -155,11 +157,14 @@ struct State {
     stdout: Box<dyn Write + Send>,
     stderr: Box<dyn Write + Send>,
     exit: Option<(End, Vec<(String, u64)>)>,
+    /// Why the agent's frames were refused: the session ends as lost, even after EXIT.
+    refused: Option<String>,
 }
 
 struct Shared {
     state: Mutex<State>,
     cv: Condvar,
+    read_only: bool,
 }
 
 /// Runs a session over `reader` and `writer` (the agent's stdout and stdin). `signal` is polled
@@ -178,8 +183,10 @@ pub fn run(
             stdout,
             stderr,
             exit: None,
+            refused: None,
         }),
         cv: Condvar::new(),
+        read_only: p.read_only,
     });
     let trace = p.trace.map(|f| {
         Arc::new(Trace {
@@ -298,6 +305,11 @@ pub fn run(
     if !gave_up {
         let _ = link.join();
     }
+    // A refusal ends the session as lost, also when it came after EXIT.
+    let end = match shared.state.lock().unwrap().refused.take() {
+        Some(why) => End::Lost(why),
+        None => end,
+    };
     let (wire, rtt, rate) = h.with(|o| (o.stats().wire, o.pacer().rtt(), o.pacer().rate()));
     let n = |a: &AtomicU64| a.load(Ordering::Relaxed);
     let classes = Class::ALL
@@ -339,8 +351,19 @@ fn frame(out: &Out, s: &Shared, pool: &Mutex<Option<Pool>>, ty: u8, body: &[u8])
         }
         return Ok(());
     }
+    let op = Op::from_msg(&msg);
+    // A read-only session has no results: whatever the agent sends, nothing is applied. The
+    // error ends the lane, and the session as lost.
+    if s.read_only && (op.is_some() || matches!(msg, RemoteMsg::WData(_))) {
+        let why = format!(
+            "the agent sent a result ({}) in a read-only session",
+            msg.name()
+        );
+        s.state.lock().unwrap().refused.get_or_insert(why.clone());
+        return Err(Error::Peer(why));
+    }
     let mut g = s.state.lock().unwrap();
-    if let Some(op) = Op::from_msg(&msg) {
+    if let Some(op) = op {
         g.applier.journal(op);
         if g.applier.has_news() {
             g.applier.report().send(out)?;
@@ -387,6 +410,7 @@ mod tests {
     use acola_proto::{
         CloseWrite, Exit, Io, NewNode, NodeRef, Read as ReadReq, RemoteHello, WData,
     };
+    use std::path::Path;
     use std::sync::mpsc;
 
     #[derive(Clone, Default)]
@@ -439,42 +463,86 @@ mod tests {
         LocalMsg::decode(ty, body).unwrap()
     }
 
-    #[test]
-    fn a_build_runs_reads_writes_and_exits() {
-        let t = tempfile::tempdir().unwrap();
-        std::fs::create_dir(t.path().join("sub")).unwrap();
-        std::fs::write(t.path().join("sub/f"), "source").unwrap();
-        let tree = Arc::new(Tree::open(t.path()).unwrap());
+    /// A client session against a fake agent, past the handshake: HELLO answered, the
+    /// listings down to `sub` and RUN received.
+    struct Harness {
+        h: Handle,
+        rx: mpsc::Receiver<(u8, Vec<u8>)>,
+        link: Link,
+        client: std::thread::JoinHandle<Outcome>,
+        root: NodeRef,
+        /// The pushed listings: each directory and its entries' nodes.
+        dirs: Vec<(NodeRef, Vec<NodeRef>)>,
+        run_body: Vec<u8>,
+    }
+
+    impl Harness {
+        fn send(&self, m: RemoteMsg<'_>) {
+            self.h.send(Job::message(&m));
+        }
+
+        /// As the agent does: EXIT once everything before it has left.
+        /// The wait ends early when the lane stops, as it does when the client refuses a frame.
+        fn exit(&self, code: Option<i32>, stats: Vec<acola_proto::Stat<'_>>) {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !self.h.stopped()
+                && [Class::U1, Class::U3, Class::U4]
+                    .iter()
+                    .any(|&c| self.h.queued(c) > 0)
+            {
+                assert!(
+                    Instant::now() < deadline,
+                    "the agent's queues did not drain"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            self.send(RemoteMsg::Exit(Exit {
+                code,
+                signal: None,
+                stats,
+                cache: None,
+            }));
+        }
+
+        /// Closes the agent's side and waits for the client.
+        fn end(self) -> Outcome {
+            self.h.close();
+            let outcome = self.client.join().unwrap();
+            let _ = self.link.join();
+            outcome
+        }
+    }
+
+    /// The parameters for a session in `tree` that runs `make` in `sub`.
+    fn params(tree: &Path, read_only: bool) -> Params {
         let reg = tempfile::tempdir().unwrap();
         let entry = acola_local::Registry::at(reg.path())
-            .identify(t.path(), 1)
+            .identify(tree, 1)
             .unwrap();
-        let (from_agent, to_client) = io::pipe().unwrap();
-        let (from_client, to_agent) = io::pipe().unwrap();
-        let (h, rx, link) = agent(from_client, to_client);
-        let (stdout, stderr) = (Sink::default(), Sink::default());
-        let params = Params {
-            tree,
+        Params {
+            tree: Arc::new(Tree::open(tree).unwrap()),
             entry,
             cwd: "sub".into(),
             argv: vec!["make".into()],
             env: vec![("LANG".into(), "C".into())],
             umask: 0o027,
             trace: None,
-        };
-        let (o, e) = (stdout.clone(), stderr.clone());
-        let c = std::thread::spawn(move || {
-            run(
-                params,
-                from_agent,
-                to_agent,
-                Box::new(o),
-                Box::new(e),
-                || None,
-            )
-            .unwrap()
+            read_only,
+        }
+    }
+
+    fn start(
+        params: Params,
+        stdout: Box<dyn Write + Send>,
+        stderr: Box<dyn Write + Send>,
+        signal: impl Fn() -> Option<SigNum> + Send + 'static,
+    ) -> Harness {
+        let (from_agent, to_client) = io::pipe().unwrap();
+        let (from_client, to_agent) = io::pipe().unwrap();
+        let (h, rx, link) = agent(from_client, to_client);
+        let client = std::thread::spawn(move || {
+            run(params, from_agent, to_agent, stdout, stderr, signal).unwrap()
         });
-        let send = |m: RemoteMsg<'_>| h.send(Job::message(&m));
 
         // RUN may overtake HELLO (both C0); what comes first is kept.
         let recv = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -489,7 +557,7 @@ mod tests {
         let LocalMsg::Hello(hello) = decode("HELLO", &body) else {
             unreachable!()
         };
-        send(RemoteMsg::Hello(RemoteHello {
+        h.send(Job::message(&RemoteMsg::Hello(RemoteHello {
             head: HelloHead::ours(OFFER),
             system: b"linux",
             arch: b"x86_64",
@@ -498,7 +566,7 @@ mod tests {
             staging_free: 1 << 30,
             lane_token: None,
             decodes: acola_proto::hello::decodes::<LocalMsg>(),
-        }));
+        })));
         // The listings down to the working directory, and RUN naming it.
         let (mut dirs, mut run_body) = (Vec::new(), None);
         while run_body.is_none() || dirs.len() < 2 {
@@ -511,10 +579,34 @@ mod tests {
                 m => panic!("{m:?} before RUN"),
             }
         }
-        let run_body = run_body.unwrap();
-        assert_eq!(dirs[0].0, hello.root);
+        Harness {
+            root: hello.root,
+            h,
+            rx,
+            link,
+            client,
+            dirs,
+            run_body: run_body.unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_build_runs_reads_writes_and_exits() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("sub")).unwrap();
+        std::fs::write(t.path().join("sub/f"), "source").unwrap();
+        let (stdout, stderr) = (Sink::default(), Sink::default());
+        let a = start(
+            params(t.path(), false),
+            Box::new(stdout.clone()),
+            Box::new(stderr.clone()),
+            || None,
+        );
+        let (rx, dirs) = (&a.rx, &a.dirs);
+        let send = |m: RemoteMsg<'_>| a.send(m);
+        assert_eq!(dirs[0].0, a.root);
         let sub = dirs[0].1[0];
-        let LocalMsg::Run(r) = decode("RUN", &run_body) else {
+        let LocalMsg::Run(r) = decode("RUN", &a.run_body) else {
             unreachable!()
         };
         assert_eq!(
@@ -532,7 +624,7 @@ mod tests {
             length: 1 << 20,
             whole: true,
         }));
-        let data = next(&rx, "DATA");
+        let data = next(rx, "DATA");
         let LocalMsg::Data(d) = decode("DATA", &data) else {
             unreachable!()
         };
@@ -565,31 +657,69 @@ mod tests {
             offset: 0,
             bytes: b"hello",
         }));
-        // As the agent does: EXIT once everything before it has left.
-        while [Class::U1, Class::U3, Class::U4]
-            .iter()
-            .any(|&c| h.queued(c) > 0)
-        {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        send(RemoteMsg::Exit(Exit {
-            code: Some(3),
-            signal: None,
-            stats: vec![acola_proto::Stat {
+        a.exit(
+            Some(3),
+            vec![acola_proto::Stat {
                 name: b"uploads",
                 value: 1,
             }],
-            cache: None,
-        }));
-        next(&rx, "BYE");
-        h.close();
-        let outcome = c.join().unwrap();
-        let _ = link.join();
+        );
+        next(rx, "BYE");
+        let outcome = a.end();
         assert_eq!(outcome.code(), 3);
         assert_eq!(outcome.stats, [("uploads".to_string(), 1)]);
         assert_eq!(*stdout.0.lock().unwrap(), b"out\n");
         assert_eq!(*stderr.0.lock().unwrap(), b"err\n");
         assert_eq!(std::fs::read(t.path().join("sub/new")).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn a_read_only_session_refuses_results() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let a = start(
+            params(t.path(), true),
+            Box::new(Sink::default()),
+            Box::new(Sink::default()),
+            || None,
+        );
+        let sub = a.dirs[0].1[0];
+        let obj = NodeRef(NodeRef::REMOTE | 1);
+        a.send(RemoteMsg::Create(NewNode {
+            seq: 1,
+            parent: sub,
+            name: b"new",
+            object: obj,
+            mode: 0o644,
+        }));
+        a.send(RemoteMsg::CloseWrite(CloseWrite {
+            seq: 2,
+            object: obj,
+            content: 7,
+            size: 5,
+            hash: None,
+        }));
+        a.send(RemoteMsg::WData(WData {
+            content: 7,
+            offset: 0,
+            bytes: b"hello",
+        }));
+        a.exit(Some(0), vec![]);
+        let outcome = a.end();
+        let End::Lost(why) = &outcome.end else {
+            panic!("{:?}", outcome.end)
+        };
+        assert!(why.contains("read-only"), "{why}");
+        assert_eq!(outcome.code(), 255);
+        // Nothing applied, not even a temporary file.
+        let names = |d: &Path| -> Vec<_> {
+            std::fs::read_dir(d)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect()
+        };
+        assert_eq!(names(t.path()), ["sub"]);
+        assert!(names(&t.path().join("sub")).is_empty());
     }
 
     #[test]

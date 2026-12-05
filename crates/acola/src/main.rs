@@ -394,6 +394,7 @@ fn run_build(
         env,
         umask,
         trace,
+        read_only,
     };
     let outcome = session::run(
         params,

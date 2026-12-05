@@ -684,7 +684,14 @@ Scheduling:
     - [v] Fixed 2026-12-06: the code in EXIT was truncated to 8 bits, so a code of 256 from a
       broken agent made acola exit 0. Test: codes and signals in and out of range, with and
       without failures (`acola` tests).
-- With `-R`, writes fail with EROFS on the remote and nothing goes upstream.
+- With `-R`, writes fail with EROFS on the remote and nothing goes upstream. The client does not
+  rely on the agent for this: a journal operation or WDATA in a read-only session is a protocol
+  error that ends the session as lost (exit 255), with nothing applied.
+  - [v] Fixed 2026-12-06: the client applied whatever results the agent sent in a `-R` session,
+    so a faulty or modified agent could change the tree the user had asked to keep read-only;
+    now refused also when the result arrives after EXIT.
+    Test: CREATE, CLOSE_WRITE and WDATA in a read-only session end it with 255 and leave no
+    file (`acola` tests).
 - Applier (`acola-local`): journal operations apply in sequence order from 1. A file does not
   hold up the journal while its content arrives: the applier keeps its names, mode and times as
   later operations change them, writes WDATA to `.acola-<content id>-<random>.tmp` in the target

@@ -75,7 +75,8 @@ acola [--stats] [--trace-out FILE] [-R] [--ssh CMD | --connect CMD] [--agent PAT
   here before the build ran (for example, it could not start its threads). A command that does
   not exist on the host gives 127.
 - Ctrl-C, SIGTERM and SIGHUP go to the build's processes; whatever runs on 1 s later is killed.
-- `-R` serves the tree read-only: writes fail with EROFS, and nothing changes locally.
+- `-R` serves the tree read-only: writes fail with EROFS, and nothing changes locally; acola
+  refuses any result the agent sends and exits 255.
 - The build sees the tree at `~/.acola/work/<tree id>/src`, the same path on every run of the
   same tree, so incremental builds and absolute paths in caches keep working. Only the build's
   mount namespace sees it.

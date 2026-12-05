@@ -225,7 +225,8 @@ build's code. A lost connection kills the build; the client keeps every file app
 whole, lists what is missing and exits 255.
 
 What does not come back: output directories, which stay on the host's disk, and anything with
-`-R`, which serves the tree read-only (writes fail with EROFS).
+`-R`, which serves the tree read-only (writes fail with EROFS). The client applies nothing in such
+a session: a journal operation or WDATA from the agent ends it as lost (exit 255).
 
 ## Not built yet
 
