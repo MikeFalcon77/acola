@@ -6,7 +6,7 @@ Bun run empties; build caches (Go's build cache, Gradle's compiled caches) alway
 Build cache column says whether the row's download cache was warm or cold, or "—" for a row
 with neither cache. The method and the corpus are in
 [native-protocol design.md D27](openspec/changes/native-protocol/design.md#d27-benchmark-corpus-and-smoke-suite);
-the project pins are in [native/bench/corpus.toml](native/bench/corpus.toml). "…" is queued, "—" is not
+the project pins are in [bench/corpus.toml](bench/corpus.toml). "…" is queued, "—" is not
 run. Percentages compare with the Local column, the baseline (for a range, its midpoint). ✅ marks an acola PoC time faster than reverse sshfs over the same link, or a pass where sshfs failed; ❓ marks a slower one. Measurements from 2026-12-04 and 2026-12-05.
 
 ## Machines and links
@@ -92,7 +92,7 @@ output dirs on the host", which write their outputs into the tree, so every outp
 
 | Project | Build | Build cache | Mac | Local | LAN reverse sshfs | WAN reverse sshfs | LAN acola PoC | WAN acola PoC |
 |---|---|---|---|---|---|---|---|---|
-| acola PoC (`native/`) | `cargo build --release` | warm download | 96.8 s | 33.2 s | 34.1 s (+3%) | 54.0 s (+63%) | ✅ 33.3 s (+0%) | ✅ 38.0 s (+14%) |
+| acola PoC (its Cargo workspace) | `cargo build --release` | warm download | 96.8 s | 33.2 s | 34.1 s (+3%) | 54.0 s (+63%) | ✅ 33.3 s (+0%) | ✅ 38.0 s (+14%) |
 | curl (v8.23.0) | configure, make | — | — | 23.4 s | 31.5 s (+35%) | 750.0 s (+3105%) | ✅ 24.4 s (+4%) | ✅ 76.0 s (+225%) |
 | Protocol Buffers (v36.2) | CMake | — | — | 56.0 s | 78.6 s (+40%) | 1044.0 s (+1764%) | ✅ 56.9 s (+2%) | ✅ 72.0 s (+29%) |
 | Nushell (v0.117.0) | Cargo | warm download | — | 183.4 s | 185.5 s (+1%) | 1887.0 s (+929%) | ✅ 184.2 s (+0%) | ✅ 404.0 s (+120%) |

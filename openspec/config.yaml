@@ -6,7 +6,8 @@ context: |
   Windows) without copying the tree to the host's disk. ssh is the first transport;
   socket mode uses no ssh (acola's listener on the build host, keys added once on both sides).
   sshfs/ is a naïve proof of concept, called the prototype (POSIX sh, sftp-server + sshfs),
-  that showed the idea works; it stays unchanged as the reference. native/ is the Rust implementation with its own protocol (change native-protocol).
+  that showed the idea works; it stays unchanged as the reference. acola itself, at the
+  repository root, is the Rust implementation with its own protocol (change native-protocol).
   After native-protocol's M1 come build-environments (remote environments and cross
   toolchains) and tool-integration (presets, shims and kernel builds), then persistent-mode
   (local daemon, long-lived remote sessions), server-mode and cluster-mode (coordinator and
@@ -57,7 +58,7 @@ rules:
     - Mark facts [v] checked (how and when) or [?] still to check (the task that checks it)
   tasks:
     - Every task states how it is verified; performance gates name the corpus and the counter
-    - Function is checked with the smoke suite (native/tests/smoke.sh) after every task that changes behaviour; a verification that runs the corpus waits for the user's confirmation
+    - Function is checked with the smoke suite (tests/smoke.sh) after every task that changes behaviour; a verification that runs the corpus waits for the user's confirmation
     - Tasks name the kind of environment they need (client, build host, link), never a machine
     - Gates run in the environment at hand (the context above maps each kind of environment to what is available now); other environments repeat them in a "Later environments" task group that blocks nothing
     - Code is portable by default; Linux-only or macOS-only features are fast paths behind a platform layer (native-protocol D22, D23)

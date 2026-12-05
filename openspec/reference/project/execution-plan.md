@@ -11,7 +11,7 @@ specs are read, not documents. So the order lives here, in `openspec/reference/`
 
 - A step starts when everything in its "Needs" column is done. No step needs a later one; a
   single task may, and it alone waits for that step (S11's task 4.4 for S14).
-- Two kinds of check. The smoke suite (`native/tests/smoke.sh`: a small Rust workspace and the
+- Two kinds of check. The smoke suite (`tests/smoke.sh`: a small Rust workspace and the
   prototype's checks, under 2 minutes on a Linux build host) runs after every task that changes behaviour,
   and a step's check column is functional. Performance gates run the corpus (native-protocol D27),
   which takes from tens of minutes to hours; they run only when the user confirms, usually once a

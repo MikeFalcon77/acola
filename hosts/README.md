@@ -106,11 +106,11 @@ cargo zigbuild --release --target x86_64-apple-darwin
 GOOS=darwin GOARCH=amd64 go build     # Go needs nothing extra without cgo
 ```
 
-acola's own binaries are built this way: [native/scripts/build.sh](../native/scripts/build.sh).
+acola's own binaries are built this way: [scripts/build.sh](../scripts/build.sh).
 
 Pin the versions a project asks for. On the builder VM, keep the corpus's versions, so the times
 stay comparable; a version change there is recorded in BENCHMARKS.md. Bun is its release binary:
 `curl -fsSL https://bun.sh/install | BUN_INSTALL=$E bash -s bun-v<version>`.
 
-The profile's cache directories are defaults: [native/bench/baseline.sh](../native/bench/baseline.sh)
+The profile's cache directories are defaults: [bench/baseline.sh](../bench/baseline.sh)
 sets its own `CARGO_HOME`, `GOPATH` and `GOCACHE` for each corpus run.

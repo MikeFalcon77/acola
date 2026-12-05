@@ -247,7 +247,7 @@ text. The setting `output_store` per host or tree picks the store:
 
 ### T8. Examples
 
-- `native/examples/<tool>/` holds a small project per preset and per cross target, each with the
+- `examples/<tool>/` holds a small project per preset and per cross target, each with the
   one command that builds it. They are the integration tests: CI runs every example against a
   Linux build host.
 
@@ -284,7 +284,7 @@ text. The setting `output_store` per host or tree picks the store:
   downloads them.
 - Language servers stay local: an editor needs answers within milliseconds.
 - The tools come from the host or a build environment (build-environments E4).
-- Examples: `native/examples/checks/` runs golangci-lint and govulncheck on a Go project, clippy
+- Examples: `examples/checks/` runs golangci-lint and govulncheck on a Go project, clippy
   and cargo-audit on a Rust project, tsc and ESLint on a TypeScript project, mypy and Ruff on a
   Python project, clang-tidy on a CMake project, and Trivy and Semgrep on a whole tree, each with
   the one command that runs it.
@@ -454,7 +454,7 @@ host the development host, a Linux VM (Ubuntu 26.04, x86-64, 16 vCPUs, kernel 7.
 toolchains in the user's home (Rust 1.100.1, Go 1.27.4), on 2026-12-05. Nothing was set up for
 tests beyond what builds need.
 
-- [v] `cargo test --workspace` in `native/`, with `target` as an output directory: 11 test binaries,
+- [v] `cargo test --workspace` in acola's workspace, with `target` as an output directory: 11 test binaries,
   153 passed, 0 failed, exit code 0, the same as the same command run directly on the host from
   an unpacked copy of the tree. Times are rough, since the development host is not for timed
   runs. It took 148 s cold (crates downloaded and the workspace built in the output directory) against 117 s

@@ -8,3 +8,6 @@ sshfs/examples/hello-c/hello
 .acola-output-dirs
 # Private, never committed (private infra lives in its own repo)
 /local/
+# Cargo's target directory and built binaries
+/target/
+/dist/

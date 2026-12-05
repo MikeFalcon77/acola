@@ -1,0 +1,4 @@
+# Its own workspace, not a member of acola's.
+[workspace]
+resolver = "3"
+members = ["hello", "greet"]

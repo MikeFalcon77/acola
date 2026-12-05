@@ -11,7 +11,7 @@ itself, and demand traffic never waits behind bulk.
 
 ## What Changes
 
-- New Rust implementation in `native/`: a local tree server and a remote FUSE view that speak
+- New Rust implementation at the repository root: a local tree server and a remote FUSE view that speak
   their own framed protocol over the ssh session or a direct socket, replacing `sftp-server` and
   `sshfs`.
 - The protocol carries the command, the build's stdout and stderr as separate streams, and
@@ -66,7 +66,7 @@ None: the project has no specs yet.
 
 ## Impact
 
-- New code: `native/` (Cargo workspace, tests, benchmarks). `sshfs/` is untouched.
+- New code: the Cargo workspace at the repository root (crates, tests, benchmarks). `sshfs/` is untouched.
 - Build host: Unix with FUSE: Linux with unprivileged user namespaces now, FreeBSD and macOS
   later through a remote platform layer. New files under `~/.acola/work/<tree id>/`: per-tree
   encrypted metadata caches and kept outputs, output directories, per-session staging. No root.

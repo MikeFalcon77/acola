@@ -23,4 +23,4 @@ build-environments' E1.
 ## 4. Environments and gate
 
 - [ ] 4.1 `[env]` images and installs into the volume's store (C7); verify a second builder installs nothing
-- [ ] 4.2 Gate: the smoke suite through Docker on a Mac client, rootless Podman on a Linux host, and the cluster; verify all pass, and `native/README.md` shows the three host entries
+- [ ] 4.2 Gate: the smoke suite through Docker on a Mac client, rootless Podman on a Linux host, and the cluster; verify all pass, and `docs/usage.md` shows the three host entries

@@ -1,0 +1,766 @@
+mod session;
+
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use acola_link::bench;
+use acola_link::cipher::HostCpus;
+use acola_link::settings::{self, Sources};
+use acola_link::ssh::{self, Launcher};
+use acola_local::{Registry, Tree, tree_root};
+use acola_proto::SigNum;
+
+const USAGE: &str = "usage: acola [--stats] [--trace-out FILE] [-R] [--ssh CMD | --connect CMD] [--agent PATH] HOST [--] CMD [ARG...]
+       acola --install [--ssh CMD | --connect CMD] [--agent PATH] HOST [FILE]
+       acola --forget [--ssh CMD | --connect CMD] [--agent PATH] [HOST]
+       acola --version
+       acola bench-link [--ssh CMD | --connect CMD] [--agent PATH] [--secs N] [--idle-secs N] HOST
+       acola-agent session [--read-only] | forget TREE-ID | --bench-link | --bench-sink | --bench-source SECS
+       acola agent ARGS                 (as acola-agent)";
+
+/// The agent's default path on the host, relative to the login directory.
+const AGENT: &str = ".acola/bin/acola-agent";
+
+/// The version line, or None when the crypto self-test fails.
+fn version() -> Option<String> {
+    // Hashing an empty input runs AWS-LC, so a broken crypto build fails here, not mid-session.
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, b"");
+    if digest.as_ref()[..4] != [0xe3, 0xb0, 0xc4, 0x42] {
+        return None;
+    }
+    Some(format!(
+        "acola {} (protocol {}, {}-{}, aws-lc-rs)",
+        env!("CARGO_PKG_VERSION"),
+        acola_proto::PROTOCOL_VERSION,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    ))
+}
+
+fn usage() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(64)
+}
+
+fn fail(prog: &str, e: impl std::fmt::Display) -> ExitCode {
+    eprintln!("{prog}: {e}");
+    ExitCode::from(255)
+}
+
+/// Stdout without `Stdout`'s line buffering, which would split binary writes at each newline.
+fn raw_stdout() -> std::io::Result<std::fs::File> {
+    use std::os::fd::AsFd;
+    Ok(std::io::stdout().as_fd().try_clone_to_owned()?.into())
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+/// `acola-agent`: the host's side.
+fn agent(args: &[String]) -> ExitCode {
+    let r: Result<(), Box<dyn std::error::Error>> =
+        match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+            ["--bench-link"] => raw_stdout()
+                .map_err(Into::into)
+                .and_then(|out| bench::agent(std::io::stdin(), out).map_err(Into::into)),
+            ["--bench-sink"] => {
+                bench::sink(std::io::stdin().lock(), std::io::stdout().lock()).map_err(Into::into)
+            }
+            ["--bench-source", secs] => match secs.parse() {
+                Ok(s) => raw_stdout()
+                    .and_then(|out| bench::source(s, out))
+                    .map_err(Into::into),
+                Err(_) => return usage(),
+            },
+            ["--version"] => {
+                println!("{}", version().unwrap_or_default());
+                Ok(())
+            }
+            ["session", ref flags @ ..] if flags.iter().all(|f| *f == "--read-only") => {
+                agent_session(!flags.is_empty())
+            }
+            ["--mount", src] => agent_mount(Path::new(src)),
+            ["--output-dirs", src] => agent_output_dirs(Path::new(src)),
+            ["forget", id] => agent_forget(id),
+            _ => return usage(),
+        };
+    match r {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail("acola-agent", e),
+    }
+}
+
+/// `acola-agent --output-dirs SRC`: the in-tree output directories of `SRC/.acola`, one per
+/// line, for the namespace script to mount.
+fn agent_output_dirs(src: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(config) = acola_tools::Config::load(src)? else {
+        return Ok(());
+    };
+    let dirs = acola_tools::Plan::without_presets(src, &config)?.output_dirs;
+    std::io::stdout().write_all(output_dir_lines(&dirs)?.as_bytes())?;
+    Ok(())
+}
+
+/// One line per directory; a name that is not one line of UTF-8 is an error.
+fn output_dir_lines(dirs: &[PathBuf]) -> Result<String, String> {
+    let mut out = String::new();
+    for d in dirs {
+        match d.to_str() {
+            Some(s) if !s.contains('\n') => out.extend([s, "\n"]),
+            _ => return Err(format!("output directory {d:?}: not one line of UTF-8")),
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(target_os = "linux")]
+fn agent_session(read_only: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let opts = acola_remote::agent::Options {
+        home: home().ok_or("HOME is not set")?,
+        agent: std::env::current_exe()?,
+        read_only,
+    };
+    // The lane owns fd 1 itself: closing it is the end of the stream the client waits for.
+    // SAFETY: nothing else in the agent writes to stdout.
+    let out = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(1) };
+    acola_remote::agent::run(opts, std::io::stdin(), out)?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn agent_mount(src: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    Ok(acola_remote::platform::mount_helper(src)?)
+}
+
+/// `acola-agent --exec CMD...`: the build's command, as a shell would run it (126, 127).
+#[cfg(target_os = "linux")]
+fn agent_exec(argv: &[OsString]) -> ExitCode {
+    let e = acola_remote::platform::exec_build(argv);
+    let cmd = argv
+        .first()
+        .map(|c| c.to_string_lossy())
+        .unwrap_or_default();
+    eprintln!("acola: {cmd}: {e}");
+    ExitCode::from(match e.kind() {
+        std::io::ErrorKind::NotFound => 127,
+        _ => 126,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn agent_forget(id: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let home = home().ok_or("HOME is not set")?;
+    if !acola_remote::agent::forget(&home, id)? {
+        eprintln!("acola-agent: no state for tree {id}");
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+const NOT_A_HOST: &str = "build hosts run Linux for now";
+
+#[cfg(not(target_os = "linux"))]
+fn agent_session(_: bool) -> Result<(), Box<dyn std::error::Error>> {
+    Err(NOT_A_HOST.into())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn agent_mount(_: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    Err(NOT_A_HOST.into())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn agent_exec(_: &[OsString]) -> ExitCode {
+    usage()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn agent_forget(_: &str) -> Result<(), Box<dyn std::error::Error>> {
+    Err(NOT_A_HOST.into())
+}
+
+/// How to reach the host, from the command line.
+#[derive(Default)]
+struct Reach {
+    ssh: Option<String>,
+    connect: Option<String>,
+    agent: Option<String>,
+}
+
+impl Reach {
+    /// Takes `--ssh CMD`, `--connect CMD` or `--agent PATH`: Some(false) if one lacks its value.
+    fn take<'a>(&mut self, a: &str, it: &mut impl Iterator<Item = &'a String>) -> Option<bool> {
+        let slot = match a {
+            "--ssh" => &mut self.ssh,
+            "--connect" => &mut self.connect,
+            "--agent" => &mut self.agent,
+            _ => return None,
+        };
+        *slot = it.next().cloned();
+        Some(slot.is_some())
+    }
+
+    fn agent(&self) -> &str {
+        self.agent.as_deref().unwrap_or(AGENT)
+    }
+
+    fn launcher(&self, home: &Path, host: &str) -> acola_link::Result<Launcher> {
+        let cpus = HostCpus::load(&settings::host_cpus_path(home));
+        self.launcher_with(home, host, &cpus)
+    }
+
+    /// Resolves how to reach `host` (`--ssh`/`--connect`, the environment, the configuration).
+    fn launcher_with(
+        &self,
+        home: &Path,
+        host: &str,
+        cpus: &HostCpus,
+    ) -> acola_link::Result<Launcher> {
+        let config = settings::Config::load(&settings::config_path(home))?;
+        let env = |k: &str| std::env::var(k).ok();
+        let via = Sources::new(
+            self.ssh.clone(),
+            self.connect.clone(),
+            env,
+            config.host(host),
+        )
+        .resolve(home.to_str())?;
+        Launcher::new(via, host, home, cpus.aes(host))
+    }
+
+    /// Runs `remote` on `host`, with `input` as its stdin and its stdout copied to ours.
+    fn remote(
+        &self,
+        home: &Path,
+        host: &str,
+        remote: &str,
+        input: Option<std::fs::File>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut s = self
+            .launcher(home, host)?
+            .spawn(remote, ssh::Terminal::Shared)?;
+        if let Some(mut f) = input {
+            std::io::copy(&mut f, &mut s.stdin)?;
+        }
+        drop(s.stdin);
+        std::io::copy(&mut s.stdout, &mut std::io::stdout())?;
+        let status = s.child.wait()?;
+        if !status.success() {
+            return Err(format!("{host}: {status}").into());
+        }
+        Ok(())
+    }
+}
+
+/// Quotes `s` for the host's shell.
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+static PENDING: AtomicI32 = AtomicI32::new(0);
+
+/// The process's umask. Reading it sets it for a moment, so this runs while acola has one
+/// thread.
+fn umask() -> u32 {
+    // SAFETY: umask has no preconditions; the old value is put back at once.
+    let m = unsafe { libc::umask(0o022) };
+    // SAFETY: as above.
+    unsafe { libc::umask(m) };
+    #[allow(clippy::useless_conversion)] // mode_t is u16 on macOS
+    u32::from(m)
+}
+
+extern "C" fn on_signal(sig: libc::c_int) {
+    PENDING.store(sig, Ordering::SeqCst);
+}
+
+/// Ctrl-C, SIGTERM and SIGHUP are forwarded to the build (D21).
+fn catch_signals() {
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: the handler only stores to an atomic.
+        unsafe { libc::signal(sig, on_signal as *const () as libc::sighandler_t) };
+    }
+}
+
+fn pending_signal() -> Option<SigNum> {
+    match PENDING.swap(0, Ordering::SeqCst) {
+        libc::SIGINT => Some(SigNum::Int),
+        libc::SIGTERM => Some(SigNum::Term),
+        libc::SIGHUP => Some(SigNum::Hup),
+        _ => None,
+    }
+}
+
+/// `acola HOST CMD`. Options and HOST are text; CMD goes to the host as it is.
+fn run(args: &[OsString]) -> ExitCode {
+    let text: Vec<String> = args
+        .iter()
+        .map_while(|a| a.to_str().map(str::to_string))
+        .collect();
+    let mut reach = Reach::default();
+    let (mut stats, mut trace, mut read_only) = (false, None, false);
+    let mut it = text.iter();
+    let host = loop {
+        let Some(a) = it.next() else {
+            return usage();
+        };
+        match reach.take(a, &mut it) {
+            Some(true) => continue,
+            Some(false) => return usage(),
+            None => {}
+        }
+        match a.as_str() {
+            "--stats" => stats = true,
+            "-R" => read_only = true,
+            "--trace-out" => match it.next() {
+                Some(f) => trace = Some(f.clone()),
+                None => return usage(),
+            },
+            h if !h.starts_with('-') => break h.to_string(),
+            _ => return usage(),
+        }
+    };
+    let mut argv = &args[text.len() - it.len()..];
+    if argv.first().is_some_and(|a| a == "--") {
+        argv = &argv[1..];
+    }
+    if argv.is_empty() {
+        return usage();
+    }
+    let Some(home) = home() else {
+        return fail("acola", "HOME is not set");
+    };
+    match run_build(&home, &host, &reach, argv, stats, trace, read_only) {
+        Ok(code) => ExitCode::from(code),
+        Err(e) => fail("acola", e),
+    }
+}
+
+fn run_build(
+    home: &Path,
+    host: &str,
+    reach: &Reach,
+    argv: &[OsString],
+    stats: bool,
+    trace: Option<String>,
+    read_only: bool,
+) -> Result<u8, Box<dyn std::error::Error>> {
+    let umask = umask();
+    let cwd = std::env::current_dir()?;
+    let root = tree_root(&cwd);
+    let rel = cwd.strip_prefix(&root)?.to_path_buf();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let entry = Registry::at(Registry::default_dir()?).identify(&root, now)?;
+    let tree = Arc::new(Tree::open(&root)?);
+    let launcher = reach.launcher(home, host)?;
+    let env = std::env::vars_os()
+        .filter(|(k, _)| {
+            k.to_str()
+                .is_some_and(|k| launcher.send_env.iter().any(|p| ssh::pattern_matches(p, k)))
+        })
+        .collect();
+    let trace = trace.map(std::fs::File::create).transpose()?;
+    let remote = format!(
+        "{} session{}",
+        sh_quote(reach.agent()),
+        if read_only { " --read-only" } else { "" }
+    );
+    let mut child = launcher.spawn(&remote, ssh::Terminal::Session)?;
+    catch_signals();
+    let params = session::Params {
+        tree,
+        entry,
+        cwd: rel,
+        argv: argv.to_vec(),
+        env,
+        umask,
+        trace,
+    };
+    let outcome = session::run(
+        params,
+        child.stdout,
+        child.stdin,
+        Box::new(raw_stdout()?),
+        Box::new(std::io::stderr()),
+        pending_signal,
+    )?;
+    if outcome.gave_up {
+        let _ = child.child.kill();
+    } else if matches!(outcome.end, session::End::Lost(_)) {
+        // The agent's reason, e.g. a refused HELLO (D5), may still be on its way on stderr.
+        exit_or_kill(&mut child.child, LAST_WORDS, || pending_signal().is_some());
+    }
+    let _ = child.child.wait();
+    ssh::stderr_done(child.stderr);
+    for f in &outcome.failures {
+        eprintln!("acola: not applied: {}", f.detail);
+    }
+    if let session::End::Lost(why) = &outcome.end {
+        eprintln!("acola: connection lost: {why}");
+    }
+    if stats {
+        print_stats(&outcome, &launcher);
+    }
+    Ok(outcome.code())
+}
+
+/// How long ssh gets to pass on the agent's stderr after the lane ended.
+const LAST_WORDS: Duration = Duration::from_secs(2);
+
+/// Waits up to `t` for `child` to exit, then kills it; `stop` (e.g. Ctrl-C) kills it at once.
+fn exit_or_kill(child: &mut std::process::Child, t: Duration, stop: impl Fn() -> bool) {
+    let end = Instant::now() + t;
+    while Instant::now() < end && !stop() {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+}
+
+/// `--stats` (D15), on stderr, after the build's output.
+fn print_stats(o: &session::Outcome, launcher: &Launcher) {
+    let stat = |name: &str| {
+        o.stats
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or(0, |&(_, v)| v)
+    };
+    let ms = |ns: u64| ns as f64 / 1e6;
+    let mut e = std::io::stderr().lock();
+    let transport = match &launcher.via {
+        settings::Via::Ssh(_) => "ssh",
+        settings::Via::Connect(_) => "connect",
+    };
+    let cipher = launcher.cipher().unwrap_or_else(|| "-".into());
+    let mut lines = vec![format!("transport {transport}, cipher {cipher}")];
+    let rtt = o
+        .rtt
+        .map_or("-".into(), |r| format!("{:.1} ms", r.as_secs_f64() * 1e3));
+    // The rate of what this side sent: a build that only reads sends little.
+    let rate = o
+        .rate
+        .map_or("-".into(), |r| format!("{:.0} kB/s", r / 1e3));
+    lines.push(format!("rtt {rtt}, rate {rate}"));
+    let (meta, data) = (stat("stall_meta_ns"), stat("stall_data_ns"));
+    lines.push(format!(
+        "stall {:.1} ms: metadata (C1) {:.1} ms, data (C2) {:.1} ms",
+        ms(meta + data),
+        ms(meta),
+        ms(data)
+    ));
+    lines.push(format!(
+        "requests: directories {} ({} pages), reads {}, copies {}; {} data bytes",
+        stat("dir_requests"),
+        stat("dir_pages"),
+        stat("read_requests"),
+        stat("copy_requests"),
+        stat("data_bytes")
+    ));
+    lines.push(format!(
+        "misses: directories {}, data {}; coalesced {}",
+        stat("dir_misses"),
+        stat("data_misses"),
+        stat("coalesced")
+    ));
+    lines.push(format!(
+        "cache hits: content store {}; metadata cache - (M2)",
+        stat("store_hits")
+    ));
+    lines.push("push: none (M3)".into());
+    lines.push(format!(
+        "results: {} journal ops, {} uploads, {} bytes, {} unchanged, {} cancelled, {} not applied, {} agent errors",
+        stat("journal_ops"),
+        stat("uploads"),
+        stat("upload_bytes"),
+        stat("upload_skipped"),
+        stat("upload_cancelled"),
+        o.failures.len(),
+        stat("errors")
+    ));
+    for c in &o.classes {
+        lines.push(format!(
+            "{:?}: sent {} msgs {} B, received {} msgs {} B",
+            c.class, c.sent, c.sent_bytes, c.received, c.received_bytes
+        ));
+    }
+    let _ = writeln!(e, "acola stats:");
+    for l in lines {
+        let _ = writeln!(e, "  {l}");
+    }
+}
+
+/// The agent binary for a Linux x86-64 host: this one on such a client, else
+/// `acola-linux-x86_64` beside it, or `linux-x86_64/acola` in `dist/` (scripts/build.sh) next to
+/// a client in `dist/<os>-<arch>/` or in `target/release/`.
+fn linux_agent() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let exe = std::env::current_exe()?;
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Ok(exe);
+    }
+    let dir = exe.parent().ok_or("no directory")?;
+    agent_candidates(dir)
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or_else(|| {
+            format!(
+                "no acola-linux-x86_64 beside {} and no dist/linux-x86_64/acola: name the agent binary",
+                exe.display()
+            )
+            .into()
+        })
+}
+
+/// Where a Linux x86-64 agent may sit, relative to the client's directory.
+fn agent_candidates(dir: &std::path::Path) -> [PathBuf; 3] {
+    [
+        dir.join("acola-linux-x86_64"),
+        dir.join("../linux-x86_64/acola"),
+        dir.join("../../dist/linux-x86_64/acola"),
+    ]
+}
+
+/// `acola --install HOST [FILE]`: copies the agent (this binary by default) to the host.
+fn install(args: &[String]) -> ExitCode {
+    let mut reach = Reach::default();
+    let mut rest = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match reach.take(a, &mut it) {
+            Some(true) => {}
+            Some(false) => return usage(),
+            None if a.starts_with('-') => return usage(),
+            None => rest.push(a.clone()),
+        }
+    }
+    let (host, file) = match &rest[..] {
+        [h] => (h, None),
+        [h, f] => (h, Some(PathBuf::from(f))),
+        _ => return usage(),
+    };
+    let Some(home) = home() else {
+        return fail("acola", "HOME is not set");
+    };
+    let r = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let file = match file {
+            Some(f) => f,
+            None => linux_agent()?,
+        };
+        let src = std::fs::File::open(&file)?;
+        let agent = sh_quote(reach.agent());
+        let remote = format!(
+            "mkdir -p \"$(dirname {agent})\" && cat > {agent}.new && chmod 755 {agent}.new && mv -f {agent}.new {agent} && {agent} --version"
+        );
+        reach.remote(&home, host, &remote, Some(src))
+    })();
+    match r {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail("acola", e),
+    }
+}
+
+/// `acola --forget [HOST]`: forgets the tree of the working directory, and its state on HOST.
+fn forget(args: &[String]) -> ExitCode {
+    let mut reach = Reach::default();
+    let mut host = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match reach.take(a, &mut it) {
+            Some(true) => {}
+            Some(false) => return usage(),
+            None if a.starts_with('-') || host.is_some() => return usage(),
+            None => host = Some(a.clone()),
+        }
+    }
+    let Some(home) = home() else {
+        return fail("acola", "HOME is not set");
+    };
+    let r = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let root = tree_root(&std::env::current_dir()?);
+        let registry = Registry::at(Registry::default_dir()?);
+        let id = match registry.entries()?.into_iter().find(|e| e.path == root) {
+            Some(e) => e.id_hex(),
+            None => return Err(format!("{}: no tree known here", root.display()).into()),
+        };
+        if let Some(host) = host {
+            let remote = format!("{} forget {id}", sh_quote(reach.agent()));
+            reach.remote(&home, &host, &remote, None)?;
+        }
+        registry.forget(&root)?;
+        println!("forgot tree {id} ({})", root.display());
+        Ok(())
+    })();
+    match r {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail("acola", e),
+    }
+}
+
+fn bench_link(args: &[String]) -> ExitCode {
+    let (mut reach, mut host) = (Reach::default(), None);
+    let mut opt = bench::Options::default();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match reach.take(a, &mut it) {
+            Some(true) => continue,
+            Some(false) => return usage(),
+            None => {}
+        }
+        match a.as_str() {
+            "--secs" | "--idle-secs" => {
+                let slot = if a == "--secs" {
+                    &mut opt.secs
+                } else {
+                    &mut opt.idle_secs
+                };
+                match it.next().and_then(|v| v.parse::<f64>().ok()) {
+                    Some(v) if v.is_finite() && v > 0.0 => *slot = v,
+                    _ => return usage(),
+                }
+            }
+            h if !h.starts_with('-') && host.is_none() => host = Some(h.to_string()),
+            _ => return usage(),
+        }
+    }
+    let (Some(host), Some(home)) = (host, home()) else {
+        return usage();
+    };
+    let report = match run_bench(&home, &host, &reach, &opt) {
+        Ok(r) => r,
+        Err(e) => return fail("acola", e),
+    };
+    let _ = report.print(&mut std::io::stdout());
+    if report.verdicts().iter().all(|v| v.1) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+/// Runs the benchmark, and remembers the host's AES flag.
+fn run_bench(
+    home: &Path,
+    host: &str,
+    reach: &Reach,
+    opt: &bench::Options,
+) -> acola_link::Result<bench::Report> {
+    let cpus_path = settings::host_cpus_path(home);
+    let mut cpus = HostCpus::load(&cpus_path);
+    let launcher = reach.launcher_with(home, host, &cpus)?;
+    let report = bench::run(&launcher, reach.agent(), opt)?;
+    if cpus.set(host, report.host_aes)
+        && let Err(e) = cpus.save(&cpus_path)
+    {
+        eprintln!("acola: {}: {e}", cpus_path.display());
+    }
+    Ok(report)
+}
+
+/// The arguments as text, or None if one is not UTF-8.
+fn text(args: &[OsString]) -> Option<Vec<String>> {
+    args.iter()
+        .map(|a| a.to_str().map(str::to_string))
+        .collect()
+}
+
+fn main() -> ExitCode {
+    let os: Vec<OsString> = std::env::args_os().collect();
+    let argv0 = os
+        .first()
+        .and_then(|a| Path::new(a).file_name())
+        .and_then(|n| n.to_str());
+    // `acola-agent ARGS` or `acola agent ARGS`; the namespace script uses the latter, as the
+    // agent's own path may have another name.
+    let agent_args = match (argv0, os.get(1)) {
+        (_, Some(a)) if a == "agent" => Some(&os[2..]),
+        (Some("acola-agent"), _) => Some(&os[1..]),
+        _ => None,
+    };
+    if let Some(a) = agent_args {
+        if a.first().is_some_and(|x| x == "--exec") {
+            return agent_exec(&a[1..]);
+        }
+        return text(a).map_or_else(usage, |a| agent(&a));
+    }
+    let Some(first) = os.get(1) else {
+        return usage();
+    };
+    let rest = || text(&os[2..]);
+    match first.to_str() {
+        Some("--version" | "-V") => match version() {
+            Some(line) => {
+                println!("{line}");
+                ExitCode::SUCCESS
+            }
+            None => {
+                eprintln!("acola: crypto self-test failed (aws-lc-rs)");
+                ExitCode::FAILURE
+            }
+        },
+        Some("bench-link") => rest().map_or_else(usage, |a| bench_link(&a)),
+        Some("--install") => rest().map_or_else(usage, |a| install(&a)),
+        Some("--forget") => rest().map_or_else(usage, |a| forget(&a)),
+        _ => run(&os[1..]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, Instant, agent_candidates, exit_or_kill};
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    #[test]
+    fn exit_or_kill_waits_then_kills() {
+        let mut quick = Command::new("true").spawn().unwrap();
+        exit_or_kill(&mut quick, Duration::from_secs(5), || false);
+        assert!(quick.wait().unwrap().success());
+
+        let mut slow = Command::new("sleep").arg("30").spawn().unwrap();
+        let start = Instant::now();
+        exit_or_kill(&mut slow, Duration::from_millis(100), || false);
+        assert!(!slow.wait().unwrap().success());
+        let took = start.elapsed();
+        assert!(took >= Duration::from_millis(100) && took < Duration::from_secs(5));
+
+        let mut stopped = Command::new("sleep").arg("30").spawn().unwrap();
+        let start = Instant::now();
+        exit_or_kill(&mut stopped, Duration::from_secs(30), || true);
+        assert!(!stopped.wait().unwrap().success());
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn output_dir_lines_one_per_line() {
+        let d = |v: &[&str]| v.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(
+            super::output_dir_lines(&d(&["obj", "a b/c"])).unwrap(),
+            "obj\na b/c\n"
+        );
+        assert_eq!(super::output_dir_lines(&[]).unwrap(), "");
+        assert!(super::output_dir_lines(&d(&["build-\nx"])).is_err());
+    }
+
+    #[test]
+    fn the_agent_is_found_beside_dist_and_target_clients() {
+        let c = agent_candidates(Path::new("/r/dist/macos-x86_64"));
+        assert_eq!(c[0], Path::new("/r/dist/macos-x86_64/acola-linux-x86_64"));
+        assert_eq!(
+            c[1].components().collect::<Vec<_>>(),
+            Path::new("/r/dist/macos-x86_64/../linux-x86_64/acola")
+                .components()
+                .collect::<Vec<_>>()
+        );
+        let t = agent_candidates(Path::new("/r/target/release"));
+        assert!(t[2].ends_with("../../dist/linux-x86_64/acola"));
+    }
+}

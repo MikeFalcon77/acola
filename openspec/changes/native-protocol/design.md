@@ -149,7 +149,7 @@ background and in predicted order (D12).
 
 - A local object's NodeRef is its file id from the platform layer (D22): the inode number on
   macOS and Linux. Two names with one id are a hard link.
-- APFS does not reuse inode numbers [v] (`native/checks/fsevents/macos`, 2026-12-04: 40,000
+- APFS does not reuse inode numbers [v] (`checks/fsevents/macos`, 2026-12-04: 40,000
   files created and deleted, singly and in batches, got 40,000 distinct numbers, and numbering
   continued after a remount). Birth time detects reuse where freed numbers come back (Linux).
 - macOS moves a file's birth time back when its mtime is set earlier than it, so the applier
@@ -208,7 +208,7 @@ background and in predicted order (D12).
   9.9). The local ssh's window, which caps data from the build host, is not measured [?].
 - Small frames and Nagle: ssh and sshd send small frames without Nagle's delay on sessions
   without a tty, so acola runs no `ProxyCommand` of its own and no pty for it [v] (task 1.3,
-  2026-12-04, `native/checks/ssh-nagle` over `ssh -T` from the Intel Mac client's OpenSSH 10.5p1,
+  2026-12-04, `checks/ssh-nagle` over `ssh -T` from the Intel Mac client's OpenSSH 10.5p1,
   medians of 5–7). A 64-byte frame sent 5 ms after another, while the first is unacknowledged,
   arrives 5–6 ms after it in both directions on the 2-CPU host and on the many-core host; idle round
   trips are 105–121 ms and 111–112 ms. Through a `ProxyCommand` relay without TCP_NODELAY the same
@@ -226,8 +226,8 @@ background and in predicted order (D12).
   macro): fields are varints, fixed integers and length-prefixed bytes in a fixed order; data
   bodies are zero-copy slices of the receive buffer; names in DIR entries are slices too, not
   `String`s. The same table generates the codecs, the property tests, the fuzz targets and the
-  message list in `native/docs/protocol.md` (tasks 2.1–2.4).
-- The decoder fuzz target (`native/fuzz`, task 2.2) [v] (2026-12-04, `cargo fuzz run decode`
+  message list in `docs/protocol.md` (tasks 2.1–2.4).
+- The decoder fuzz target (`fuzz`, task 2.2) [v] (2026-12-04, `cargo fuzz run decode`
   for 600 s on the many-core host, nightly Rust, one process): 68.8M inputs, coverage 2,085,
   a corpus of 4,510 inputs, no crash. It ran with `-s none`: `acola-proto` has no `unsafe`, so
   AddressSanitizer would add little, and the host's Zig linker refuses its runtime. Its stable
@@ -328,7 +328,7 @@ background and in predicted order (D12).
 - The fast codec compresses each frame on its own. LZ4's linked 64 KiB history is not used: it
   gains 15–30% of ratio at half the compression speed, and on links slow enough for that to pay
   zstd wins anyway.
-- Task 3.2's benchmark [v] (`native/checks/codecs`, 2026-12-04; C, Rust and JS/TS sources from
+- Task 3.2's benchmark [v] (`checks/codecs`, 2026-12-04; C, Rust and JS/TS sources from
   public packages, 28, 115 and 37 MB, cut into 23 KiB frames, one thread, best of 3) on the
   many-core host:
 
@@ -529,7 +529,7 @@ Remote → local:
   100%, saturated, where 8 event loops on cloned descriptors reach 0.78M/s (N = 16–32).
 - `fuser`'s unmount through `fusermount3` reported EBUSY in 1 of 10 runs on the 2-CPU host although the
   mount was gone: the connection outlived its wait [v]. The agent's cleanup treats that as done.
-- The facts marked [v] in this section are from task 1.2, 2026-12-04: `native/checks/fuse`, a
+- The facts marked [v] in this section are from task 1.2, 2026-12-04: `checks/fuse`, a
   `fuser` 0.19 file system without libfuse that requests these options, on the 2-CPU host and on
   the many-core host, inside the agent script's namespaces (`unshare --user --map-root-user
   --mount --pid`, where `fuser` mounts with mount(2)) and outside them (where it falls back to
@@ -595,7 +595,7 @@ Remote → local:
     mounted with `nobrowse` is not logged at all [v], and changes made then, or on another
     machine, are missing from the history afterwards with the same UUID. Trees on other volumes
     use VALIDATE.
-- Measured [v] (`native/checks/fsevents/macos` on an APFS disk image, 2026-12-04): the history of
+- Measured [v] (`checks/fsevents/macos` on an APFS disk image, 2026-12-04): the history of
   the tree's root with `kFSEventStreamCreateFlagFileEvents` from an event id gives that subtree's
   file-level events and then `HistoryDone`, in 0.1 s for a few events and 1.8 s for 100,000. A
   start id far back costs more: 13–14 s from ids 2 and 1000. Purging needs root, so the reset was
@@ -760,7 +760,7 @@ Scheduling:
 
 ### D14. Implementation
 
-- `native/` is a Cargo workspace:
+- The repository root is a Cargo workspace:
   - `acola-proto`: wire format, no I/O;
   - `acola-link`: lanes, scheduler, pacing, compression;
   - `acola-local`: tree server, platform layer (D22), predictor, applier;
@@ -790,11 +790,11 @@ Scheduling:
 - Namespaces: at first the prototype's agent script launches `acola remote` in place of sshfs;
   later the binary does it itself.
 - Host binaries: static musl for Linux, cross-built on a Mac client in a `rust:1-alpine` container
-  (`native/scripts/build-linux.sh`, Docker Desktop's Linux VM) [v] (task 1.1, 2026-12-04: 2 min 17 s
+  (`scripts/build-linux.sh`, Docker Desktop's Linux VM) [v] (task 1.1, 2026-12-04: 2 min 17 s
   cold, a 581 KB static-pie binary with aws-lc-rs that runs on the 2-CPU host and on
   the many-core host). The 2-CPU host's own Rust (1.75) is too old for the workspace (edition 2024). FreeBSD and macOS
   binaries later (task 11.3). One-off checks are standalone Cargo projects under
-  `native/checks/` (own `[workspace]`), built the same way by `native/checks/build.sh NAME`.
+  `checks/` (own `[workspace]`), built the same way by `checks/build.sh NAME`.
   `acola --install HOST` picks the binary by the host's `uname -sm` and copies it. An agent of
   another release within the support window needs no install (D5).
 
@@ -1056,10 +1056,10 @@ predictor and applier are the same code everywhere:
 - A volume with no FSEvents UUID (mounted `nobrowse`) gets no events, live or history [v]; acola
   runs a tree there without the remote cache, with kernel timeouts of 1 s instead of D10's hour,
   and says so.
-- macOS overflow [v] (`native/checks/fsevents/macos`, 2026-12-04): a live stream whose callback
+- macOS overflow [v] (`checks/fsevents/macos`, 2026-12-04): a live stream whose callback
   sleeps 2 s while 100,000 files are created gets `MustScanSubDirs,UserDropped` on the root;
   history from before the burst then gives every event, without drop flags.
-- `notify` with inotify [v] (`native/checks/fsevents/linux-notify`, `notify` 8.2.2; the 2-CPU host,
+- `notify` with inotify [v] (`checks/fsevents/linux-notify`, `notify` 8.2.2; the 2-CPU host,
   ext4; the many-core host, XFS and tmpfs; 2026-12-04): a recursive watch reports file-level
   create, data modify, rename (From, To and Both) and remove in nested directories, plus `Access`
   events, which the watcher ignores. What is made in a new directory before notify has added its
@@ -1253,17 +1253,17 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
 ### D27. Benchmark corpus and smoke suite
 
 - The smoke suite checks function, the corpus checks performance. The smoke suite
-  (`native/tests/smoke.sh`, task 1.7) is a small Rust workspace plus the prototype's checks; it
+  (`tests/smoke.sh`, task 1.7) is a small Rust workspace plus the prototype's checks; it
   runs in under 2 minutes over a WAN link and after every task that changes behaviour. Corpus runs take
   from tens of minutes to hours, so they run only when the user confirms them (execution plan,
   Rules).
-- `native/tests/smoke.sh sshfs/acola HOST` passed in 55–77 s [v] (2026-12-04, from
+- `tests/smoke.sh sshfs/acola HOST` passed in 55–77 s [v] (2026-12-04, from
   the Intel Mac client to the 2-CPU host, 121 ms RTT): 21 checks pass, the workspace's cold build takes about 20 s and
   Ctrl-C ends the remote build in 0.2–0.5 s. One skip: separate stdout and stderr, since the
   prototype sends the build's stdout to stderr. Each tree's checks run as a group of their own,
   side by side; in sequence the suite takes 160 s. In 12 runs, "build stdout does not corrupt
   SFTP" failed once and did not recur.
-- `native/tests/smoke.sh target/release/acola HOST` with native acola (task 5.7), from the Intel
+- `tests/smoke.sh target/release/acola HOST` with native acola (task 5.7), from the Intel
   Mac client to the many-core host over the internet (about 115 ms RTT), 2026-12-04: 19–22 s in
   the last five runs; every check passes but the three that need `make` or `go`, which the host lacks (C
   build, output-directory build, Go build), and Java is skipped (no `mvn`). With Go 1.27.4 in `~/.acola/env`
@@ -1283,12 +1283,12 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   "have", since the agent waits for every answer before EXIT.
 
 - Projects that take 5 to 10 minutes to build cold on an older Intel Mac client itself, one or more per
-  supported tool, pinned by commit in `native/bench/corpus.toml`, plus acola building itself.
+  supported tool, pinned by commit in `bench/corpus.toml`, plus acola building itself.
   Candidates, timed in task 1.5; one outside 5–10 minutes is replaced by the next candidate:
 
 | Tool | Project (candidates) | Command | Checks and tests (tool-integration T9, T11) |
 |---|---|---|---|
-| Cargo (self-hosted) | acola's own `native/` workspace | `cargo build --release` | clippy |
+| Cargo (self-hosted) | acola's own workspace | `cargo build --release` | clippy |
 | Make, autotools | curl | `./configure --with-openssl && make` | — |
 | Make | git | `make` | — |
 | CMake, C++ | Protocol Buffers | `cmake -B build && cmake --build build` | clang-tidy |
@@ -1303,7 +1303,7 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
 | all | the whole corpus | — | Trivy, Semgrep |
 
 - Lower bound on the builder VM (32 CPUs, 62 GiB, Ubuntu 26.04, toolchains from apt), 2026-12-04
-  [v]: `native/bench/baseline.sh native/bench/corpus.toml DIR` clones each project at its pinned
+  [v]: `bench/baseline.sh bench/corpus.toml DIR` clones each project at its pinned
   commit, warms its download caches, empties its build caches, then times a build of a clean tree with every CPU
   in use. Wall seconds: curl 23.4, git 12.4, Protocol Buffers 56.0, Nushell 183.4, Prometheus
   52.0, Apache Maven 23.4, JUnit 5 59.2, TypeScript 21.7, pydantic-core 104.8 (`python3 -m build
@@ -1313,7 +1313,7 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   with `global.json` allowed a later major and CA1860 lowered from error, since SDK 11's analyzer
   finds 14 cases SDK 10's did not. Missing: Bun (not in apt), and acola itself (the repository is
   not copied to hosts). For comparison, acola's
-  `native/` workspace builds in 96.8 s on the Intel Mac client and 35.9 s through acola on the
+  workspace builds in 96.8 s on the Intel Mac client and 35.9 s through acola on the
   many-core host. [?] Which projects take 5–10 minutes on the Intel Mac client (task 1.5's
   selection), and the sshfs and prototype columns.
 - A second set, timed when their presets come (tool-integration task 2.4): Meson (GLib), Zig
@@ -1334,7 +1334,7 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   acola's own caches (metadata cache, kept content, traces), never the build's. The one
   exception is an incremental build after an edit (tasks 6.7 and 10.3, persistent-mode task 5.2),
   which reuses its own previous build's output by design.
-- How the corpus is built, queued, re-run and recorded: [native/bench/README.md](../../../native/bench/README.md).
+- How the corpus is built, queued, re-run and recorded: [bench/README.md](../../../bench/README.md).
 
 ### D28. Keeping requests in the kernel
 

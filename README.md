@@ -23,18 +23,19 @@ use. Its examples (C, Go, Rust, Java) build on a Linux host. See [sshfs/README.m
 
 ## Status
 
-`native/` is the Rust implementation with its own protocol, under construction toward milestone
+acola is written in Rust with its own protocol, under construction toward milestone
 M1 (native acola over ssh, demand only). The wire format, the link and the local tree server are
 built; the remote file system is in progress. The design, specs and tasks are in
 [openspec/](openspec/), and the order of work is in the
-[execution plan](openspec/reference/project/execution-plan.md).
+[execution plan](openspec/reference/project/execution-plan.md). How to build, install and use it
+is in [docs/usage.md](docs/usage.md).
 
 - **Benchmarks** ([BENCHMARKS.md](BENCHMARKS.md)): clean builds of a corpus of projects on the
   builder, locally, through the prototype and through native acola, from a LAN and a WAN client.
   Over the LAN, builds that keep their outputs on the host take 0–12% longer than local and are
   faster than the prototype on every row; over the WAN, native acola is 1.4 to 14.5 times faster
   than the prototype on the 8 rows run through both.
-- **File-system correctness** ([native/bench/FSX.md](native/bench/FSX.md)): pjdfstest, fsx,
+- **File-system correctness** ([bench/FSX.md](bench/FSX.md)): pjdfstest, fsx,
   fsstress and a write-back scenario through native acola, with the issues found ranked by their
   effect on builds: three open (one not reproduced, no fallocate, no FIFOs or sockets in the tree)
   and those fixed since.
@@ -175,9 +176,14 @@ LAN acola costs little more than a local disk.
 
 | Path | What |
 |---|---|
+| `crates/` | the Cargo workspace's crates: `acola` (the binary), `acola-proto`, `acola-link`, `acola-local`, `acola-remote`, `acola-tools` |
+| `docs/` | [usage](docs/usage.md) (install, use, limits, tests) and the generated [protocol](docs/protocol.md) |
+| `tests/` | the smoke suite |
+| `examples/` | example projects per build tool, also integration tests |
+| `bench/` | the benchmark corpus and scripts; [FSX.md](bench/FSX.md), file-system correctness issues by severity |
+| `checks/`, `fuzz/`, `scripts/` | platform checks, the decoder fuzz target, build scripts |
 | `sshfs/` | the naïve proof of concept ("the prototype"), its examples and smoke tests |
 | `BENCHMARKS.md` | measured build times |
 | `hosts/` | build host and VM setup, toolchain layout |
-| `native/bench/FSX.md` | file-system correctness issues by severity, open and fixed |
 | `openspec/changes/` | the changes in progress: native-protocol, build-environments, tool-integration, persistent-mode, server-mode, cluster-mode, container-hosts, windows-client, project-requirements |
 | `openspec/reference/project/` | the project requirements, the comparison and the execution plan |
