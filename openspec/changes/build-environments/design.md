@@ -115,6 +115,11 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
   others as multiarch packages (`libssl-dev:arm64`).
 - `acola --target aarch64-unknown-linux-gnu -- cargo build` sets the target's variables for one
   build; the tools' own flags (`--target`, `-DCMAKE_TOOLCHAIN_FILE`) work as usual.
+- When a project's configuration (not the command line, which T11 never overrides) pins a
+  target the host cannot run, unless it sets `[test] target = "pinned"`,
+  tool-integration T11 builds its unit tests for the build host's own target, with the host's
+  default toolchain and none of the pinned target's settings from here; T11's table says what it
+  sets per tool. It needs no `targets` entry.
 
 ### E6. The store
 

@@ -33,9 +33,9 @@ source trees work.
 ### T2. The switch: shims on PATH
 
 - `acola shims` installs symlinks to `acola` named `cargo`, `go`, `make`, `gmake`, `cmake`,
-  `ninja`, `mvn`, `gradle`, `npm`, `npx`, `yarn`, `pnpm`, `bun` and `bunx`, and the checkers and scanners of T9,
-  in its shim directory and prints the
-  line that puts it first in PATH. ccache's masquerade directory works the same way.
+  `ninja`, `ctest`, `mvn`, `gradle`, `npm`, `npx`, `yarn`, `pnpm`, `bun`, `bunx`, `pytest`, `tox`,
+  `nox`, `swift` and `gotestsum` (T11), and the checkers and scanners of T9, in its shim
+  directory and prints the line that puts it first in PATH. ccache's masquerade directory works the same way.
 - A shim run with `ACOLA_HOST` set (or `host` in the tree's `.acola.toml` and `ACOLA=1`) runs
   the same command on that host, as `acola $ACOLA_HOST -- <tool> <args>`. Without it, the shim
   runs the next tool of that name on PATH, locally, so leaving the directory on PATH costs nothing.
@@ -55,7 +55,7 @@ every item, and `.acola-scratch` keeps working.
 
 | Preset | Detected by | Scratch (stays on the host) | Comes back | Host caches |
 |---|---|---|---|---|
-| Cargo | `Cargo.toml` | `target/` | executables and libraries directly in `target/<profile>/` and `target/<triple>/<profile>/` | `~/.cargo` |
+| Cargo | `Cargo.toml` | `target/` | executables and libraries directly in `target/<profile>/` and `target/<triple>/<profile>/`, except a host-triple directory from a test override (T11) | `~/.cargo` |
 | Go | `go.mod` | none | what the build writes into the tree | `GOCACHE`, `GOMODCACHE` |
 | Make | `Makefile` | none | what the build writes | — |
 | CMake | `CMakeLists.txt` | the build directory (`build/`, `cmake-build-*`) | executables, libraries, `compile_commands.json` (T5) | — |
@@ -64,7 +64,7 @@ every item, and `.acola-scratch` keeps working.
 | npm, yarn, pnpm | `package.json` | `node_modules/` | everything else the build writes (`dist/`, `build/`) | the tool's cache |
 | Bun | `bun.lock` or `bun.lockb` (before `package.json`'s preset) | `node_modules/` | everything else the build writes, including `bun build --compile` executables | `~/.bun/install/cache` |
 | .NET (C#, F#) | `*.sln`, `*.slnx`, `*.csproj`, `*.fsproj`, `global.json` | `obj/` in each project | `bin/` in each project; `dotnet publish` output | `~/.nuget/packages` |
-| Python (uv, pip, Poetry, Hatch, PDM; maturin, scikit-build-core, setuptools extensions) | `pyproject.toml`, `setup.py` | `.venv/`, `build/`, `.tox/`, `.nox/`; bytecode under scratch through `PYTHONPYCACHEPREFIX` | `dist/` (wheels, sdists) | `~/.cache/uv`, `~/.cache/pip` |
+| Python (uv, pip, Poetry, Hatch, PDM; maturin, scikit-build-core, setuptools extensions) | `pyproject.toml`, `setup.py` | `.venv/`, `build/`, `.tox/`, `.nox/`, `.pytest_cache/`; bytecode under scratch through `PYTHONPYCACHEPREFIX` | `dist/` (wheels, sdists) | `~/.cache/uv`, `~/.cache/pip` |
 | Meson | `meson.build` | the build directory (`build/`, `builddir/`), `subprojects/packagecache/` | executables, libraries, `compile_commands.json` (T5) | — |
 | Zig | `build.zig` | `.zig-cache/` | `zig-out/` | `~/.cache/zig` |
 | SwiftPM | `Package.swift` | `.build/` | products named in `fetch` (default: the executables of `.build/release/` and `.build/debug/`) | `~/.cache/org.swift.swiftpm` |
@@ -165,7 +165,8 @@ setting `scratch_store` per host or tree picks the store:
 
 - The build sees the tree at its mount path on the host, so absolute paths in outputs name that
   path. `compile_commands.json` that comes back has the mount path replaced by the local root, so
-  editors and clangd find the files. No other file is rewritten: rewriting bytes of arbitrary
+  editors and clangd find the files. SARIF reports (T9) and JUnit XML, lcov and Cobertura test
+  reports (T11) get the same rewrite. No other file is rewritten: rewriting bytes of arbitrary
   outputs would change them.
 - On Linux hosts, `same_path = true` mounts the tree at the local machine's path: the agent builds
   a private root of bind mounts of the host's top-level directories, adds the local path's missing
@@ -208,9 +209,12 @@ setting `scratch_store` per host or tree picks the store:
 ### T7. `acola init` and `--explain`
 
 - `acola init` detects presets and writes a commented `.acola.toml` with the host, scratch,
-  fetch and environment entries that apply, each commented out where the default is right.
-- `acola --explain [HOST]` prints, for the build it would run: the tree root and id, presets,
-  scratch and fetch rules, the environment (build-environments), and which shim or command runs.
+  fetch, test (T11) and environment entries that apply, each commented out where the default is
+  right.
+- `acola --explain [HOST] [-- CMD]` prints, for the build it would run: the tree root and id,
+  presets, scratch and fetch rules, the environment (build-environments), and which shim or
+  command runs. When CMD is a test stage (T11), it also prints the target the tests will run for,
+  any override or fallback, and where each report will land.
 
 ### T8. Examples
 
@@ -229,10 +233,10 @@ setting `scratch_store` per host or tree picks the store:
 | `go vet`, golangci-lint, staticcheck | `go` shim; `golangci-lint`, `staticcheck` shims | Go caches, golangci-lint's cache in the host user's home | output, report files |
 | govulncheck | `govulncheck` shim | module cache, vulnerability database | output, `-format sarif` or `json` files |
 | `cargo check`, `cargo clippy`, cargo-audit, cargo-deny | `cargo` shim | `target/` (scratch), advisory database | output |
-| tsc (`--noEmit`), ESLint, `bun test` | `npx`, `npm`, `bunx`, `bun`, `tsc` and `eslint` shims | `node_modules/` (scratch), ESLint's cache in scratch | output, report files |
+| tsc (`--noEmit`), ESLint | `npx`, `npm`, `bunx`, `bun`, `tsc` and `eslint` shims | `node_modules/` (scratch), ESLint's cache in scratch | output, report files |
 | mypy, Ruff, Pylint | `mypy`, `ruff`, `pylint` shims | `.mypy_cache/`, `.ruff_cache/` as scratch | output |
 | `dotnet format --verify-no-changes`, Roslyn analyzers, `dotnet list package --vulnerable` | `dotnet` shim | `obj/` (scratch), NuGet caches | output, SARIF from `-p:ErrorLog=` |
-| pytest, pip-audit, Bandit | `uv` shim (`uv run`), `pytest`, `pip-audit` and `bandit` shims | `.pytest_cache/` as scratch | output, JUnit XML and JSON reports |
+| pip-audit, Bandit | `uv` shim (`uv run`), `pip-audit` and `bandit` shims | — | output, JSON reports |
 | Credo, Dialyzer | `mix` shim | `_build/` with Dialyzer's PLTs (scratch) | output |
 | clang-tidy, cppcheck | `clang-tidy`, `cppcheck` shims | the build directory with the host's `compile_commands.json` | output, fix files |
 | Trivy, Grype, Semgrep, gitleaks, ShellCheck, hadolint | a shim each | vulnerability and rule databases in the host user's cache | output, SARIF and JSON reports |
@@ -256,6 +260,200 @@ setting `scratch_store` per host or tree picks the store:
   Python project, clang-tidy on a CMake project, and Trivy and Semgrep on a whole tree, each with
   the one command that runs it.
 
+### T11. Unit tests on the build host
+
+A test stage is a build that also runs what it built. It moves to the host the way a build does
+(T1, T2): `acola HOST -- cargo test`, or `cargo test` with `ACOLA_HOST` set. The one new question
+is whether the host can run the test binaries. Usually it can, because the host's toolchain
+builds for the host and nobody sets a target.
+
+**The test stage in presets.** Each preset (T3) names the commands that run its tests and the
+reports they write. acola uses the list for three things: report fetching and path rewriting,
+the target check below, and `--explain`. Any other command runs as a build does.
+
+| Preset | Test stage | Reports in scratch that come back |
+|---|---|---|
+| Cargo | `cargo test`, `cargo nextest run`, `cargo llvm-cov` | `target/nextest/*/junit.xml`, `target/llvm-cov/` |
+| Go | `go test`, `gotestsum` | none: `-coverprofile` and gotestsum's `--junitfile` write where the user says, and `-json` goes to stdout |
+| Maven | the `test` phase and every later one (`package`, `integration-test`, `verify`, `install`, `deploy`), unless `-DskipTests` or `-Dmaven.test.skip=true`; `jacoco:report` | `target/surefire-reports/`, `target/failsafe-reports/`, `target/site/jacoco/` in each module |
+| Gradle | the tasks `test`, `check`, `build`, `jacocoTestReport`, `connectedAndroidTest` and `connectedCheck`, unless `-x test` | `build/test-results/`, `build/reports/` in each project |
+| npm, yarn, pnpm, Bun | `npm test`, `npm t`, `npm run test*`, `yarn test`, `yarn run test*`, `pnpm test`, `pnpm run test*`, `bun test`, `bun run test*`, and `vitest` or `jest` through `npx`, `bunx`, `yarn exec` or `pnpm exec` | none: `coverage/` and `junit.xml` are not under `node_modules/` |
+| Python | `pytest`, `python -m pytest` (through `acola HOST --` only: there is no `python` shim), `uv run pytest`, `tox`, `nox` | none: `--junitxml`, `coverage.xml` and `htmlcov/` are in the tree |
+| .NET | `dotnet test` | none: `TestResults/` is outside `obj/` |
+| CMake | `ctest`, `cmake --build <dir> --target test` | `--output-junit` files, relative to the test directory (`--test-dir`, or the working directory) |
+| SwiftPM | `swift test` | none: `--xunit-output` writes where the user says |
+| Make | `make test`, `make check` | none |
+
+- `[test] commands` in `.acola.toml` replaces a preset's list, as every `.acola.toml` entry
+  overrides its preset (T3). For example, it can take `package` out of Maven's list, or add a
+  project's own `make unit`.
+- A preset's report paths are those in the table, plus reports in the tree and the files named
+  by report flags (as `--flag=value` or `--flag value`). Each has a format, which decides the
+  rewrite below:
+  - JUnit XML: `TEST-*.xml` under `surefire-reports/`, `failsafe-reports/` and
+    `build/test-results/`; nextest's `junit.xml`; `junit*.xml` at any depth; and the files named
+    by pytest's `--junitxml` or `--junit-xml`, gotestsum's `--junitfile`, SwiftPM's
+    `--xunit-output` and CTest's `--output-junit`.
+  - lcov: `lcov.info` at any depth, and cargo-llvm-cov's `--output-path` with `--lcov`.
+  - Cobertura: `coverage.xml`, `cobertura-coverage.xml` and `*.cobertura.xml` at any depth,
+    pytest's `--cov-report=xml:`, and cargo-llvm-cov's `--output-path` with `--cobertura`.
+  - Anything else at a report path (HTML, JaCoCo XML, text, JSON) comes back unrewritten.
+
+  `[test] reports` adds globs relative to the tree root, as `{ path, format }`. Report paths
+  under a scratch path come back like fetched files (T4), and the rest come back as any output
+  does.
+- Build-only forms (`cargo test --no-run`, `go test -c`) keep any pinned target, with neither
+  override nor fallback, since they run nothing.
+- The output and the exit code pass through as they do for builds (native-protocol D21). Fetch
+  rules, and so the reports, run whatever the exit code, since reports matter most when tests
+  fail. acola still exits with the command's code. Snapshot files the tool writes in the tree
+  (insta's `.snap.new`, Jest's `__snapshots__/`) come back as any output does.
+- Paths in reports name the mount path, as in T5, and are already local with `same_path`. Without
+  it, acola rewrites the mount prefix to the local root in report files of the three formats
+  above, and only in those; it sniffs no content. The rewrite happens on the client after the
+  build. A report in scratch keeps the mount path in the host's copy; a report in the tree has
+  only the local copy, which then names the local root. A report then compares equal to one from
+  the same command run directly on the host, apart from that prefix. Paths in the test output itself are not rewritten (T5).
+- Go's cover profiles name packages, not paths. coverage.py's `.coverage` is a database that
+  acola does not rewrite; its `relative_files = true` setting covers it, and `--explain` says so.
+
+**The target the tests run for.**
+
+- Default: acola sets nothing, so the host's toolchain builds for the host's own arch and OS,
+  and those binaries run there. `--explain` prints that target.
+- Any pinned target gets a check before the test stage starts. The preset resolves the target as
+  its tool would, in the build's environment on the host:
+  - Cargo: `--target` or `--config` on the command line, then `CARGO_BUILD_TARGET`, then
+    `build.target` in the config files from the working directory up and in `$CARGO_HOME`.
+    `build.target` may be a list.
+  - Go: `go env GOOS GOARCH`, which reads the variables and the `go env -w` file. A build script
+    that sets them itself is not seen, and its settings win.
+  - .NET: the evaluated `RuntimeIdentifier` of each test project
+    (`dotnet msbuild -getProperty:RuntimeIdentifier`), which takes `Directory.Build.props` into
+    account. A framework-dependent test assembly may still run with another OS's runtime
+    identifier, since `dotnet` starts it [?] task 3.4. So only a self-contained project, or one
+    with native assets, counts as pinned.
+  - CMake: `CMAKE_CROSSCOMPILING`, `CMAKE_SYSTEM_NAME` and `CMAKE_SYSTEM_PROCESSOR` as the
+    build directory's `CMakeFiles/<version>/CMakeSystem.cmake` records them. A toolchain file that
+    does not cross-compile, such as vcpkg's without a chainloaded one, is not a pin.
+  - Maven, Gradle, Python, Bun, npm: none at test time. The JVM, the interpreter or Bun is the
+    target, and native parts in scratch are built on the host. Package managers that pin an OS or
+    CPU (npm's `os` and `cpu`, `supportedArchitectures` in yarn and pnpm) act at install time,
+    which is a build.
+- The host can run a target if one of these holds:
+  - it is the host's own;
+  - it has the same OS, an arch the host runs natively (i686 on x86-64), and either the target's
+    loader and libraries on the host or static linking (Rust's musl targets, Go with cgo off);
+  - it has a runner the project configured: Cargo's `target.<triple>.runner`, CMake's
+    `CMAKE_CROSSCOMPILING_EMULATOR`, Go's `-exec` flag or a `go_<GOOS>_<GOARCH>_exec` on PATH;
+  - it has the same OS and a qemu-user handler in `binfmt_misc` for its arch, which the
+    administrator registered, with the target's loader and libraries on the host [?] task 5.3.
+
+  A CPU level pinned above the host's (`GOAMD64=v4`, `-C target-cpu`) is not checked. The tests
+  then fail with an illegal instruction, as they would directly on the host.
+- A pinned target the host can run is kept. For one it cannot run, `[test] target` decides:
+  - `build-host` (default): acola builds the tests for the host's target and prints one line to
+    stderr. The line names the pinned target, the target the tests ran for, and that tests only
+    for the pinned OS or arch did not run. A list in `build.target` with any entry the host
+    cannot run is narrowed to the host's triple alone, since `CARGO_BUILD_TARGET` holds one.
+  - `pinned`: acola keeps the target and treats the tests as tests that cannot run remotely
+    (below).
+
+  `[test] target` has nothing to do with build-environments' `targets` (E5).
+- What `build-host` sets per tool. It changes only the target selection: the host's default
+  toolchain and linker stay, and the target's own settings from E5 (linker, `CC`) are not used.
+  It edits no project file:
+
+  | Tool | Override |
+  |---|---|
+  | Cargo | `CARGO_BUILD_TARGET=<host triple>`, which beats `build.target` in config files [v] below; outputs go to `target/<host triple>/`, which the Cargo fetch rules leave out for that run (T3), since they do not run on the client |
+  | Go | `GOOS` and `GOARCH` set to `go env GOHOSTOS GOHOSTARCH`, which beats the `go env -w` file. `GOARM`, `GOAMD64`, `CC` and `CGO_ENABLED` are unset in the variables; values from the `go env -w` file stay, and the override line names them |
+  | .NET | `-p:RuntimeIdentifier=<host rid>` added to `dotnet test`: a global property, which beats one set in a project file, while a variable does not. Whether it works on a solution as well as on a project is [?] task 3.4 |
+  | CMake | the one exception to "variables only": acola configures a second build directory in scratch with the original cache entries minus `CMAKE_TOOLCHAIN_FILE`, `CMAKE_SYSTEM_NAME`, `CMAKE_SYSTEM_PROCESSOR`, `CMAKE_SYSTEM_VERSION`, `CMAKE_CROSSCOMPILING_EMULATOR`, `CMAKE_FIND_ROOT_PATH*` and the compiler and sysroot entries, builds there, and runs `ctest --test-dir` there, even for a plain `ctest`; the override line says so. Reports come from that directory and land where they would from the original build directory. With vcpkg, its toolchain file stays, the chainloaded one goes, and `VCPKG_TARGET_TRIPLET` becomes the host's triplet |
+
+- A target on the command line is explicit and never overridden: acola's `--target` (E5);
+  Cargo's `--target`, `--config build.target` and `env CARGO_BUILD_TARGET=... cargo test`;
+  `env GOOS=... go test`; `dotnet test` with `-r`, `--runtime`, `--arch`, `--os` or
+  `-p:RuntimeIdentifier=`; and CMake's `--toolchain` or `-DCMAKE_TOOLCHAIN_FILE` in a configure
+  that acola ran, which it records per build directory. Without such a record, a toolchain in
+  the cache is not explicit, and the `CMakeSystem.cmake` rule above decides whether it pins a
+  target. With a target the host cannot run, the tests count as tests that
+  cannot run remotely.
+- Rejected:
+  - Overriding silently. The host's target can skip tests for the client's OS, such as
+    `#[cfg(target_os = "macos")]` and files built only for darwin, so acola always says when it
+    overrides.
+  - Setting up an emulator. acola does not install Wine, Darling or qemu-user, or register
+    `binfmt_misc` handlers (no root). A runner or handler that is already configured is used
+    (above).
+
+**When tests cannot run remotely.** Some tests need the client: a local device (USB, serial, a
+GPU, audio), the client's OS (macOS frameworks and Keychain, the Windows registry, Xcode and its
+simulators), a GUI session, or a service listening on the client's loopback.
+
+- Declared: `[test] remote = false` in `.acola.toml`, with `[test] reason = "..."`.
+- Detected: some presets know tests that the host cannot run:
+  - `swift test` with a test target that links an Apple framework
+    (`linkerSettings: .linkedFramework(...)`) without a platform condition, on a host that is
+    not macOS;
+  - `dotnet test` with a test project for `net*-windows`, Windows Forms or WPF, on a host that is
+    not Windows;
+  - Gradle's `connectedAndroidTest` and `connectedCheck`, which need a device.
+
+  A pinned target under `target = "pinned"`, and an explicit `--target` the host cannot run, count
+  here too.
+- Then `[test] fallback` decides for the whole command. Even in a solution where only one project
+  is client-only, acola does not split the command, and for Maven or Gradle that includes the
+  build in it. Before it acts, acola prints one line to stderr naming the reason and what it
+  does:
+  - `local` (default): the same command runs on the client with the local tool, as a shim
+    without `ACOLA_HOST` would (T2), and its exit code is acola's. If the client has no such
+    tool, acola names it and exits 127. `ctest` and `cmake --build <dir> --target test` only run
+    what a build directory holds, and that directory is scratch on the host. So `local` runs
+    them only if the client has that build directory configured; otherwise acola acts as `fail`
+    and says why, since CTest without tests would exit 0.
+  - `skip`: nothing runs, and acola exits 0.
+  - `fail`: nothing runs, and acola exits 78, apart from its code for a lost connection (255).
+
+  A CI that must not pass without its tests sets `local` or `fail`.
+- A service the tests need can run on the host instead, through Testcontainers against the
+  host's Docker or Podman, or as a build environment's package. acola does not forward the
+  client's ports for tests.
+
+**Prototype through `sshfs/acola`** (task 1.4). The client was an older Intel Mac and the build
+host the development host, a Linux VM (Ubuntu 26.04, x86-64, 16 vCPUs, kernel 7.0), with
+toolchains in the user's home (Rust 1.100.1, Go 1.27.4), on 2026-12-05. Nothing was set up for
+tests beyond what builds need.
+
+- [v] `cargo test --workspace` in `native/`, with `target` in `.acola-scratch`: 11 test binaries,
+  153 passed, 0 failed, exit code 0, the same as the same command run directly on the host from
+  an unpacked copy of the tree. Times are rough, since the development host is not for timed
+  runs. It took 148 s cold (crates downloaded and the workspace built in scratch) against 117 s
+  directly on the host. Warm, with nothing to compile, it took 140 s
+  against 98 s, so the prototype added about 30–40 s (31 s cold, 42 s warm). One suite alone
+  takes about 103 s in both, waiting on its own timers. Where the added time goes (Cargo's
+  freshness checks, the tests' reads over sshfs) is not measured.
+- [v] `go test -count=1 -v -coverprofile=cover.out ./...` in a module of two packages (one test
+  reads `testdata/`, one writes to `t.TempDir()`): 5 tests passed, exit code 0, and `cover.out`
+  was in the local tree afterwards, with module paths only. Run directly on the host, the same
+  command gave the same results and a byte-identical `cover.out`. The tests reported
+  `GOOS=linux GOARCH=amd64`, the host's own target, with nothing set.
+- [v] With one test changed to fail, `go test ./...` through acola printed the failure and
+  `FAIL`, and acola exited 1, as `go test` does.
+- [v] A crate whose `.cargo/config.toml` sets `build.target = "aarch64-apple-darwin"`, through
+  acola: `cargo test` fails to compile (E0463: no `std` for that target) and acola exits 101.
+  `acola HOST -- env CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu cargo test` builds into
+  `target/x86_64-unknown-linux-gnu/` and passes, with exit code 0.
+- [v] Directly on the host, the same pinned crate gave the same results, and
+  `cargo test --target x86_64-unknown-linux-gnu` matched the variable. So the variable beats the
+  config file. No qemu-user handler was registered in `binfmt_misc`.
+- Breaks and gaps:
+  - The prototype sends the build's stdout to stderr (native-protocol D21), so a test runner's
+    stdout, such as `go test -json`, does not reach acola's stdout there. The native version
+    keeps the streams apart.
+  - Without `.acola-scratch`, `target/` would be written back to the client over the link. A
+    test stage needs the Cargo preset's scratch as much as a build does.
+
 ## Risks / Trade-offs
 
 - [A preset guesses wrong (an artifact kept on the host, or a huge directory sent back)] →
@@ -269,8 +467,8 @@ setting `scratch_store` per host or tree picks the store:
 
 ## Migration Plan
 
-- After native-protocol's M1: presets, shims, scratch, fetch, checks and scans, `init`,
-  `--explain`, examples (groups 1–3).
+- After native-protocol's M1: presets, shims, scratch, fetch, checks and scans, unit tests,
+  `init`, `--explain`, examples (groups 1–3). Task 1.4 needs only the prototype.
 - After M4 and build-environments' image provider: large trees (group 4).
 
 ## Open Questions
