@@ -750,14 +750,16 @@ Scheduling:
   place when the last byte is there: with `RENAME_NOREPLACE` (`RENAME_EXCL` on macOS) for a new
   name, over the old file when the build rewrote one. Its other names are linked then; a name the
   build renamed over a file here replaces that file (linked to a temporary name, renamed over it).
-  An unlink or a rename over the file before then drops it, and later WDATA for it is ignored.
-  APPLIED's sequence is the last operation applied with no earlier file still waiting for content.
-  Listings and lookups leave the temporary files out. An upload that fails, and a file still
-  waiting at the end, fail with the CLOSE_WRITE (or the CREATE) that made them wait. A rewritten
-  file with one name is a new object. One with other hard links on disk, names the journal may
-  never have seen, is written in place once all its content is there, so every name gets it;
-  read-only, it is made writable for the write. A local error part way through leaves it partial.
-  It goes when its last name does.
+  An unlink or a rename over the file before then drops it, and later WDATA for it is ignored. A
+  directory given a mode without the owner's read, write or search permission (MKDIR or SETATTR)
+  keeps all three until the applier finishes, then gets its mode, deepest directory first;
+  temporary files are removed before that. APPLIED's sequence is the last operation applied with no
+  earlier file still waiting for content. Listings and lookups leave the temporary files out. An
+  upload that fails, and a file still waiting at the end, fail with the CLOSE_WRITE (or the CREATE)
+  that made them wait. A rewritten file with one name is a new object. One with other hard links on
+  disk, names the journal may never have seen, is written in place once all its content is there,
+  so every name gets it; read-only, it is made writable for the write. A local error part way
+  through leaves it partial. It goes when its last name does.
   - [v] Fixed 2026-12-05: a rewrite of a hard-linked file took one name of the object, the one
     last linked, and renamed the content over it alone, so the name written kept the old content
     and removing the other name lost the new one, with exit 0. Pre-existing links were split.
@@ -779,6 +781,12 @@ Scheduling:
     kept its old content; then `rm c` left the old c, as only the first name was known to hold
     a file on disk. The applier now keeps every such name. Test: `ln a b; mv b c` over c, also
     after `rm a`, and `ln a b; mv b c; rm c` (`acola-local` tests).
+  - [v] Fixed 2026-12-06: a directory's mode applied at once, so `mkdir d; echo > d/f;
+    chmod 555 d`, with f's content arriving after the chmod, failed with EACCES creating the
+    upload in d (exit 70), and so did every file of a `mkdir -m 555` directory. Test: both, in a
+    new directory and one here, a directory without search permission above a read-only one, a
+    0000 directory with a file, a held mode replaced by a later one, and an applier that panics
+    (`acola-local` tests).
   - [v] Fixed 2026-12-05: on macOS, `fchmodat` with setgid fails with EPERM where the file's
     group is not one of the user's, while `fchmod` drops the bit; both now drop it, as Linux does.
     Test: with `--keep-setid`, a new file's 2755 and an existing file's 6555 give 0755 and 4555

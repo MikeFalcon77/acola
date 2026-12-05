@@ -1292,6 +1292,128 @@ fn rename(seq: u64, parent: NodeRef, name: &str, new_parent: NodeRef, new_name: 
     }
 }
 
+fn mkdir(seq: u64, parent: NodeRef, name: &str, obj: u64, mode: u32) -> Op {
+    Op {
+        seq,
+        kind: OpKind::Mkdir {
+            parent,
+            name: name.into(),
+            object: NodeRef(R | obj),
+            mode,
+        },
+    }
+}
+
+fn set_mode(p: &Path, mode: u32) {
+    fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+fn mode_of(p: &Path) -> u32 {
+    fs::metadata(p).unwrap().permissions().mode() & 0o7777
+}
+
+/// `mkdir d; echo > d/f; chmod 555 d`, and the same in a directory here, with the files'
+/// content arriving after the chmod: the files are placed, and the directories get their
+/// modes at the end.
+#[test]
+fn a_directory_made_read_only_gets_its_files_first() {
+    let t = TempDir::new();
+    let p = t.path();
+    fs::create_dir(p.join("e")).unwrap();
+    write(&p.join("e/g"), "old");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let e = node(&tree, root, "e");
+    let g = node(&tree, e, "g");
+    let (d, f) = (NodeRef(R | 1), NodeRef(R | 2));
+    a.journal(mkdir(1, root, "d", 1, 0o755));
+    a.journal(create(2, d, "f", 2));
+    a.journal(close(3, f, 1, 3));
+    a.journal(chmod(4, d, 0o555));
+    a.journal(close(5, g, 2, 3));
+    a.journal(chmod(6, e, 0o500));
+    a.data(1, 0, b"one");
+    a.data(2, 0, b"two");
+    assert_eq!(a.report().seq, 6);
+    assert!(a.finish().is_empty(), "{:?}", a.failures());
+    assert_eq!(
+        (mode_of(&p.join("d")), mode_of(&p.join("e"))),
+        (0o555, 0o500)
+    );
+    set_mode(&p.join("d"), 0o755);
+    set_mode(&p.join("e"), 0o755);
+    assert_eq!(fs::read(p.join("d/f")).unwrap(), b"one");
+    assert_eq!(fs::read(p.join("e/g")).unwrap(), b"two");
+    assert_eq!(names(&p.join("d")), ["f"]);
+    assert_eq!(names(&p.join("e")), ["g"]);
+}
+
+/// A directory made without the owner's write permission (`mkdir -m 555`), without search
+/// permission, or with none, gets its files; nested ones get their modes deepest first. One
+/// removed before the end has no mode to set, and a later mode with all the owner's bits
+/// replaces a held one.
+#[test]
+fn a_read_only_new_directory_gets_its_files() {
+    let t = TempDir::new();
+    let p = t.path();
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let (d, s) = (NodeRef(R | 1), NodeRef(R | 2));
+    a.journal(mkdir(1, root, "d", 1, 0o600));
+    a.journal(mkdir(2, d, "s", 2, 0o555));
+    a.journal(create(3, s, "f", 3));
+    a.journal(close(4, NodeRef(R | 3), 1, 3));
+    a.journal(mkdir(5, root, "gone", 4, 0o555));
+    a.journal(Op {
+        seq: 6,
+        kind: OpKind::Rmdir {
+            parent: root,
+            name: b"gone".to_vec(),
+        },
+    });
+    a.journal(mkdir(7, root, "none", 5, 0o000));
+    a.journal(create(8, NodeRef(R | 5), "f", 6));
+    a.journal(close(9, NodeRef(R | 6), 2, 3));
+    a.journal(mkdir(10, root, "later", 7, 0o555));
+    a.journal(chmod(11, NodeRef(R | 7), 0o751));
+    a.data(1, 0, b"abc");
+    a.data(2, 0, b"xyz");
+    assert!(a.finish().is_empty(), "{:?}", a.failures());
+    assert_eq!(mode_of(&p.join("later")), 0o751);
+    assert_eq!(mode_of(&p.join("none")), 0o000);
+    set_mode(&p.join("none"), 0o700);
+    assert_eq!(fs::read(p.join("none/f")).unwrap(), b"xyz");
+    assert_eq!(mode_of(&p.join("d")), 0o600);
+    set_mode(&p.join("d"), 0o700);
+    assert_eq!(mode_of(&p.join("d/s")), 0o555);
+    set_mode(&p.join("d/s"), 0o755);
+    assert_eq!(fs::read(p.join("d/s/f")).unwrap(), b"abc");
+    assert_eq!(names(p), ["d", "later", "none"]);
+}
+
+/// An applier that panics, as the session's thread may, still gives held directories their
+/// modes when it is dropped.
+#[test]
+fn a_panicking_applier_still_sets_held_modes() {
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("f"), "abc");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let f = node(&tree, root, "f");
+    a.journal(mkdir(1, root, "d", 1, 0o555));
+    assert_eq!(mode_of(&p.join("d")), 0o755);
+    a.on_hash = Some(Box::new(|| panic!("hashing")));
+    let mut op = close(2, f, 1, 3);
+    if let OpKind::CloseWrite { hash, .. } = &mut op.kind {
+        *hash = Some(*blake3::hash(b"abc").as_bytes());
+    }
+    // Dropped while the panic unwinds, as on the session's thread.
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || a.journal(op)));
+    assert!(r.is_err());
+    assert_eq!(mode_of(&p.join("d")), 0o555);
+}
+
 /// `ln a b; mv b c` over a file c here: c gets the content, as a link of a. Also when the
 /// first name goes before the content arrives, so c is the one the content is renamed to.
 #[test]

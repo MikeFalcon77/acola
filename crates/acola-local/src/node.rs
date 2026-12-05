@@ -91,6 +91,11 @@ impl Tree {
         NodeRef(self.root_stat.ino)
     }
 
+    /// Whether a thread panicked holding the node table's lock: every other method would panic.
+    pub fn poisoned(&self) -> bool {
+        self.nodes.is_poisoned()
+    }
+
     pub fn root_fd(&self) -> BorrowedFd<'_> {
         self.root.as_fd()
     }
