@@ -136,6 +136,7 @@ const ENOENT: u32 = 2;
 const EINVAL: u32 = 22;
 const EISDIR: u32 = 21;
 const ESTALE: u32 = 116;
+const EAGAIN: u32 = 11;
 
 fn write(p: &Path, s: &str) {
     fs::write(p, s).unwrap();
@@ -703,6 +704,189 @@ fn lookups_attributes_and_reads() {
         },
     );
     assert_eq!(errno_of(&frames), Some(EISDIR));
+}
+
+/// A transport that records frames and runs `then` with the number sent so far after each send,
+/// and records how many had been sent at each wait for room; `full` fails the waits.
+struct Watched {
+    rec: Recorder,
+    then: Box<dyn Fn(usize) + Send + Sync>,
+    waits: Mutex<Vec<usize>>,
+    full: bool,
+}
+
+impl Watched {
+    fn new(then: impl Fn(usize) + Send + Sync + 'static) -> Watched {
+        Watched {
+            rec: Recorder::default(),
+            then: Box::new(then),
+            waits: Mutex::default(),
+            full: false,
+        }
+    }
+
+    fn serve(&self, tree: &Tree, r: Request) -> std::io::Result<Vec<Vec<u8>>> {
+        serve(tree, self, &r)?;
+        Ok(self.rec.take())
+    }
+}
+
+impl Transport for Watched {
+    fn send(&self, msg: &LocalMsg<'_>) -> std::io::Result<()> {
+        self.rec.send(msg)?;
+        (self.then)(self.rec.0.lock().unwrap().len());
+        Ok(())
+    }
+
+    fn wait_room(&self) -> std::io::Result<()> {
+        self.waits
+            .lock()
+            .unwrap()
+            .push(self.rec.0.lock().unwrap().len());
+        match self.full {
+            true => Err(std::io::Error::other("ending")),
+            false => Ok(()),
+        }
+    }
+}
+
+/// DATA pieces as (offset, version, eof, bytes); panics at another message.
+fn pieces(frames: &[Vec<u8>]) -> Vec<(u64, u64, bool, Vec<u8>)> {
+    frames
+        .iter()
+        .map(|f| match decode(f) {
+            LocalMsg::Data(d) => (d.offset, d.version, d.eof, d.bytes.to_vec()),
+            m => panic!("READ answered {m:?}"),
+        })
+        .collect()
+}
+
+/// The bytes of DATA pieces, in order.
+fn joined(pieces: &[(u64, u64, bool, Vec<u8>)]) -> Vec<u8> {
+    pieces.iter().flat_map(|p| p.3.iter().copied()).collect()
+}
+
+fn whole(req: u64, node: NodeRef) -> Request {
+    Request::Read {
+        req,
+        node,
+        offset: 0,
+        length: 0,
+        whole: true,
+    }
+}
+
+#[test]
+fn a_large_whole_read_waits_for_room_after_the_first_pieces() {
+    let t = TempDir::new();
+    let data: Vec<u8> = (0..CHUNK * 6 + 10).map(|i| (i % 253) as u8).collect();
+    fs::write(t.path().join("big"), &data).unwrap();
+    fs::write(t.path().join("mib"), &data[..CHUNK * 4]).unwrap();
+    let tree = Tree::open(t.path()).unwrap();
+    let (big, mib) = (
+        node(&tree, tree.root(), "big"),
+        node(&tree, tree.root(), "mib"),
+    );
+
+    let w = Watched::new(|_| {});
+    let got = pieces(&w.serve(&tree, whole(1, big)).unwrap());
+    assert_eq!(got.len(), 7);
+    assert_eq!(joined(&got), data);
+    assert_eq!(*w.waits.lock().unwrap(), [4, 5, 6], "before pieces 5 to 7");
+
+    // 1 MiB, and a range of any length, never wait.
+    let w = Watched::new(|_| {});
+    assert_eq!(pieces(&w.serve(&tree, whole(2, mib)).unwrap()).len(), 4);
+    let range = Request::Read {
+        req: 3,
+        node: big,
+        offset: 0,
+        length: data.len() as u64,
+        whole: false,
+    };
+    assert_eq!(pieces(&w.serve(&tree, range).unwrap()).len(), 7);
+    assert!(w.waits.lock().unwrap().is_empty());
+
+    // A session that ends while the read waits: no more pieces and no reply.
+    let mut w = Watched::new(|_| {});
+    w.full = true;
+    assert!(w.serve(&tree, whole(4, big)).is_err());
+    assert_eq!(w.rec.take().len(), 4);
+}
+
+#[test]
+fn a_file_changing_during_a_whole_read_is_sent_again_at_its_new_version() {
+    let t = TempDir::new();
+    let path = t.path().join("f");
+    let old: Vec<u8> = vec![1; CHUNK * 3];
+    let new: Vec<u8> = vec![2; CHUNK * 2 + 5];
+    fs::write(&path, &old).unwrap();
+    let tree = Tree::open(t.path()).unwrap();
+    let f = node(&tree, tree.root(), "f");
+    // ctime may have a coarse granularity: a rewrite must change it.
+    let rewrite = |p: PathBuf, bytes: Vec<u8>| {
+        move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            fs::write(&p, &bytes).unwrap();
+        }
+    };
+
+    // Changed after the first piece: sent again from offset 0, the old piece first.
+    let change = rewrite(path.clone(), new.clone());
+    let w = Watched::new(move |sent| {
+        if sent == 1 {
+            change();
+        }
+    });
+    let got = pieces(&w.serve(&tree, whole(1, f)).unwrap());
+    let offsets: Vec<(u64, bool)> = got.iter().map(|p| (p.0, p.2)).collect();
+    let c = CHUNK as u64;
+    assert_eq!(offsets, [(0, false), (0, false), (c, false), (2 * c, true)]);
+    assert_ne!(got[0].1, got[1].1, "the old version, then the new");
+    assert!(got[1..].iter().all(|p| p.1 == got[1].1));
+    assert_eq!(got[0].3, old[..CHUNK]);
+    assert_eq!(joined(&got[1..]), new);
+
+    // Changed after every piece: it gives up with EAGAIN after three restarts.
+    fs::write(&path, &old).unwrap();
+    let change = rewrite(path.clone(), old.clone());
+    let w = Watched::new(move |_| change());
+    let frames = w.serve(&tree, whole(2, f)).unwrap();
+    let (data, err) = frames.split_at(frames.len() - 1);
+    assert!(pieces(data).iter().all(|p| p.0 == 0), "each from offset 0");
+    assert_eq!(data.len(), 4);
+    assert_eq!(errno_of(err), Some(EAGAIN));
+
+    // A range goes on at the new version; cut below where it is, it ends with an empty piece.
+    fs::write(&path, &old).unwrap();
+    let change = rewrite(path.clone(), vec![3; 10]);
+    let w = Watched::new(move |sent| {
+        if sent == 1 {
+            change();
+        }
+    });
+    let range = Request::Read {
+        req: 3,
+        node: f,
+        offset: 0,
+        length: 3 * c,
+        whole: false,
+    };
+    let got = pieces(&w.serve(&tree, range).unwrap());
+    assert_eq!(got.len(), 2);
+    assert_eq!((got[0].0, got[0].2, got[0].3.len()), (0, false, CHUNK));
+    assert_eq!((got[1].0, got[1].2, got[1].3.len()), (10, true, 0));
+    assert_ne!(got[0].1, got[1].1);
+}
+
+#[test]
+fn a_whole_read_restarts_only_at_a_new_version() {
+    use crate::serve::{Whole, whole_next};
+    assert_eq!(whole_next((5, 100), (5, 100)), Whole::Send);
+    assert_eq!(whole_next((5, 100), (6, 100)), Whole::Restart);
+    assert_eq!(whole_next((5, 100), (6, 300)), Whole::Restart);
+    // Appended within one tick of the ctime: a restart the remote could not tell apart.
+    assert_eq!(whole_next((5, 100), (5, 300)), Whole::Fail);
 }
 
 #[test]

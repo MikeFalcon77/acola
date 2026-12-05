@@ -25,10 +25,19 @@ pub const PAGE: usize = 4096;
 pub const CHUNK: usize = acola_proto::CHUNK as usize;
 /// Reads or listings retried while the object changes under them.
 const ATTEMPTS: usize = 3;
+/// DATA pieces a whole READ sends before it waits for room on the link: copies of up to 1 MiB
+/// never wait.
+const FREE_PIECES: usize = 4;
 
 /// Where replies go: the link, or a fake in tests.
 pub trait Transport: Send + Sync {
     fn send(&self, msg: &LocalMsg<'_>) -> io::Result<()>;
+
+    /// Waits until the link has room for more DATA, so a large file is not read faster than it
+    /// leaves. An error ends the read without a reply: the session is ending.
+    fn wait_room(&self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// A request from the remote, owned so it can wait in the pool's queue. READ's version is not
@@ -344,7 +353,15 @@ fn get_attr(tree: &Tree, out: &dyn Transport, req: u64, node: NodeRef) -> Result
 }
 
 /// Sends the file's bytes in `[offset, offset + length)`, or all of them with `whole`, as DATA
-/// frames of at most [`CHUNK`] bytes, at the version they were read at.
+/// pieces of at most [`CHUNK`] bytes, each read and sent in turn at the version it was read at.
+/// A range past the end gets one empty piece with eof.
+///
+/// A whole READ is one version of the file: when the file gets a new version after its first
+/// piece, it starts again from offset 0 at the new version, at most [`ATTEMPTS`] times, then
+/// fails with EAGAIN; the remote keeps the pieces from the last offset 0 (D13). A new size at
+/// the same version fails at once ([`Whole::Fail`]). After [`FREE_PIECES`] pieces it waits for
+/// room on the link. A range is as long as the remote's readahead and never waits: a worker it
+/// held would keep LOOKUP and GETATTR waiting behind it.
 fn read(
     tree: &Tree,
     out: &dyn Transport,
@@ -365,42 +382,84 @@ fn read(
     }
     let file = platform::open_read_at(l.dir.as_fd(), &l.name)?;
     let mut buf = Vec::new();
-    let (st, start) = consistent(file.as_fd(), |st| {
-        // The same object as located: the name was not replaced in between.
-        if (st.ino, st.birth) != (l.stat.ino, l.stat.birth) {
-            return Err(err(libc::ESTALE));
+    let mut at = if whole { 0 } else { offset };
+    // A whole read's version and size, from its first piece.
+    let mut first = None;
+    let (mut sent, mut restarts) = (0, 0);
+    loop {
+        if whole && sent >= FREE_PIECES {
+            out.wait_room().map_err(Fail::Link)?;
         }
-        let start = if whole { 0 } else { offset.min(st.size) };
-        let end = if whole {
-            st.size
-        } else {
-            offset.saturating_add(length).min(st.size)
-        };
-        buf.resize((end - start) as usize, 0);
-        file.read_exact_at(&mut buf, start)?;
-        Ok(start)
-    })?;
-    let mut at = start;
-    let pieces: Box<dyn Iterator<Item = &[u8]>> = if buf.is_empty() {
-        Box::new(std::iter::once(&[][..]))
-    } else {
-        Box::new(buf.chunks(CHUNK))
-    };
-    for piece in pieces {
-        let next = at + piece.len() as u64;
+        let (st, (from, end, limit)) = consistent(file.as_fd(), |st| {
+            // The same object as located: the name was not replaced in between.
+            if (st.ino, st.birth) != (l.stat.ino, l.stat.birth) {
+                return Err(err(libc::ESTALE));
+            }
+            let limit = if whole {
+                st.size
+            } else {
+                offset.saturating_add(length).min(st.size)
+            };
+            // A range whose file shrank below `at` ends with an empty piece at the new end.
+            let from = at.min(limit);
+            let end = from.saturating_add(CHUNK as u64).min(limit);
+            buf.resize((end - from) as usize, 0);
+            file.read_exact_at(&mut buf, from)?;
+            Ok((from, end, limit))
+        })?;
+        let read_at = (st.version(), st.size);
+        if whole && let Some(f) = first {
+            match whole_next(f, read_at) {
+                Whole::Send => {}
+                Whole::Restart => {
+                    restarts += 1;
+                    if restarts > ATTEMPTS {
+                        return Err(err(libc::EAGAIN).into());
+                    }
+                    (at, first) = (0, None);
+                    continue;
+                }
+                Whole::Fail => return Err(err(libc::EAGAIN).into()),
+            }
+        }
+        first = Some(read_at);
         let msg = Data {
             req: Some(req),
             node,
             version: st.version(),
-            offset: at,
-            eof: next == st.size,
+            offset: from,
+            eof: end == st.size,
             raw: false,
-            bytes: piece,
+            bytes: &buf,
         };
         send(out, LocalMsg::Data(msg))?;
-        at = next;
+        sent += 1;
+        if end == limit {
+            return Ok(());
+        }
+        at = end;
     }
-    Ok(())
+}
+
+/// What a whole READ does with a piece read at `now`, after its first piece at `first`: both
+/// are (version, size).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Whole {
+    Send,
+    /// Start again from offset 0: the file has a new version.
+    Restart,
+    /// EAGAIN: the size changed within one tick of the version (the ctime). The remote tells a
+    /// restart by its new version, so a restart at the same one would add a second copy's bytes
+    /// to the first's count, and the copy would never complete.
+    Fail,
+}
+
+pub(crate) fn whole_next(first: (u64, u64), now: (u64, u64)) -> Whole {
+    match (first.0 == now.0, first.1 == now.1) {
+        (true, true) => Whole::Send,
+        (false, _) => Whole::Restart,
+        (true, false) => Whole::Fail,
+    }
 }
 
 /// A pool of threads serving requests in parallel (D9: 2 × cores by default). Dropping it serves

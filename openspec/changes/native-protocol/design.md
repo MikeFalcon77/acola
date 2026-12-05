@@ -474,6 +474,26 @@ Remote → local:
   it, so every DIR and DATA carries the version its content was read at. READ is answered at the
   file's current version, which differs from the one asked for when the file changed: the remote
   compares them. GETDIR's cached version does not save a listing yet; D11 adds that.
+- READ is read and sent one CHUNK piece at a time, each piece at the version it was read at. A
+  range's pieces may carry different versions: the remote stores each chunk at its own. A whole
+  READ is one version: when the file gets a new version after its first piece, the reply starts
+  again at offset 0 at the new version, at most 3 times, then fails with EAGAIN (D13's copy-up
+  keeps the pieces from the last offset 0). A new size at the same version, a change within one
+  tick of the ctime, fails with EAGAIN at once: the remote tells a restart only by its new
+  version. After 4 pieces a whole READ waits while 4 MiB of DATA replies are queued ahead of
+  the link, so whole READs hold up to those 4 MiB plus about 1 MiB each, not their files.
+  Ranges never wait: they are as long as the remote's readahead (8 MiB at most), and a thread
+  held by one would keep LOOKUP and GETATTR waiting behind it. Their replies are bounded only by
+  the size the remote asks for, with no bound across requests.
+  - [v] Fixed 2026-12-06: a READ was read whole into memory before its first piece left, so a
+    copy-up of a large file held all of it on the client, and one of several GiB could exhaust
+    its memory. Test: a whole READ of 7 pieces waits for room before each piece after the
+    fourth, and one of 1 MiB or a range does not; a file rewritten after the first piece of a
+    whole READ is sent again from offset 0 at its new version, one rewritten after every piece
+    fails with EAGAIN, and a range cut below where it is ends with an empty piece at eof; the
+    choice between sending, restarting and failing is unit-tested for its three outcomes,
+    since a test cannot set a file's ctime to change its size at the same version
+    (`acola-local` tests).
 - For an item announced in a PLAN (D12), the remote sends PROMOTE instead of a request, and the
   local side moves the item to C1/C2: it is sent once.
 
@@ -784,8 +804,8 @@ Scheduling:
   content once. A write during the file's upload goes to a copy. A copy is complete when the
   bytes received add up to the size the piece with eof gives, and the staged file is cut to that
   size. A piece at another version than the ones before it starts the count again if it is at
-  offset 0, as from a client that restarts a whole READ when the file changes under it (none
-  does yet); at another offset it fails the copy with EIO, and a later open copies again.
+  offset 0, as the client's whole READ restarts when the file changes under it (D9); at another
+  offset it fails the copy with EIO, and a later open copies again.
   - [v] Fixed 2026-12-06: the agent completed a copy at the piece with eof and a chunk reply at
     eof or its last chunk, so pieces arriving after it were dropped (see D7's fix 2026-12-06):
     the staged copy kept zeros in their place, and a reader of those chunks asked for them
