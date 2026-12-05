@@ -377,9 +377,20 @@ round-robin across files, so one large file cannot starve the others. A job's sc
 left minus twice the bytes its class sent for other files since its file last got a frame; the
 lowest score goes, the oldest first on a tie. So a small file overtakes a large one being sent,
 and a waiting large file gets its turn once its doubled wait outweighs the difference in size.
-DATA and WDATA are cut at D5's bulk size in every class; other messages are never cut. A demand
-frame queued at any moment is the next frame cut, so it waits behind at most the one bulk frame
-being written [v] (`acola-link` `sched` tests, task 3.1, 2026-12-04).
+The agent's WDATA is cut at D5's bulk size in every class, as are data jobs (DATA pushed by
+`acola bench-link`). The client's READ replies are whole DATA messages of at most a CHUNK each,
+never cut; other messages are never cut either. A demand frame queued at any moment is the next
+frame cut, so it waits behind at most the one bulk frame being written [v] (`acola-link` `sched`
+tests, task 3.1, 2026-12-04).
+
+- The DATA messages answering one READ leave in the order they were queued, as build output does
+  (D21).
+  - [v] Fixed 2026-12-06: the client queued each DATA message of a reply as its own job, so a
+    whole file's short last piece, the one with eof, went before its 256 KiB pieces. The agent
+    took the copy-up as complete at eof and dropped the pieces after it, and the zeros left in
+    the staged copy went back over the local file when the build wrote it. A range READ answered
+    tail first asked again for the chunks still on the way. Test: three DATA pieces of one READ
+    and another request's short one leave in offset order (`acola` tests).
 
 Local → remote:
 

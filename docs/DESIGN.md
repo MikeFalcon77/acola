@@ -148,7 +148,8 @@ The link layer (`acola-link`) keeps a WAN link full without making the build wai
 - **Priority classes** (D7) are strictly ordered, so demand always goes before bulk. Within a
   class the shortest remaining job goes first, with aging and round-robin across files, so one
   large file cannot starve the others. File data is cut into bulk frames of 8–256 KiB (about 4 ms
-  of link time); a demand frame waits behind at most the one bulk frame being written.
+  of link time); a demand frame waits behind at most the one bulk frame being written. The DATA
+  messages answering one read leave in offset order.
 - **Pacing** (D8) is BBR-like and runs above ssh. The receiver acknowledges bytes received every
   16 KiB or 5 ms; the sender keeps the minimum round trip and the delivery rate, allows bulk
   classes at most twice the bandwidth-delay product in flight (control and demand 64 KiB more),

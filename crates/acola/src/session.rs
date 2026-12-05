@@ -20,8 +20,8 @@ use acola_local::{Tree, push_path, root_attr};
 use acola_proto::Secret;
 use acola_proto::hello::OFFER;
 use acola_proto::{
-    Bye, Class, EnvVar, HelloHead, LocalHello, LocalMsg, Message, RemoteMsg, Run, SigNum, Signal,
-    Stream,
+    Bye, Class, Data, EnvVar, HelloHead, LocalHello, LocalMsg, Message, RemoteMsg, Run, SigNum,
+    Signal, Stream,
 };
 
 use crate::queue::Bounded;
@@ -149,11 +149,18 @@ impl Out {
             t.note(">", msg);
         }
         self.counts.sent[msg.priority() as usize].fetch_add(1, Ordering::Relaxed);
-        self.h.send(match msg {
-            // Pushed listings keep their order: a directory's after its parent's (D2).
-            LocalMsg::Dir(d) if d.req.is_none() => Job::ordered(msg, PUSH_KEY),
-            _ => Job::message(msg),
-        });
+        self.h.send(job_for(msg));
+    }
+}
+
+/// How a message is queued. Pushed listings keep their order: a directory's after its parent's
+/// (D2). The DATA pieces answering one READ keep theirs: shortest first would send a whole
+/// file's short tail, with eof, ahead of its other pieces (D7).
+fn job_for(msg: &LocalMsg<'_>) -> Job {
+    match msg {
+        LocalMsg::Dir(d) if d.req.is_none() => Job::ordered(msg, PUSH_KEY),
+        LocalMsg::Data(Data { req: Some(req), .. }) => Job::ordered(msg, *req),
+        _ => Job::message(msg),
     }
 }
 
@@ -783,6 +790,38 @@ mod tests {
             .unwrap()
             .code;
         LocalMsg::decode(ty, body).unwrap()
+    }
+
+    #[test]
+    fn data_replies_leave_in_order() {
+        const CHUNK: usize = acola_proto::CHUNK as usize;
+        let (whole, tail) = (vec![1u8; CHUNK], [2u8; 10]);
+        let data = |req, offset, eof, bytes| {
+            job_for(&LocalMsg::Data(Data {
+                req: Some(req),
+                node: NodeRef(5),
+                version: 1,
+                offset,
+                eof,
+                raw: false,
+                bytes,
+            }))
+        };
+        let mut s = acola_link::sched::Scheduler::new();
+        s.push(data(9, 0, false, &whole));
+        s.push(data(9, CHUNK as u64, false, &whole));
+        s.push(data(9, 2 * CHUNK as u64, true, &tail));
+        s.push(data(8, 0, true, &tail));
+        let mut got = vec![];
+        while let Some(p) = s.pop(|_| true, 16 << 10) {
+            match LocalMsg::decode(p.ty, &p.body).unwrap() {
+                LocalMsg::Data(d) if d.req == Some(9) => got.push((d.offset, d.eof)),
+                LocalMsg::Data(_) => {}
+                m => panic!("{m:?}"),
+            }
+        }
+        let c = CHUNK as u64;
+        assert_eq!(got, vec![(0, false), (c, false), (2 * c, true)]);
     }
 
     /// A client session against a fake agent, past the handshake: HELLO answered, the
