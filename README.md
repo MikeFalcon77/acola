@@ -214,5 +214,5 @@ LAN acola costs little more than a local disk.
 | `checks/`, `fuzz/`, `scripts/` | platform checks, the decoder fuzz target, build scripts |
 | `sshfs/` | the naïve proof of concept ("the prototype"), its examples and smoke tests |
 | `hosts/` | build host and VM setup, toolchain layout |
-| `openspec/changes/` | the changes in progress: native-protocol, build-environments, tool-integration, persistent-mode, server-mode, cluster-mode, container-hosts, windows-client, project-requirements |
+| `openspec/changes/` | the changes in progress: native-protocol, tool-integration, build-environments, persistent-mode, server-mode, cluster-mode, container-hosts, windows-client, project-requirements |
 | `openspec/reference/project/` | the project requirements, the comparison and the execution plan |

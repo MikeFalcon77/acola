@@ -1,7 +1,7 @@
 # Tasks
 
 Needs native-protocol's M1; task 3.4 also needs build-environments' targets (its task 4.1); group 4 needs M4 and build-environments' image provider
-(`openspec/reference/project/execution-plan.md`, step S12). Gates run now from an older Intel Mac client
+(`openspec/reference/project/execution-plan.md`, step S11). Gates run now from an older Intel Mac client
 to a Linux build host (`openspec/config.yaml` maps these kinds to what is available); group 5 repeats them elsewhere and blocks no step.
 
 ## 1. Groundwork

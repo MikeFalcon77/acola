@@ -8,8 +8,8 @@ context: |
   sshfs/ is a naïve proof of concept, called the prototype (POSIX sh, sftp-server + sshfs),
   that showed the idea works; it stays unchanged as the reference. acola itself, at the
   repository root, is the Rust implementation with its own protocol (change native-protocol).
-  After native-protocol's M1 come build-environments (remote environments and cross
-  toolchains) and tool-integration (presets, shims and kernel builds), then persistent-mode
+  After native-protocol's M1 come tool-integration (presets, shims and kernel builds) and
+  build-environments (remote environments and cross toolchains), then persistent-mode
   (local daemon, long-lived remote sessions), server-mode and cluster-mode (coordinator and
   fleet); container-hosts adds Docker, Podman and Kubernetes builders started on demand, and
   windows-client the Windows client. Project-wide specs and decisions are in change

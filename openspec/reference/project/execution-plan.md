@@ -9,8 +9,9 @@ specs are read, not documents. So the order lives here, in `openspec/reference/`
 
 ## Rules
 
-- A step starts when everything in its "Needs" column is done. No step needs a later one; a
-  single task may, and it alone waits for that step (S11's task 4.4 for S14).
+- A step starts when everything in its "Needs" column is done. No step needs a later one; single
+  tasks or task groups may, and they alone wait for that step (S12's task 4.4 for S14; S11's task
+  3.4 and group 4 for S12's tasks 4.1 and 2.2).
 - Two kinds of check. The smoke suite (`tests/smoke/smoke.sh`: a small Rust workspace and the
   prototype's checks, under 2 minutes on a Linux build host) runs after every task that changes behaviour,
   and a step's check column is functional. Performance gates run the corpus (native-protocol D27),
@@ -45,8 +46,8 @@ specs are read, not documents. So the order lives here, in `openspec/reference/`
 | M5 | Sockets without ssh, trusted mode, LAN profile, forwarded ports | S8 | 8.1–8.6, 8.8 and 8.10–8.12 |
 | M6 | Scale-out where measured, overlayfs and `LD_PRELOAD` decisions, QUIC decision | S9 | 9.1–9.11 |
 | Native default | acola replaces the prototype; native-protocol archived | S10 | 10.3 |
-| Environments | images, packages, toolchains, cross targets | S11 | build-environments 4.6 |
-| Tools | presets, shims, checks and scans, unit tests, kernel and FreeBSD builds | S12 | tool-integration 3.5, 4.2, 4.3, 4.5 |
+| Tools | presets, shims, checks and scans, unit tests, kernel and FreeBSD builds | S11 | tool-integration 3.5, 4.2, 4.3, 4.5 |
+| Environments | images, packages, toolchains, cross targets | S12 | build-environments 4.6 |
 | Persistent mode | local daemon, long-lived remote sessions | S13 | persistent-mode 5.2 |
 | Server mode | several isolated clients of one user on a host | S14 | server-mode 5.1–5.3 |
 | Cluster mode | coordinator and fleet | S15 | cluster-mode 4.2 |
@@ -68,12 +69,12 @@ specs are read, not documents. So the order lives here, in `openspec/reference/`
 | S8 | Sockets without ssh, trusted mode, LAN profile (M5) | native-protocol 8.1–8.12 | S5 | 8.1–8.6 and 8.8 over an ssh-forwarded port to a Linux build host; 8.10 and 8.12 over a LAN link to a build host with an open port and to a KubeVirt VM; the smoke suite over `tcp` | 8.11 (LAN) | — |
 | S9 | Scale-out where gates call for it, overlayfs check, `LD_PRELOAD` fast path, QUIC decision (M6) | native-protocol 9.1–9.11 | S5; 9.3 and 9.4 also S8 | the smoke suite with each fast path on | 9.1–9.11's measurements on a 2-CPU and a many-core Linux build host, 9.10 and 9.11 on one with root | — |
 | S10 | Integration: native by default, the future of `sshfs/` | native-protocol 10.1–10.3 | S7 | the smoke suite with native acola as the default | 10.3, then native-protocol is archived | — |
-| S11 | Build environments: images, packages, toolchains, cross targets | build-environments 1.1–4.6 | S5; 4.4 also S14 | every cross example builds through acola (4.6) | — | — |
-| S12 | Tool integration: presets, shims, persistent output directories, output stores, checks and scans, unit tests, kernel and FreeBSD builds | tool-integration 1.1–4.5 | S5; 3.4 also S11's task 4.1; group 4 also S7 and S11's task 2.2 | every example builds through acola and its shim, and every test example runs its tests (3.5) | 3.5's timing of the corpus's checks; 4.2 and 4.3 for large trees | a Linux kernel and a FreeBSD src checkout on a case-sensitive local volume |
+| S11 | Tool integration: presets, shims, persistent output directories, output stores, checks and scans, unit tests, kernel and FreeBSD builds | tool-integration 1.1–4.5 | S5; 3.4 also S12's task 4.1; group 4 also S7 and S12's task 2.2 | every example builds through acola and its shim, and every test example runs its tests (3.5) | 3.5's timing of the corpus's checks; 4.2 and 4.3 for large trees | a Linux kernel and a FreeBSD src checkout on a case-sensitive local volume |
+| S12 | Build environments: images, packages, toolchains, cross targets | build-environments 1.1–4.6 | S5; 4.4 also S14 | every cross example builds through acola (4.6) | — | — |
 | S13 | Persistent mode | persistent-mode 1.1–5.2 | S7; 4.3 also S8 | the smoke suite through the daemon | 5.2 | the JVM build tool and project (1.1) |
 | S14 | Server mode: several isolated clients of one user (Linux backend) | server-mode 1.1–5.3 | S13; 3.2 also S8 | 5.1 (isolation), the smoke suite through the server | 5.2 and 5.3 (load) | lingering and cgroup delegation on the Linux build host, if task 1.1 finds them missing |
 | S15 | Cluster mode | cluster-mode 1.1–4.2 | S14 | the smoke suite through the coordinator, on two servers on one Linux build host | 4.2 | — |
-| S16 | Container hosts: Docker, Podman and Kubernetes builders on demand | container-hosts 1.1–4.2 | S5; 4.1 also S11's E1 | the smoke suite through each launcher (4.2) | — | a cluster and namespace for group 3, and whether its pods can get `/dev/fuse` |
+| S16 | Container hosts: Docker, Podman and Kubernetes builders on demand | container-hosts 1.1–4.2 | S5; 4.1 also S12's E1 | the smoke suite through each launcher (4.2) | — | a cluster and namespace for group 3, and whether its pods can get `/dev/fuse` |
 | S17 | Windows client | windows-client 1.1–4.2 | S5; 4.1 also S13 | the smoke suite from Windows 11 | 3.1's corpus comparison, and 4.1 for persistent mode | a Windows 11 machine; until then the step waits, and blocks nothing |
 | X | Checks across modes, and the README | project-requirements 1.1–2.1 | at the gates below | below | 1.4 (older profile) | — |
 
@@ -86,8 +87,9 @@ Critical path: S1 → S2 → S3 → S5 → S6 → S7 → S13 → S14 → S15. S4
 - After S5: S6 and S7 are the ssh path and go first. S8 and S9's measurements (9.1, 9.2) need
   only S5, so they run beside S6 and S7 when there is room, or when the ssh path waits.
 - S10's task 10.1 (`acola --install`) can be done any time after S5.
-- S11 (environments) and S12 (tools) need only S5 and run beside S6 and S7, after the ssh path's
-  current step; S11's image provider (2.2) comes before S12's group 4.
+- S11 (tools) and S12 (environments) need only S5 and run beside S6 and S7, after the ssh path's
+  current step; S12's targets (4.1) come before S11's task 3.4, and its image provider (2.2)
+  before S11's group 4.
 - S17 (Windows) needs only S5. It runs beside S6 and S7 when there is room, and never ahead of
   the ssh path; its group 4 waits for S13.
 

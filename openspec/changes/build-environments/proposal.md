@@ -41,5 +41,5 @@ None: the capabilities this builds on are not archived yet.
 - Host: `~/.acola/env/` (or the server's directory) grows with environments; nothing outside it
   changes, and no root is used.
 - Network: the host downloads images, packages and toolchains from their upstreams.
-- Order: after native-protocol's M1 (`openspec/reference/project/execution-plan.md`, step S11);
+- Order: after native-protocol's M1 (`openspec/reference/project/execution-plan.md`, step S12);
   server sharing after server-mode.
