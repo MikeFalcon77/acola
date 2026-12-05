@@ -16,6 +16,11 @@ below are relative to the repository root.
 
 ## Install
 
+Releases are on [GitHub](https://github.com/soylent-io/acola/releases): a static Linux x86-64
+binary as .deb, .rpm and .tar.gz, and macOS .zip files that carry the Linux agent as
+`acola-linux-x86_64` beside `acola`, so `acola --install buildhost` works as it is. To build
+from source:
+
 acola builds itself: with an `acola` client on PATH and a Linux build host set up as in
 [hosts/README.md](../hosts/README.md) (rustup with the darwin targets, zig, cargo-zigbuild),
 both binaries are built on that host, the macOS one cross-built:

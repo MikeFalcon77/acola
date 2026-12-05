@@ -90,6 +90,8 @@ output dirs on the host", which write their outputs into the tree, so every outp
 | WAN sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.5p1 `sftp-server` |
 | acola PoC | @ 7cbc3a2, 2026-12-04<br>@ 1a17134, 2026-12-05: LAN git, JUnit 5, Jellyfin and TypeScript with npm<br>@ 3bcc827, 2026-12-05: WAN git, Apache Maven, JUnit 5 and Jellyfin |
 
+These commits precede release v2026.12.0-rc0, which contains them all.
+
 | Project | Build | Build cache | Mac | Local | LAN reverse sshfs | WAN reverse sshfs | LAN acola PoC | WAN acola PoC |
 |---|---|---|---|---|---|---|---|---|
 | acola PoC (its Cargo workspace) | `cargo build --release` | warm download | 96.8 s | 33.2 s | 34.1 s (+3%) | 54.0 s (+63%) | ✅ 33.3 s (+0%) | ✅ 38.0 s (+14%) |

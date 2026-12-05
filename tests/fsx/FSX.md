@@ -4,7 +4,7 @@ From the correctness run of 2026-12-05 (acola 8f64023); details, repros and coun
 [fs-correctness-2026-12-05.md](fs-correctness-2026-12-05.md) (§ = its issue number). Issues
 fixed since are listed under "Fixed", with the commit. The suites were re-run on main 3bcc827
 (Mac client sha256 b70fa15d…, agent 3c48bd8c…; the report's "Re-run on main"): every fix holds,
-and nothing new was found. Issues from the benchmark builds of the same day are included (no §).
+and nothing new was found. Release v2026.12.0-rc0 is later and contains every fix listed here. Issues from the benchmark builds of the same day are included (no §).
 
 Severity is judged by what a build does: regular files, directories, symlinks and hard links.
 Device nodes are out of scope. Within each section the more serious issue comes first.

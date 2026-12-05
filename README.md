@@ -28,7 +28,10 @@ M1 (native acola over ssh, demand only). The wire format, the link and the local
 built; the remote file system is in progress. The design, specs and tasks are in
 [openspec/](openspec/), and the order of work is in the
 [execution plan](openspec/reference/project/execution-plan.md). How to build, install and use it
-is in [docs/usage.md](docs/usage.md).
+is in [docs/usage.md](docs/usage.md). The first release, a prerelease, is
+[v2026.12.0-rc0](https://github.com/soylent-io/acola/releases/tag/v2026.12.0-rc0): Linux x86-64
+(.deb, .rpm, .tar.gz) and macOS (.zip, with the Linux agent). The benchmarks and the
+correctness run below were measured on earlier commits, all contained in it.
 
 - **Benchmarks** ([BENCHMARKS.md](BENCHMARKS.md)): clean builds of a corpus of projects on the
   builder, locally, through the prototype and through native acola, from a LAN and a WAN client.

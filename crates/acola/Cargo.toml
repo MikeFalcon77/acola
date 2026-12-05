@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+description = "Run a build on a remote Unix host against the local source tree, without copying it"
 
 [dependencies]
 acola-proto.workspace = true
@@ -18,3 +19,17 @@ acola-remote.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+
+# Release packages of the static musl binary (scripts/build-linux.sh, scripts/package.sh).
+[package.metadata.deb]
+maintainer = "soylent-io <https://github.com/soylent-io/acola>"
+section = "devel"
+depends = "util-linux, fuse3"
+assets = [["../../dist/linux-x86_64/acola", "usr/bin/", "755"], ["../../README.md", "usr/share/doc/acola/", "644"]]
+
+[package.metadata.generate-rpm]
+requires = { util-linux = "*", fuse3 = "*" }
+assets = [
+  { source = "../../dist/linux-x86_64/acola", dest = "/usr/bin/acola", mode = "755" },
+  { source = "../../README.md", dest = "/usr/share/doc/acola/README.md", mode = "644", doc = true },
+]
