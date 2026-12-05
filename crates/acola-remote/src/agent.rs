@@ -135,6 +135,10 @@ pub fn run(
             if shared.fs.get().is_none() {
                 return joined;
             }
+            // A session the lane ended, e.g. by a panic: say why on stderr, which ssh shows.
+            if let Err(e) = joined {
+                eprintln!("acola-agent: {e}");
+            }
         }
         // The client waits for EXIT, so its end of the stream never comes: exiting (the
         // caller reports the error) ends the ssh channel, and with it the client's session.

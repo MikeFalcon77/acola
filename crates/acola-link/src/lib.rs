@@ -36,6 +36,8 @@ pub enum Error {
     Launch(String),
     /// The peer broke the protocol, e.g. an unexpected message.
     Peer(String),
+    /// A fault of this side, e.g. a lane thread that panicked.
+    Internal(String),
 }
 
 impl Error {
@@ -53,6 +55,7 @@ impl fmt::Display for Error {
             Error::Io(e) => e.fmt(f),
             Error::Launch(e) => f.write_str(e),
             Error::Peer(e) => write!(f, "peer: {e}"),
+            Error::Internal(e) => write!(f, "internal: {e}"),
         }
     }
 }

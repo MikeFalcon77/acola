@@ -823,6 +823,15 @@ Scheduling:
     with Linux-only features as fast paths;
   - `acola`: one binary for both roles.
 - Threads and channels, no async runtime: few streams, blocking file I/O, predictable latency.
+- A lane thread that panics stops its lane as an error does, with the panic as the lane's error.
+  The writer closes the stream, so the other side sees the connection end: the client reports
+  the connection lost, and the agent kills the build. The agent prints its own lane's error on
+  stderr.
+  - [v] Fixed 2026-12-06: a panic in a lane's reader thread, which runs the session's frame
+    handler, or in its writer thread left the lane running without it. Neither side noticed:
+    the build waited on requests nobody read, and the client on an EXIT that never came. Test:
+    a frame handler that panics and a writer that panics each stop the lane with the error, and
+    after the handler's panic the peer reads the end of the stream (`acola-link` tests).
 - `fuser` [v] (crates.io and its changelog, 2026-12-04): 0.19.0 of 2026-11-20, maintained (last
   commit 2026-12-01), pure-Rust backends for Linux and the BSDs. It has what D10, D23 and D28 use:
   READDIRPLUS with separate entry and attribute timeouts, notify inval entry and inode, expire

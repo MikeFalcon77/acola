@@ -232,7 +232,8 @@ The applier (`acola-local`) applies the journal in order:
 When the build exits, the agent journals the last written files and sends the remaining output,
 journal and uploads, then EXIT. The client applies everything, sends BYE and exits with the
 build's code. A lost connection kills the build; the client keeps every file applied so far, each
-whole, lists what is missing and exits 255.
+whole, lists what is missing and exits 255. A thread of the link that panics stops that side's
+link, and the other side sees the connection end.
 
 What does not come back: output directories, which stay on the host's disk, and anything with
 `-R`, which serves the tree read-only (writes fail with EROFS). The client applies nothing in such
