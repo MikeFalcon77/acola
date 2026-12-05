@@ -1440,6 +1440,13 @@ ssh comes first: M1–M4 make the ssh path fast, and direct sockets follow in M5
 - M1, demand only, over ssh (D1–D10, D13, D21, D24, and D23's Linux column): passes the ported
   smoke suite, and is faster than `sshfs/` on every corpus project from an older Intel Mac client to
   a build host over a WAN link, the environment at hand; modern machines repeat the gate later (task 11.2).
+  - [v] 2026-12-05, from the Intel Mac client to the builder VM over the internet (113 ms RTT),
+    clean builds, wall seconds, `sshfs/acola` against native acola @ 7cbc3a2 (BENCHMARKS.md):
+    acola 54.0 / 38.0, curl 750.0 / 76.0, Protocol Buffers 1044.0 / 72.0, Nushell 1887.0 / 404.0,
+    Prometheus 1170.0 / 296.0, pydantic-core 196.0 / 132.0, TypeScript with npm 120.0 / 24.0 and
+    with Bun 109.0 / 22.0. Native acola is faster on all 8, by 1.4–14.5×. The other rows have no
+    WAN `sshfs/` time: the maintainer skipped them, since each takes hours. git, Maven, JUnit 5 and
+    Jellyfin fail through native acola until the descriptor and read-after-write fixes (D13).
 - M2: remote metadata cache (D11) and kept outputs (D25). Tree identity (D24) comes with M1.
 - M3: trace-driven push. M4: changed-file, reference and structure predictors.
 - M5: socket transports without ssh: the listener and its keys, `tcp` and `tcp-plain`, trusted
