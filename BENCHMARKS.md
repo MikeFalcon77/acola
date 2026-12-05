@@ -7,7 +7,7 @@ Build cache column says whether the row's download cache was warm or cold, or "�
 with neither cache. The method and the corpus are in
 [native-protocol design.md D27](openspec/changes/native-protocol/design.md#d27-benchmark-corpus-and-smoke-suite);
 the project pins are in [native/bench/corpus.toml](native/bench/corpus.toml). "…" is queued, "—" is not
-run. Percentages compare with the Local column, the baseline (for a range, its midpoint). ✅ marks an acola PoC time faster than reverse sshfs over the same link, or a pass where sshfs failed; ❓ marks a slower one. Measurements from 2026-12-04.
+run. Percentages compare with the Local column, the baseline (for a range, its midpoint). ✅ marks an acola PoC time faster than reverse sshfs over the same link, or a pass where sshfs failed; ❓ marks a slower one. Measurements from 2026-12-04 and 2026-12-05.
 
 ## Machines and links
 
@@ -28,19 +28,19 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 
 From the client VM to the builder; the times are in [Benchmark results](#benchmark-results) below.
 
-- Every build that completes through acola PoC takes 0–12% longer than Local: within 2% for
+- Every build that completes through acola PoC takes 0–18% longer than Local: within 2% for
   acola itself, Protocol Buffers, Nushell, pydantic-core, TypeScript with Bun and FreeBSD
   `kernel-toolchain` and `buildworld`; 4–5% for curl and Prometheus; 10–12% for TypeScript with npm, FreeBSD `buildkernel` and
-  both Linux builds.
-- It is faster than LAN reverse sshfs on 12 of the 13 rows that both ran (on two of them, sshfs failed). The gap is
+  both Linux builds; 18% for git, which writes its outputs into the tree.
+- It is faster than LAN reverse sshfs on 13 of the 14 rows that both ran (on two of them, sshfs failed). The gap is
   widest where a build makes many small file-system calls: curl's `configure` (+4% against
   sshfs's +35%), Protocol Buffers (+2% against +40%) and both Linux builds (+12% against +61%).
   The one exception, TypeScript with npm (23.8 s against 19.7 s), is a single run in which
   sshfs was also faster than Local.
 - FreeBSD `buildkernel` and `buildworld` complete through acola PoC and fail through sshfs.
-- git, JUnit 5 and Jellyfin, which write their outputs into the tree, fail through acola PoC:
-  footnotes 3, 6 and 7 below, two bugs being fixed (the agent running out of file descriptors,
-  and a file read back incomplete right after it was written). Apache Maven fails the same
+- JUnit 5 and Jellyfin, which write their outputs into the tree, fail through acola PoC:
+  footnotes 5 and 6 below, the agent running out of file descriptors (fixed in 1a17134, re-runs
+  queued). Apache Maven fails the same
   license check through sshfs and acola PoC (footnote 1).
 
 ## Benchmark results
@@ -57,7 +57,7 @@ From the client VM to the builder; the times are in [Benchmark results](#benchma
 |---|---|
 | LAN sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.2p1 `sftp-server` |
 | WAN sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.5p1 `sftp-server` |
-| acola PoC | @ 7cbc3a2, 2026-12-04 |
+| acola PoC | @ 7cbc3a2, 2026-12-04<br>@ 1a17134, 2026-12-05: git, Apache Maven, JUnit 5 and Jellyfin |
 
 | Project | Build | Build cache | Mac | Local | LAN reverse sshfs | WAN reverse sshfs | LAN acola PoC | WAN acola PoC |
 |---|---|---|---|---|---|---|---|---|
@@ -70,16 +70,16 @@ From the client VM to the builder; the times are in [Benchmark results](#benchma
 | TypeScript (v6.0.3) | npm, hereby | warm download | — | 21.7 s | 19.7 s (-9%) | 120.0 s (+453%) | ❓ 23.8 s (+10%) | ✅ 24.0 s (+11%) |
 | TypeScript (v6.0.3) | Bun, hereby | cold | — | 15.4 s | 16.6 s (+8%) | 109.0 s (+608%) | ✅ 15.6 s (+1%) | ✅ 22.0 s (+43%) |
 | **No local scratchdir** |  |  |  |  |  |  |  |  |
-| git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | — | ❌ failed³ | ❌ failed⁴ |
-| Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download | — | 23.4 s | ❌ failed¹ | — | ❌ failed¹ | ❌ failed⁵ |
-| JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | — | ❌ failed⁶ | ❌ failed⁶ |
-| Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 9.1–9.8 s | 39.8 s (+321%) | — | ❌ failed⁷ | ❌ failed⁷ |
+| git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | — | ✅ 14.6 s (+18%) | ❌ failed³ |
+| Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download | — | 23.4 s | ❌ failed¹ | — | ❌ failed¹ | ❌ failed⁴ |
+| JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | — | ❌ failed⁵ | ❌ failed⁵ |
+| Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 9.1–9.8 s | 39.8 s (+321%) | — | ❌ failed⁶ | ❌ failed⁶ |
 | **Kernel/world** |  |  |  |  |  |  |  |  |
 | Linux (v7.3.7) | `defconfig` | — | — | 105.2 s | 169.8 s (+61%) | — | ✅ 118.2 s (+12%) | 630.0 s (+499%) |
 | Linux (v7.3.7) | `allmodconfig` | — | — | 1299.5 s | 2094.6 s (+61%) | — | ✅ 1453.0 s (+12%) | 2053.0 s (+58%) |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | — | 354.6 s | 365.6 s (+3%) | — | ✅ 358.0 s (+1%) | 545.0 s (+54%) |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | — | 96.6 s | ❌ failed² | — | ✅ 106.4 s (+10%) | 637.0 s (+559%) |
-| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildworld` through `make.py`, objdir `obj-world` | — | — | 1419.5 s | ❌ failed⁸ | — | ✅ 1439.9 s (+1%) | 2011.0 s (+42%) |
+| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildworld` through `make.py`, objdir `obj-world` | — | — | 1419.5 s | ❌ failed⁷ | — | ✅ 1439.9 s (+1%) | 2011.0 s (+42%) |
 
 `make.py` builds its own bmake in each objdir, so `buildworld` (in `obj-world`) and
 `kernel-toolchain` (in `obj-GENERIC`) each include that bootstrap; `buildkernel` reuses
@@ -99,18 +99,15 @@ builder's disk: `node_modules/` and `built/` for TypeScript.
    `sys/vm/uma_align_mask.h`, `sys/sys/_task.h`) under the 32-job build, after 20.4 s. The first
    attempt failed earlier, in `make.py`'s bmake bootstrap, because the prototype ran builds with
    SIGINT ignored (fixed in e3f25a3).
-3. `ld` read `builtin/bundle.o` as corrupt ("corrupt string table index", "ELF section name out of
-   range") right after the build wrote it, after 13.6 s; the client's copy of the file was intact.
-   acola served the build an incomplete view of a file it had just written.
-4. After 640 s, the compiler could not open dependency files under `oss-fuzz/.depend/` ("Too many
+3. After 640 s, the compiler could not open dependency files under `oss-fuzz/.depend/` ("Too many
    open files"). Which side ran out of descriptors is not yet known.
-5. The warm-up (`mvn -T 1C -DskipTests package`, which fills the download cache) failed in
+4. The warm-up (`mvn -T 1C -DskipTests package`, which fills the download cache) failed in
    `maven-core`: the compiler plugin could not write `target/maven-status/.../createdFiles.lst`
-   ("Too many open files"), the same error as 4.
-6. Gradle could not create a generated Kotlin accessor under `plugins/common/build/` ("Too many
-   open files"), the error of 4 and 5: over the LAN after 65.0 s, and over the WAN already in the
+   ("Too many open files"), the same error as 3.
+5. Gradle could not create a generated Kotlin accessor under `plugins/common/build/` ("Too many
+   open files"), the error of 3 and 4: over the LAN after 65.0 s, and over the WAN already in the
    warm-up (`gradlew --parallel assemble`, which fills the download cache).
-7. The clean step's `git checkout .` could not recreate 1,639 files ("Too many open files"), the
+6. The clean step's `git checkout .` could not recreate 1,639 files ("Too many open files"), the
    same count over the LAN and the WAN.
-8. bmake stopped in the `libraries` stage of `buildworld` after 502.8 s. The next run overwrote
+7. bmake stopped in the `libraries` stage of `buildworld` after 502.8 s. The next run overwrote
    the log before the error line was read, so the cause is not known.
