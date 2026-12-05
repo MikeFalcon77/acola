@@ -775,8 +775,23 @@ Scheduling:
     of a removed file is not a failure (`acola-local` tests).
   - [v] Fixed 2026-12-05: on macOS, `fchmodat` with setgid fails with EPERM where the file's
     group is not one of the user's, while `fchmod` drops the bit; both now drop it, as Linux does.
-    Test: a new file's 2755 and an existing file's 6555 give 0755 and 4555 under /private/tmp
-    (`acola-local` tests).
+    Test: with `--keep-setid`, a new file's 2755 and an existing file's 6555 give 0755 and 4555
+    under /private/tmp (`acola-local` tests).
+  - Setuid and setgid are dropped from every mode the applier sets: a new file's, a chmod's, and
+    a file's whose content the build replaces (placed as a new file or rewritten in place) or
+    truncates, whose own bits go with its old content, as the kernel drops them on a write. They
+    go before the build's content is written into a file in place, as root's writes keep them.
+    A file whose content stays (a chmod without a size, or a rewrite with the same content) keeps
+    the bits it already has, if the build keeps them. Setgid stays on a directory, where it only
+    gives new files the directory's group. `--keep-setid` applies the build's bits; it is a
+    client option only, never `.acola`, which the build can write for the next run.
+    - [v] Fixed 2026-12-06: the applier set the build's setuid and setgid bits, so a build host
+      could leave a program here that runs as the user's group, or keeps setuid on a file whose
+      content it replaced. Test: a new file's 4755, a chmod to 6711, a replaced and a
+      hard-linked 4755 file rewritten, a kept file the build made setuid, and a 4755 file
+      truncated by SETATTR, with a mode or without, give 0755 or 0711; a 4644 file's chmod to
+      4755 keeps the bit; `keep_setid` keeps them all; MKDIR with 6755 gives 2755
+      (`acola-local` tests).
 - The client applies on a thread of its own, taking journal operations and WDATA in the order
   they arrived (so operations keep their sequence), from a queue of at most 64 MiB of content
   and operations; a full queue makes the lane's reader wait, holding no lock, and the build's

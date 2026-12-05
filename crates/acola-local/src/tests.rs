@@ -1427,8 +1427,149 @@ fn a_failure_on_a_file_gone_from_disk_names_its_path() {
     );
 }
 
+/// Setuid and setgid from the build are dropped unless kept: on a new file, by a chmod, on a
+/// file replaced or rewritten in place (its own bits go with its old content), and on a file
+/// kept for its same content that the build made setuid, or truncated. Bits a file already has
+/// stay while its content does: kept for its same content, or changed by a chmod that keeps
+/// them.
+#[test]
+fn set_id_bits_are_dropped_unless_kept() {
+    use std::os::unix::fs::MetadataExt;
+    let run = |keep: bool, chmod_mode: u32| {
+        let t = TempDir::new();
+        let p = t.path();
+        let old = [
+            "chmod",
+            "replaced",
+            "linked",
+            "same",
+            "had",
+            "x",
+            "truncated",
+            "cut",
+        ];
+        for n in old {
+            write(&p.join(n), "old");
+        }
+        fs::hard_link(p.join("linked"), p.join("link2")).unwrap();
+        for n in ["replaced", "linked", "had", "truncated", "cut"] {
+            fs::set_permissions(p.join(n), fs::Permissions::from_mode(0o4755)).unwrap();
+        }
+        fs::set_permissions(p.join("x"), fs::Permissions::from_mode(0o4644)).unwrap();
+        let (tree, a) = applier(&t);
+        let mut a = a.keep_setid(keep);
+        let root = tree.root();
+        let n = |name| node(&tree, root, name);
+        let hashed = |seq, obj, content| {
+            let mut op = close(seq, obj, content, 3);
+            if let OpKind::CloseWrite { hash, .. } = &mut op.kind {
+                *hash = Some(*blake3::hash(b"old").as_bytes());
+            }
+            op
+        };
+        a.journal(Op {
+            seq: 1,
+            kind: OpKind::Create {
+                parent: root,
+                name: b"new".to_vec(),
+                object: NodeRef(R | 1),
+                mode: 0o4755,
+            },
+        });
+        a.journal(close(2, NodeRef(R | 1), 1, 3));
+        a.data(1, 0, b"new");
+        a.journal(chmod(3, n("chmod"), chmod_mode));
+        a.journal(close(4, n("replaced"), 2, 3));
+        a.data(2, 0, b"new");
+        a.journal(close(5, n("linked"), 3, 3));
+        a.data(3, 0, b"new");
+        // Made setuid while its content was on the way, then written with what it has.
+        let same = n("same");
+        a.journal(close(6, same, 4, 3));
+        a.journal(chmod(7, same, 0o4755));
+        a.journal(hashed(8, same, 5));
+        a.journal(hashed(9, n("had"), 6));
+        // chmod +x keeps the bit; truncated, the content is not the file's own any more.
+        a.journal(chmod(10, n("x"), 0o4755));
+        a.journal(Op {
+            seq: 11,
+            kind: OpKind::SetAttr {
+                object: n("truncated"),
+                mode: Some(0o4755),
+                size: Some(1),
+                atime: None,
+                mtime: None,
+            },
+        });
+        a.journal(Op {
+            seq: 12,
+            kind: OpKind::SetAttr {
+                object: n("cut"),
+                mode: None,
+                size: Some(1),
+                atime: None,
+                mtime: None,
+            },
+        });
+        assert!(a.finish().is_empty(), "{:?}", a.failures());
+        assert_eq!(fs::read(p.join("link2")).unwrap(), b"new");
+        let names = [
+            "new",
+            "chmod",
+            "replaced",
+            "linked",
+            "link2",
+            "same",
+            "had",
+            "x",
+            "truncated",
+            "cut",
+        ];
+        names.map(|n| fs::metadata(p.join(n)).unwrap().mode() & 0o7777)
+    };
+    assert_eq!(
+        run(false, 0o6711),
+        [
+            0o755, 0o711, 0o755, 0o755, 0o755, 0o755, 0o4755, 0o4755, 0o755, 0o755
+        ]
+    );
+    // Setuid only: setgid on a file sticks only where its group is one of the user's.
+    assert_eq!(
+        run(true, 0o4711),
+        [
+            0o4755, 0o4711, 0o4755, 0o4755, 0o4755, 0o4755, 0o4755, 0o4755, 0o4755, 0o4755
+        ]
+    );
+}
+
+/// Setgid on a directory only gives new files its group: it stays, setuid goes.
+#[test]
+fn setgid_stays_on_a_directory() {
+    use std::os::unix::fs::MetadataExt;
+    let t = TempDir::new();
+    let mode = |n| fs::metadata(t.path().join(n)).unwrap().mode() & 0o7777;
+    // Setgid sticks only where the directory's group is one of the user's.
+    fs::create_dir(t.path().join("probe")).unwrap();
+    let sticks = fs::set_permissions(t.path().join("probe"), fs::Permissions::from_mode(0o2755))
+        .is_ok()
+        && mode("probe") == 0o2755;
+    let (tree, mut a) = applier(&t);
+    a.journal(Op {
+        seq: 1,
+        kind: OpKind::Mkdir {
+            parent: tree.root(),
+            name: b"d".to_vec(),
+            object: NodeRef(R | 1),
+            mode: 0o6755,
+        },
+    });
+    assert!(a.finish().is_empty(), "{:?}", a.failures());
+    assert_eq!(mode("d"), if sticks { 0o2755 } else { 0o755 });
+}
+
 /// On macOS, set-id bits in a directory whose group is not one of the user's: setgid is
-/// dropped, as Linux does, for a new file and an existing one alike.
+/// dropped, as Linux does, for a new file and an existing one alike. Without `--keep-setid`
+/// both bits go anyway.
 #[cfg(target_os = "macos")]
 #[test]
 fn setgid_outside_the_users_groups_is_dropped() {
@@ -1450,16 +1591,21 @@ fn setgid_outside_the_users_groups_is_dropped() {
         unsafe { libc::geteuid() } != 0 && !groups[..n.max(0) as usize].contains(&gid),
         "needs a non-root user outside the group of the temp dir (wheel)"
     );
+    let mode = |n| fs::metadata(t.path().join(n)).unwrap().mode() & 0o7777;
     let (tree, mut a) = applier(&t);
     let root = tree.root();
     let pre = node(&tree, root, "pre");
+    a.journal(chmod(1, pre, 0o6555));
+    assert!(a.finish().is_empty(), "{:?}", a.failures());
+    assert_eq!(mode("pre"), 0o555);
+    drop(a);
+    let mut a = Applier::new(tree.clone()).keep_setid(true);
     a.journal(create(1, root, "new", 1));
     a.journal(close(2, NodeRef(R | 1), 1, 1));
     a.journal(chmod(3, NodeRef(R | 1), 0o2755));
     a.data(1, 0, b"y");
     a.journal(chmod(4, pre, 0o6555));
     assert!(a.finish().is_empty(), "{:?}", a.failures());
-    let mode = |n| fs::metadata(t.path().join(n)).unwrap().mode() & 0o7777;
     assert_eq!((mode("new"), mode("pre")), (0o755, 0o4555));
 }
 

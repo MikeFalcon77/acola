@@ -17,7 +17,7 @@ use acola_link::words;
 use acola_local::{Registry, Tree, tree_root};
 use acola_proto::SigNum;
 
-const USAGE: &str = "usage: acola [--stats] [--trace-out FILE] [-R] [--ssh CMD | --connect CMD] [--agent PATH] HOST [--] CMD [ARG...]
+const USAGE: &str = "usage: acola [--stats] [--trace-out FILE] [-R] [--keep-setid] [--ssh CMD | --connect CMD] [--agent PATH] HOST [--] CMD [ARG...]
        acola --install [--ssh CMD | --connect CMD] [--agent PATH] HOST [FILE]
        acola --forget [--ssh CMD | --connect CMD] [--agent PATH] [HOST]
        acola --version
@@ -297,6 +297,19 @@ fn pending_signal() -> Option<SigNum> {
     }
 }
 
+/// The options of `acola HOST CMD` that shape the run.
+#[derive(Default)]
+struct RunOptions {
+    /// `--stats`.
+    stats: bool,
+    /// `--trace-out FILE`.
+    trace: Option<String>,
+    /// `-R`.
+    read_only: bool,
+    /// `--keep-setid`.
+    keep_setid: bool,
+}
+
 /// `acola HOST CMD`. Options and HOST are text; CMD goes to the host as it is.
 fn run(args: &[OsString]) -> ExitCode {
     let text: Vec<String> = args
@@ -304,7 +317,7 @@ fn run(args: &[OsString]) -> ExitCode {
         .map_while(|a| a.to_str().map(str::to_string))
         .collect();
     let mut reach = Reach::default();
-    let (mut stats, mut trace, mut read_only) = (false, None, false);
+    let mut opts = RunOptions::default();
     let mut it = text.iter();
     let host = loop {
         let Some(a) = it.next() else {
@@ -316,10 +329,11 @@ fn run(args: &[OsString]) -> ExitCode {
             None => {}
         }
         match a.as_str() {
-            "--stats" => stats = true,
-            "-R" => read_only = true,
+            "--stats" => opts.stats = true,
+            "-R" => opts.read_only = true,
+            "--keep-setid" => opts.keep_setid = true,
             "--trace-out" => match it.next() {
-                Some(f) => trace = Some(f.clone()),
+                Some(f) => opts.trace = Some(f.clone()),
                 None => return usage(),
             },
             h if !h.starts_with('-') => break h.to_string(),
@@ -336,7 +350,7 @@ fn run(args: &[OsString]) -> ExitCode {
     let Some(home) = home() else {
         return fail("acola", "HOME is not set");
     };
-    match run_build(&home, &host, &reach, argv, stats, trace, read_only) {
+    match run_build(&home, &host, &reach, argv, opts) {
         Ok(code) => ExitCode::from(code),
         Err(e) => fail("acola", e),
     }
@@ -347,10 +361,14 @@ fn run_build(
     host: &str,
     reach: &Reach,
     argv: &[OsString],
-    stats: bool,
-    trace: Option<String>,
-    read_only: bool,
+    opts: RunOptions,
 ) -> Result<u8, Box<dyn std::error::Error>> {
+    let RunOptions {
+        stats,
+        trace,
+        read_only,
+        keep_setid,
+    } = opts;
     let umask = umask();
     let cwd = std::env::current_dir()?;
     let root = tree_root(&cwd);
@@ -385,6 +403,7 @@ fn run_build(
         umask,
         trace,
         read_only,
+        keep_setid,
     };
     let outcome = session::run(
         params,
