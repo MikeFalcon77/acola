@@ -10,6 +10,7 @@ use std::time::Duration;
 use acola_proto::fuzz::Rng;
 
 use crate::Result;
+use crate::codec::Encoder;
 use crate::lane::{Config, Event, Inbound, Outbound};
 
 /// TCP segment size of the simulated path.
@@ -139,6 +140,7 @@ pub trait App {
 /// One end: its lane core and its session.
 pub struct Side<A> {
     pub out: Outbound,
+    enc: Encoder,
     inb: Inbound,
     pub app: A,
 }
@@ -146,14 +148,15 @@ pub struct Side<A> {
 impl<A: App> Side<A> {
     fn new(cfg: Config, app: A) -> Result<Side<A>> {
         Ok(Side {
-            out: Outbound::new(cfg)?,
+            out: Outbound::new(cfg),
+            enc: Encoder::new(cfg.codec)?,
             inb: Inbound::new(cfg.codec.measure)?,
             app,
         })
     }
 
     fn deliver(&mut self, now: Duration, data: &[u8]) -> Result<()> {
-        let Side { out, inb, app } = self;
+        let Side { out, inb, app, .. } = self;
         let fed = inb.feed(data, |e| match e {
             Event::Frame { ty, body } => app.frame(now, ty, body, out),
             Event::Control(c) => {
@@ -206,7 +209,7 @@ impl<L: App, R: App> Sim<L, R> {
         side.app.tick(now, &mut side.out);
         if path.room() {
             buf.clear();
-            side.out.poll(now, buf)?;
+            side.out.poll(&mut side.enc, now, buf)?;
             path.write(buf);
         }
         Ok(())

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use acola_proto::Class;
 
+use crate::codec::Encoder;
 use crate::lane::{Config, Event, Inbound, Outbound};
 use crate::sched::Job;
 use crate::{Error, Result};
@@ -133,7 +134,7 @@ impl Link {
     {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
-                out: Outbound::new(cfg)?,
+                out: Outbound::new(cfg),
                 closing: false,
                 stopped: false,
                 error: None,
@@ -143,6 +144,7 @@ impl Link {
         });
         let handle = Handle(shared.clone());
         let mut inbound = Inbound::new(cfg.codec.measure)?;
+        let mut enc = Encoder::new(cfg.codec)?;
         let h = handle.clone();
         let reader = std::thread::Builder::new()
             .name("acola-lane-read".into())
@@ -157,7 +159,7 @@ impl Link {
         let writer = std::thread::Builder::new()
             .name("acola-lane-write".into())
             .spawn(move || {
-                let r = guarded("lane writer", || write_loop(&h.0, &mut writer));
+                let r = guarded("lane writer", || write_loop(&h.0, &mut enc, &mut writer));
                 drop(writer);
                 h.0.stop(&r);
                 r
@@ -226,7 +228,10 @@ where
     }
 }
 
-fn write_loop<W: Write>(shared: &Shared, writer: &mut W) -> Result<()> {
+/// Writes the frames the outbound state lets go. Bodies are compressed without the lock, so
+/// the session and the reader are not held up meanwhile; this one thread encodes in the order
+/// it cuts, so a zstd stream's order is the wire's.
+fn write_loop<W: Write>(shared: &Shared, enc: &mut Encoder, writer: &mut W) -> Result<()> {
     let mut buf = Vec::new();
     loop {
         let mut s = shared.lock();
@@ -236,7 +241,19 @@ fn write_loop<W: Write>(shared: &Shared, writer: &mut W) -> Result<()> {
             }
             let now = shared.start.elapsed();
             buf.clear();
-            let wake = s.out.poll(now, &mut buf)?;
+            s.out.poll_control(now, &mut buf);
+            let mut made = 0;
+            while let Some(c) = s.out.next(now, made) {
+                s.out.peer_rates_to(enc);
+                drop(s);
+                // The class shrank: wake who waits for room now, not after the batch's encoding.
+                shared.cv.notify_all();
+                let e = enc.encode(c.piece.ty, &c.piece.body, c.raw, c.link, &mut buf)?;
+                made += c.piece.body.len();
+                s = shared.lock();
+                s.out.sent(now, c.piece.class, e);
+            }
+            let wake = s.out.finish(now, made);
             if !buf.is_empty() {
                 break;
             }
@@ -252,8 +269,6 @@ fn write_loop<W: Write>(shared: &Shared, writer: &mut W) -> Result<()> {
             };
         }
         drop(s);
-        // Frames were cut: wake who waits for a class to drain.
-        shared.cv.notify_all();
         writer.write_all(&buf)?;
         writer.flush()?;
     }
