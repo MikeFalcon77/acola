@@ -7,6 +7,11 @@
 //! names, mode and times as later operations change them, and renames the content into place
 //! once the last byte arrives. Operations that cannot be applied are collected for APPLIED and
 //! for exit 70.
+//!
+//! Setuid and setgid are dropped from the modes the applier sets, unless the user keeps them
+//! ([`Applier::keep_setid`]): the build host decides content, so it must not make a program that
+//! runs as the user's group or as the user. Setgid stays on a directory, where it only gives new
+//! files the directory's group.
 
 use acola_proto::system_time;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -17,7 +22,9 @@ use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use acola_proto::{Applied, AppliedOutput, ApplyError, HashAnswer, LocalMsg, NodeRef, RemoteMsg};
+use acola_proto::{
+    Applied, AppliedOutput, ApplyError, HashAnswer, Kind, LocalMsg, NodeRef, RemoteMsg,
+};
 
 use crate::node::{Located, Tree};
 use crate::platform::{self, RawEntry, Stat, err, rename_flags};
@@ -215,6 +222,9 @@ impl Report {
 
 type Name = (NodeRef, Box<[u8]>);
 
+const S_ISUID: u32 = 0o4000;
+const S_ISGID: u32 = 0o2000;
+
 /// CLOSE_WRITE's content: its id, size and journal sequence number.
 #[derive(Clone, Copy)]
 struct Content {
@@ -318,6 +328,8 @@ pub struct Applier {
     hashed: Vec<HashAnswer>,
     /// Set by [`Applier::finish`], or by another thread through [`Applier::stopper`].
     stopped: Arc<AtomicBool>,
+    /// Setuid and setgid in the build's modes are applied (`--keep-setid`).
+    keep_setid: bool,
     /// Called before each piece of a file is hashed.
     #[cfg(test)]
     pub(crate) on_hash: Option<Box<dyn FnMut() + Send>>,
@@ -344,9 +356,34 @@ impl Applier {
             outputs: Vec::new(),
             hashed: Vec::new(),
             stopped: Arc::default(),
+            keep_setid: false,
             #[cfg(test)]
             on_hash: None,
         }
+    }
+
+    /// Applies setuid and setgid as the build sets them; by default they are dropped.
+    #[must_use]
+    pub fn keep_setid(mut self, keep: bool) -> Applier {
+        self.keep_setid = keep;
+        self
+    }
+
+    /// The permission bits of `mode` to set on an object of `kind`: without
+    /// [`Applier::keep_setid`], setuid and setgid are dropped, but setgid stays on a directory.
+    fn allowed(&self, mode: u32, kind: Kind) -> u32 {
+        let mode = mode & 0o7777;
+        match (self.keep_setid, kind) {
+            (true, _) => mode,
+            (false, Kind::Dir) => mode & !S_ISUID,
+            (false, _) => mode & !(S_ISUID | S_ISGID),
+        }
+    }
+
+    /// [`Applier::allowed`] for an object whose content stays as it is: set-id bits it already
+    /// has (`had`) stay if the build keeps them.
+    fn kept(&self, mode: u32, kind: Kind, had: u32) -> u32 {
+        self.allowed(mode, kind) | (mode & had & (S_ISUID | S_ISGID))
     }
 
     /// A flag that stops the applier when set, from any thread: journal operations and WDATA
@@ -604,10 +641,13 @@ impl Applier {
                 name,
                 object,
                 mode,
-            } => self.make(parent, &name, object, |d, n| {
-                platform::mkdir_at(d, n, 0o700)?;
-                platform::set_mode_at(d, n, mode)
-            }),
+            } => {
+                let mode = self.allowed(mode, Kind::Dir);
+                self.make(parent, &name, object, |d, n| {
+                    platform::mkdir_at(d, n, 0o700)?;
+                    platform::set_mode_at(d, n, mode)
+                })
+            }
             OpKind::Symlink {
                 parent,
                 name,
@@ -965,8 +1005,17 @@ impl Applier {
             platform::open_write_at(l.dir.as_fd(), &l.name)
                 .and_then(|f| f.set_len(size))
                 .at(path)?;
+            // The kernel keeps set-id bits on root's truncation and drops them on others': the
+            // file gets what the applier allows either way (a mode, below, does the same).
+            if mode.is_none() && l.stat.mode & (S_ISUID | S_ISGID) != 0 {
+                let mode = self.allowed(l.stat.mode, l.stat.kind);
+                platform::set_mode_at(l.dir.as_fd(), &l.name, mode).at(path)?;
+            }
         }
         if let Some(mode) = mode {
+            // A size changes the content: set-id bits it had go then.
+            let had = if size.is_none() { l.stat.mode } else { 0 };
+            let mode = self.kept(mode, l.stat.kind, had);
             platform::set_mode_at(l.dir.as_fd(), &l.name, mode).at(path)?;
         }
         if atime.is_some() || mtime.is_some() {
@@ -1058,7 +1107,7 @@ impl Applier {
         let same = self.tree.dir_fd(parent).and_then(|dir| {
             let file = platform::open_read_at(dir.as_fd(), &name)?;
             let st = platform::fstat(file.as_fd())?;
-            if st.kind != acola_proto::Kind::File || st.size != c.size {
+            if st.kind != Kind::File || st.size != c.size {
                 return Ok(None);
             }
             Ok(self
@@ -1075,8 +1124,9 @@ impl Applier {
             return false;
         };
         let p = self.take_pending(obj).unwrap();
-        if let Some(mode) = p.mode
-            && mode & 0o7777 != st.mode & 0o7777
+        // Set-id bits the file already has may stay: its content is the same.
+        if let Some(mode) = p.mode.map(|m| self.kept(m, Kind::File, st.mode))
+            && mode != st.mode & 0o7777
             && let Err(e) = platform::set_mode_at(dir.as_fd(), &name, mode)
         {
             let path = self.tree.display_in(parent, &name);
@@ -1223,11 +1273,18 @@ impl Applier {
             r => r,
         }
         .at(path)?;
+        let mut truncated = false;
         let written = (|| {
             if platform::fstat(f.as_fd())?.ino != inode.0 {
                 return Err(err(libc::ESTALE));
             }
+            // Root's writes keep set-id bits: they go before the build's content comes in.
+            if !self.keep_setid && l.stat.mode & (S_ISUID | S_ISGID) != 0 {
+                let mode = self.allowed(l.stat.mode, Kind::File);
+                f.set_permissions(Permissions::from_mode(mode))?;
+            }
             f.set_len(0)?;
+            truncated = true;
             if let Some(up) = up {
                 let mut src = &up.file;
                 // Through a large buffer: io::copy's own is 8 KiB where the kernel cannot copy.
@@ -1239,11 +1296,14 @@ impl Applier {
             Ok(())
         })();
         // Writing may clear set-id bits: the mode is set whether or not it changed, and also
-        // after a failure, as the file may have been made writable.
-        let mode = p.mode.unwrap_or(l.stat.mode);
-        written
-            .at(path)
-            .inspect_err(|_| drop(f.set_permissions(Permissions::from_mode(mode & 0o7777))))?;
+        // after a failure, as the file may have been made writable. Set-id bits the file had go
+        // too, unless kept: its content is the build's now. A failure before the content changed
+        // puts the file's own mode back.
+        let mode = self.allowed(p.mode.unwrap_or(l.stat.mode), Kind::File);
+        written.at(path).inspect_err(|_| {
+            let back = if truncated { mode } else { l.stat.mode };
+            drop(f.set_permissions(Permissions::from_mode(back)));
+        })?;
         set_attrs(&f, p.truncate, Some(mode), p.atime, p.mtime).at(path)?;
         platform::fstat(f.as_fd()).at(path)
     }
@@ -1259,7 +1319,8 @@ impl Applier {
     ) -> Result<(OwnedFd, Stat), Fail> {
         let path = || self.tree.display_in(parent, name);
         let f = &up.file;
-        set_attrs(f, p.truncate, p.mode, p.atime, p.mtime).at(path)?;
+        let mode = p.mode.map(|m| self.allowed(m, Kind::File));
+        set_attrs(f, p.truncate, mode, p.atime, p.mtime).at(path)?;
         let dir = self.dir(parent)?;
         let flags = if p.replaces {
             0

@@ -225,6 +225,11 @@ The applier (`acola-local`) applies the journal in order:
   64 MiB of results wait for it does reading from the agent pause, requests included.
 - Times pass through unchanged in both directions, so git, make and other tools that compare
   them see the build's times.
+- Setuid and setgid are dropped from the modes the build sets, and from a file whose content the
+  build replaces, unless the user runs with `--keep-setid`. A file whose content stays as it is
+  keeps the bits it already has, unless the build removes them. Setgid stays on a directory,
+  where it only gives new files the directory's group. The option is the client's alone, never `.acola`,
+  which is in the tree the build writes.
 - A rewritten file with other hard links is written in place once all its content is there, so
   every name gets it.
 - Results that cannot be applied are collected, not fatal on the spot: two names differing only

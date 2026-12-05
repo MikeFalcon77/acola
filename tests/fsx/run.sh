@@ -31,6 +31,7 @@ out=$(cd "$out" && pwd -P)
 log=$out/log
 ops=${FSX_OPS:-5000}
 failed=0
+flags= # extra acola flags for build()
 
 ok() { echo "ok   $1"; }
 fail() {
@@ -58,7 +59,7 @@ build() {
 	t=$1 n=$2
 	shift 2
 	# shellcheck disable=SC2016 # expanded by the build's sh
-	(cd "$out/$t" && "$acola" --stats "$host" -- sh -c \
+	(cd "$out/$t" && "$acola" ${flags:+"$flags"} --stats "$host" -- sh -c \
 		's=$1; shift; sh ".fsx/$s" "$@" >&2 && exec perl .fsx/manifest.pl .' sh "$@" \
 		>"$log/$n-build.m" 2>"$log/$n.err")
 }
@@ -133,6 +134,9 @@ writeback() {
 		fail "writeback: setup"
 		return
 	fi
+	# The trees are compared mode for mode, and the build makes a setgid file (m2755): keep it as
+	# the build leaves it. Dropping set-id bits by default is tested in acola-local.
+	flags=--keep-setid
 	for step in 1 2; do
 		script=wb-build.sh
 		[ "$step" = 1 ] || script=wb-build2.sh
@@ -146,6 +150,7 @@ writeback() {
 			fail "writeback-$step: the client's tree differs from a local run's"
 		fi
 	done
+	flags=
 	drop "$f0" wb ref
 }
 

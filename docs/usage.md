@@ -62,7 +62,7 @@ Nothing is installed on the host but the agent; it keeps its state in `~/.acola/
 ## Use
 
 ```
-acola [--stats] [--trace-out FILE] [-R] [--ssh CMD | --connect CMD] [--agent PATH] HOST [--] CMD [ARG...]
+acola [--stats] [--trace-out FILE] [-R] [--keep-setid] [--ssh CMD | --connect CMD] [--agent PATH] HOST [--] CMD [ARG...]
 ```
 
 - CMD runs in the same directory below the tree root as acola, with standard input from
@@ -81,6 +81,11 @@ acola [--stats] [--trace-out FILE] [-R] [--ssh CMD | --connect CMD] [--agent PAT
   results are dropped.
 - `-R` serves the tree read-only: writes fail with EROFS, and nothing changes locally; acola
   refuses any result the agent sends and exits 255.
+- Outputs arrive without setuid and setgid: the build host must not make a program here that
+  runs as you or as your group. A file here that has them keeps them while its content stays as
+  it was (a `chmod +x`, or a rewrite with the same content); a file the build rewrites loses
+  them. Setgid on a directory stays. `--keep-setid` applies the bits as the
+  build sets them.
 - The build sees the tree at `~/.acola/work/<tree id>/src`, the same path on every run of the
   same tree, so incremental builds and absolute paths in caches keep working. Only the build's
   mount namespace sees it.

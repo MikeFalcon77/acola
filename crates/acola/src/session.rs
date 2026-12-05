@@ -51,6 +51,8 @@ pub struct Params {
     pub trace: Option<File>,
     /// `-R`: the agent serves the tree read-only, so a result from it is a protocol error.
     pub read_only: bool,
+    /// `--keep-setid`: setuid and setgid in the build's modes are applied, not dropped.
+    pub keep_setid: bool,
 }
 
 /// How the build ended.
@@ -477,7 +479,11 @@ fn run_with(
         room: room.clone(),
     };
     *lock(&pool) = Some(Pool::new(p.tree.clone(), Arc::new(out.clone()), threads)?);
-    let (s, o, applier) = (shared.clone(), out.clone(), Applier::new(p.tree.clone()));
+    let (s, o, applier) = (
+        shared.clone(),
+        out.clone(),
+        Applier::new(p.tree.clone()).keep_setid(p.keep_setid),
+    );
     let stop_applying = applier.stopper();
     // Ends when the queue is closed and applied; `applied` disconnects then.
     let (done, applied) = channel::<()>();
@@ -990,6 +996,7 @@ mod tests {
             umask: 0o027,
             trace: None,
             read_only,
+            keep_setid: false,
         }
     }
 
