@@ -21,17 +21,21 @@ context: |
   2-CPU build host, a WAN link, a LAN link, an older Intel Mac client, an Apple Silicon client).
   Environments available now (since 2026-12-04), only named here:
   - the development Mac: an older Intel Mac client (2020 MacBook, Core i5-1038NG7);
-  - the development host and the performance host: many-core Linux build hosts (RHEL CoreOS 9,
-    kernel 5.14, 2 × 24 cores, 96 threads, 2 NUMA nodes; 187 GB and 251 GB RAM), ~110 ms from
-    the development Mac, no sshfs, reached with a key from the local ssh configuration;
-    user-space tooling may be installed there, never with root;
-  - the development host runs native development and functional checks of the native version;
+  - the performance host: a many-core Linux host (RHEL CoreOS 9, kernel 5.14, 2 × 24 cores,
+    96 threads, 2 NUMA nodes, 251 GB RAM), ~110 ms from the development Mac; it runs only VMs,
+    reached with virtctl and a key from the local ssh configuration, never builds itself;
+  - the development host (since 2026-12-05): a VM on the performance host (Ubuntu 26.04, 16
+    unpinned vCPUs, 32 GB, root in the guest, sshfs installed) for native development, unit
+    tests, functional checks of the native version and checks that need root (netem, user
+    namespaces); never for timed runs;
   - the performance host runs a client VM and a builder VM, linked by SR-IOV VFs (a LAN link,
     ~0.1 ms); netem in the VMs (root there) emulates a WAN link (~100 ms, ~6 MB/s), and a 2-CPU
     VM can stand in for a 2-CPU build host. sshfs may be installed in the VMs, so the smoke suite
     through `sshfs/acola` and every comparison with sshfs/ run from the client VM to the builder
     VM, as do performance gates.
-  Facts recorded on an earlier 2-CPU Ubuntu build host (kernel 6.8, 121 ms, ~6 MB/s) stay.
+  Facts recorded on an earlier 2-CPU Ubuntu build host (kernel 6.8, 121 ms, ~6 MB/s) and on the
+  earlier bare-metal development host (RHEL CoreOS 9, kernel 5.14, 96 threads, 187 GB RAM, no
+  root, until 2026-12-05) stay.
   Never install packages on build hosts; ask the user.
   Toolchains on a build host or VM go in the user's home, never system-wide: `g` for Go, `rustup`
   for Rust, `n` for Node.js and `uv` for Python, with the managers and the tools they install in

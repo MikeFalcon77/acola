@@ -8,9 +8,10 @@ How a Linux build host or test VM is prepared for acola, the prototype and the b
 - **Builder VM** and **client VM**: the performance pair, linked by SR-IOV VFs, pinned to whole
   cores on one NUMA node; their shapes are in [BENCHMARKS.md](../BENCHMARKS.md). They run timed
   work only: the corpus, gates and the smoke suite.
-- **Scratch builder VM**: [kubevirt/scratch-builder.yaml](kubevirt/scratch-builder.yaml), 16
-  unpinned vCPUs, 32 GiB, 500 GiB, pod network only. It is for development (building acola, unit
-  tests, repros) and for checks that need root in the guest, such as netem; never for timed runs.
+- **Development VM** (the development host): [kubevirt/development-vm.yaml](kubevirt/development-vm.yaml),
+  16 unpinned vCPUs, 32 GiB, 500 GiB, pod network only. It is for development (building acola,
+  unit tests, repros) and for checks that need root in the guest, such as netem; never for timed
+  runs.
 
 Reach a VM with `virtctl ssh`, or with an ssh `ProxyCommand` of
 `virtctl -n <namespace> port-forward --stdio=true vmi/%h 22`.

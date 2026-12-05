@@ -1,17 +1,17 @@
-# Scratch build host for development and for checks that need root in the guest (netem, user
+# The development host: a VM for development and for checks that need root in the guest (netem, user
 # namespaces): Ubuntu 26.04, 16 vCPUs (16 cores, 1 thread), not pinned, 32Gi RAM without
 # hugepages, 500Gi disk, pod network only, reached with virtctl. Setup: ../README.md.
 # Replace <namespace> and <ssh public key>.
 apiVersion: kubevirt.io/v1
 kind: VirtualMachine
 metadata:
-  name: scratch-builder
+  name: development-vm
   namespace: <namespace>
 spec:
   runStrategy: Always
   dataVolumeTemplates:
     - metadata:
-        name: scratch-builder-rootdisk
+        name: development-vm-rootdisk
       spec:
         sourceRef:
           kind: DataSource
@@ -24,7 +24,7 @@ spec:
   template:
     metadata:
       labels:
-        app: scratch-builder
+        app: development-vm
     spec:
       domain:
         cpu:
@@ -51,12 +51,12 @@ spec:
       volumes:
         - name: rootdisk
           dataVolume:
-            name: scratch-builder-rootdisk
+            name: development-vm-rootdisk
         - name: cloudinitdisk
           cloudInitNoCloud:
             userData: |
               #cloud-config
-              hostname: scratch-builder
+              hostname: development-vm
               ssh_authorized_keys:
                 - <ssh public key>
               packages:
