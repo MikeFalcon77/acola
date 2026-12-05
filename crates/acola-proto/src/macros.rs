@@ -180,7 +180,7 @@ macro_rules! protocol {
                     )* )?
                 }
                 fn decode_body(r: &mut $crate::wire::Reader<'de>) -> $crate::Result<Self> {
-                    #[allow(unused_mut)]
+                    #[allow(unused_mut, reason = "records without tagged fields never reassign `m`")]
                     let mut m = $rname {
                         $( $fname: <$fty as $crate::wire::Wire<'de>>::decode(r)?, )*
                         $( $( $tname: None, )* )?
@@ -277,7 +277,6 @@ macro_rules! protocol {
                 )*];
 
                 fn info(&self) -> &'static $crate::docs::MessageInfo {
-                    #[allow(dead_code)]
                     enum Ix { $($var),* }
                     let i = match self { $( Self::$var(_) => Ix::$var as usize, )* };
                     &Self::MESSAGES[i]

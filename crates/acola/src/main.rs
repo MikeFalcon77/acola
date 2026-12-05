@@ -272,7 +272,7 @@ fn umask() -> u32 {
     let m = unsafe { libc::umask(0o022) };
     // SAFETY: as above.
     unsafe { libc::umask(m) };
-    #[allow(clippy::useless_conversion)] // mode_t is u16 on macOS
+    #[allow(clippy::useless_conversion, reason = "mode_t is u16 on macOS")]
     u32::from(m)
 }
 

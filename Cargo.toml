@@ -21,6 +21,9 @@ blake3 = "1.8"
 fuser = { version = "0.19", default-features = false }
 libc = "0.2"
 
+[workspace.lints.clippy]
+allow_attributes_without_reason = "deny"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
