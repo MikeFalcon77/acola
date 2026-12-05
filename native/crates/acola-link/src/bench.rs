@@ -386,6 +386,7 @@ fn agent_frame(
                 cache: None,
                 staging_free: 0,
                 lane_token: None,
+                decodes: acola_proto::hello::decodes::<LocalMsg>(),
             })));
         }
         LocalMsg::Run(run) => {
@@ -658,6 +659,7 @@ pub fn drive<R: Read + Send + 'static, W: Write + Send + 'static>(
         root: NodeRef(1),
         root_attr: attr(),
         journal: None,
+        decodes: acola_proto::hello::decodes::<RemoteMsg>(),
     })));
     let mut report = Report::default();
     match wait(&rx, &link, "the agent's HELLO", 60.0)? {

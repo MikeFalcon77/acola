@@ -16,7 +16,7 @@ Users: developers whose machine is slower than a build host, and teams that shar
 
 These span every change, so they live in `openspec/reference/project/`, outside this change:
 
-- `requirements.md`: the project requirements R1–R22 with the specs that state them, and the
+- `requirements.md`: the project requirements R1–R23 with the specs that state them, and the
   comparison of acola with existing projects and products, with what acola takes from them.
 - `execution-plan.md`: the order of work across all changes, with gates.
 
@@ -66,6 +66,19 @@ without root) and windows-client.
   the agent's user (build-environments E1–E4); cross builds for every supported tool are part of
   it, with examples (E5, E8).
 - Large trees are in scope: the Linux kernel, FreeBSD's userland and kernel (tool-integration T6).
+
+### P8. Compatibility across releases
+
+- A hard requirement (R23): acola's components are installed at different times, so every
+  protocol between them works both ways across releases: an older client with a newer agent, and
+  a newer client with an older agent; in later modes also the daemon, a server and the
+  coordinator with clients and with each other.
+- Support window: a release accepts the protocol versions of every release from the 12 months
+  before it, and at least the two versions before its own. Unbounded support is impossible; a
+  version outside the window ends with an error naming both releases and the side to update.
+- How: native-protocol D5. Peers negotiate the lower version and the common capabilities, fixed
+  fields never change, new fields are tagged and skipped when unknown, and what a peer cannot
+  skip is sent only once agreed. Each mode's change adds its messages under these rules.
 
 ### P3. Transports and access
 

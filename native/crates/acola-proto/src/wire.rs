@@ -1,5 +1,5 @@
 //! Field encodings: LEB128 varints (zigzag for signed), fixed byte arrays, length-prefixed bytes,
-//! optional values and lists.
+//! optional values, lists and tagged fields.
 
 use crate::error::{Error, Result};
 
@@ -48,6 +48,46 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Calls `f` with each tagged field's tag and value, to the end of `r`. Tags rise strictly from 1.
+pub fn for_each_tagged<'a>(
+    r: &mut Reader<'a>,
+    mut f: impl FnMut(u64, Reader<'a>) -> Result<()>,
+) -> Result<()> {
+    let mut last = 0;
+    while r.remaining() > 0 {
+        let tag = r.varint()?;
+        if tag <= last {
+            return Err(Error::TagOrder { tag, after: last });
+        }
+        last = tag;
+        let value = <&'a [u8]>::decode(r)?;
+        f(tag, Reader::new(value))?;
+    }
+    Ok(())
+}
+
+/// Appends a tagged field: `tag varint | len varint | value`.
+pub fn put_tagged<'a, T: Wire<'a>>(out: &mut Vec<u8>, tag: u64, v: &T) {
+    put_varint(out, tag);
+    put_varint(out, v.encoded_len() as u64);
+    v.encode(out);
+}
+
+/// Bytes of a tagged field.
+pub fn tagged_len<'a, T: Wire<'a>>(tag: u64, v: &T) -> usize {
+    let n = v.encoded_len();
+    varint_len(tag) + varint_len(n as u64) + n
+}
+
+/// Decodes a known tagged field's value, which must fill its length.
+pub fn tagged_value<'a, T: Wire<'a>>(tag: u64, mut r: Reader<'a>) -> Result<T> {
+    let v = T::decode(&mut r)?;
+    if r.remaining() != 0 {
+        return Err(Error::TaggedLength(tag));
+    }
+    Ok(v)
+}
+
 pub fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push(v as u8 | 0x80);
@@ -77,6 +117,14 @@ pub trait Wire<'a>: Sized {
     fn encode(&self, out: &mut Vec<u8>);
     fn encoded_len(&self) -> usize;
     fn decode(r: &mut Reader<'a>) -> Result<Self>;
+}
+
+/// A message body (D5): fixed fields, then tagged fields to the end of the body.
+pub trait Body<'a>: Sized {
+    fn body_len(&self) -> usize;
+    fn encode_body(&self, out: &mut Vec<u8>);
+    /// Tagged fields this build does not know are skipped.
+    fn decode_body(r: &mut Reader<'a>) -> Result<Self>;
 }
 
 /// How a field type is named in `protocol.md`.

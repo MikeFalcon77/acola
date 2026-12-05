@@ -20,6 +20,8 @@ checked against.
   takes from them.
 - The roadmap: `native-protocol`, then `persistent-mode`, `server-mode` and `cluster-mode`,
   ordered step by step in `openspec/reference/project/execution-plan.md`.
+- Compatibility across releases as a hard requirement (P8): every acola component works with
+  older and newer releases of the others within a support window, in both directions.
 - Cross-mode checks (same results in every mode, no tree content at rest, no file names in
   metrics) as tasks that run once the modes exist.
 

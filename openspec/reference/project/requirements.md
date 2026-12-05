@@ -43,6 +43,7 @@ MacBook included, and teams that share build hosts.
 | R20 | Linters, type checkers and security scanners (golangci-lint, govulncheck, clippy, tsc, ESLint, Trivy, Semgrep and others) offload as transparently as builds, with examples | build-tool-integration | tool-integration (T9) |
 | R21 | Any way into a host: a custom ssh command, a connect command (`virtctl ssh`, `kubectl exec`), and direct sessions through forwarded ports | tree-transport | native-protocol (D26) |
 | R22 | Unit tests run on the build host as builds do (Cargo, Go, Maven, Gradle, npm, Bun, Python, .NET, CTest, SwiftPM, Make), with output, exit code and reports as the same command gives directly on the host (local paths in reports), for the host's own arch by default; tests that need the client run locally, are skipped or fail, with a message | build-tool-integration | tool-integration (T11) |
+| R23 | Wire compatibility both ways, a hard requirement: an older client works with a newer agent, and a newer client with an older agent, for every pair of releases within the support window (12 months, and at least the two previous protocol versions); the same holds between every acola component in every mode | tree-transport, operating-modes | native-protocol (D5), project-requirements P8, each mode's change |
 
 Where the rest is:
 
@@ -52,6 +53,7 @@ Where the rest is:
 - Builds as they are, environments and cross builds: project-requirements P7.
 - Modes and roadmap: project-requirements P2; the order of work: `execution-plan.md`.
 - Transports and access, the security model, observability: project-requirements P3–P5.
+- Compatibility across releases: project-requirements P8, native-protocol D5.
 - Non-goals: project-requirements P6.
 
 ## Existing projects

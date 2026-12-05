@@ -1,29 +1,34 @@
-//! Version and capability negotiation in HELLO (D5, task 2.3).
+//! Version and capability negotiation in HELLO (D5, tasks 2.3 and 2.5).
 //!
 //! Both HELLOs start with a [`HelloHead`], whose layout never changes. A peer decodes it before
 //! the rest, so a peer whose HELLO has a different layout still gets an error naming both
-//! versions.
+//! versions. Peers within the support window always overlap; the session speaks the lower
+//! version.
 
 use std::fmt;
 
+use crate::docs::MessageInfo;
 use crate::error::{Error, Result};
+use crate::message::Message;
 use crate::messages::HelloHead;
 use crate::wire::{Reader, Wire};
 
 /// Protocol version spoken by this build.
 pub const PROTOCOL_VERSION: u32 = 1;
 
-/// Oldest peer protocol version this build accepts.
+/// Oldest peer protocol version this build accepts. It rises only past every version of the
+/// releases from the last 12 months, and stays at least two below [`PROTOCOL_VERSION`] (D5).
 pub const MIN_PEER_VERSION: u32 = 1;
+const _: () =
+    assert!(MIN_PEER_VERSION <= PROTOCOL_VERSION.saturating_sub(2) || MIN_PEER_VERSION == 1);
 
 /// This build's release, sent in HELLO for error messages.
 pub const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
-/// Capability bits in HELLO. A feature is used only when both sides offer it; a field added to
-/// the end of a message is sent only under its capability (D5).
-/// The capabilities this release offers.
+/// The capabilities this release offers. A feature is used only when both sides offer it (D5).
 pub const OFFER: u64 = caps::ZSTD | caps::FAST_CODEC;
 
+/// Capability bits in HELLO. A peer ignores bits it does not know.
 pub mod caps {
     pub const ZSTD: u64 = 1 << 0;
     pub const FAST_CODEC: u64 = 1 << 1;
@@ -74,6 +79,58 @@ impl<'a> HelloHead<'a> {
         Self::decode(&mut Reader::new(body))
     }
 }
+
+/// A set of message codes of one direction, as HELLO's `decodes` carries it: bit `c % 8` of byte
+/// `c / 8` for code `c`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Codes(pub [u8; 32]);
+
+impl Codes {
+    pub const fn of(codes: &[u8]) -> Codes {
+        let mut set = [0u8; 32];
+        let mut i = 0;
+        while i < codes.len() {
+            set[codes[i] as usize / 8] |= 1 << (codes[i] % 8);
+            i += 1;
+        }
+        Codes(set)
+    }
+
+    /// The codes of a message table.
+    pub fn table(table: &[MessageInfo]) -> Codes {
+        let mut set = [0u8; 32];
+        for m in table {
+            set[m.code as usize / 8] |= 1 << (m.code % 8);
+        }
+        Codes(set)
+    }
+
+    pub const fn has(&self, code: u8) -> bool {
+        self.0[code as usize / 8] & 1 << (code % 8) != 0
+    }
+
+    /// What a peer decodes: its HELLO's `decodes`, or `protocol_1` when it sent none.
+    pub fn peer(decodes: Option<[u8; 32]>, protocol_1: Codes) -> Codes {
+        decodes.map_or(protocol_1, Codes)
+    }
+}
+
+/// HELLO's `decodes` for this build, which receives messages `M`.
+pub fn decodes<'a, M: Message<'a>>() -> Option<[u8; 32]> {
+    Some(Codes::table(M::MESSAGES).0)
+}
+
+/// The local → remote codes of protocol 1, which an agent that sends no `decodes` decodes. Frozen.
+pub const PROTOCOL_1_LOCAL: Codes = Codes::of(&[
+    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x10, 0x11, 0x12, 0x13,
+    0x14, 0x18, 0x20,
+]);
+
+/// The remote → local codes of protocol 1, which a client that sends no `decodes` decodes. Frozen.
+pub const PROTOCOL_1_REMOTE: Codes = Codes::of(&[
+    0x01, 0x02, 0x03, 0x04, 0x05, 0x07, 0x08, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x20, 0x21,
+    0x22, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x40,
+]);
 
 /// What a session uses once both HELLOs are in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,10 +184,17 @@ pub struct VersionMismatch {
 
 impl fmt::Display for VersionMismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Within the support window this cannot happen, so one side is older than the other
+        // accepts.
+        let older = if self.remote.version < self.local.min_version {
+            "remote"
+        } else {
+            "local"
+        };
         write!(
             f,
-            "incompatible protocol versions: local {}, remote {}; install the same release on \
-             both sides (acola --install HOST)",
+            "incompatible protocol versions: local {}, remote {}; the {older} release is older \
+             than the other side supports: update it (the agent with acola --install HOST)",
             self.local, self.remote
         )
     }
@@ -174,6 +238,7 @@ mod tests {
             cache: None,
             staging_free: 1 << 30,
             lane_token: None,
+            decodes: None,
         }
     }
 
@@ -184,7 +249,7 @@ mod tests {
             PROTOCOL_VERSION,
             1,
             b"0.1.0",
-            caps::ZSTD | caps::FAST_CODEC | 1 << 40,
+            caps::ZSTD | caps::FAST_CODEC | 1 << 40 | 1 << 63,
         );
         let agreed = negotiate(&local, &remote).unwrap();
         assert_eq!(
@@ -211,7 +276,7 @@ mod tests {
     fn incompatible_versions_name_both() {
         // A newer agent with a HELLO layout this build cannot decode past its head.
         let mut body = Vec::new();
-        remote_hello(head(9, 7, b"0.9.0", 0)).encode(&mut body);
+        crate::wire::Body::encode_body(&remote_hello(head(9, 7, b"0.9.0", 0)), &mut body);
         body.truncate(12);
         body.extend_from_slice(&[0xff; 4]);
         let mut frame = Vec::new();
@@ -235,6 +300,7 @@ mod tests {
         for want in [
             format!("local acola {RELEASE} speaks protocol {PROTOCOL_VERSION}"),
             "remote acola 0.9.0 speaks protocol 9 (accepts 7-9)".into(),
+            "the local release is older than the other side supports".into(),
         ] {
             assert!(text.contains(&want), "{text:?} lacks {want:?}");
         }
@@ -252,6 +318,30 @@ mod tests {
             text.contains("remote acola 0.2.0 speaks protocol 2"),
             "{text}"
         );
+        assert!(text.contains("the remote release is older"), "{text}");
+        assert!(text.contains("acola --install HOST"), "{text}");
+    }
+
+    #[test]
+    fn message_codes() {
+        // Protocol 1's sets are frozen: this build still decodes every code in them.
+        for (v1, table) in [
+            (PROTOCOL_1_LOCAL, LocalMsg::MESSAGES),
+            (PROTOCOL_1_REMOTE, RemoteMsg::MESSAGES),
+        ] {
+            let ours = Codes::table(table);
+            assert!((0..=255).all(|c| !v1.has(c) || ours.has(c)));
+        }
+        assert_eq!(Codes::table(LocalMsg::MESSAGES), PROTOCOL_1_LOCAL);
+        assert_eq!(Codes::table(RemoteMsg::MESSAGES), PROTOCOL_1_REMOTE);
+
+        // A peer that sends no set (an older build) decodes protocol 1; a newer peer's set is
+        // taken as it is, codes this build does not know included.
+        assert_eq!(Codes::peer(None, PROTOCOL_1_LOCAL), PROTOCOL_1_LOCAL);
+        let newer = Codes::of(&[0x01, 0x10, 0xfe]);
+        let peer = Codes::peer(Some(newer.0), PROTOCOL_1_LOCAL);
+        assert!(peer.has(0xfe) && peer.has(0x10) && !peer.has(0x18));
+        assert_eq!(decodes::<RemoteMsg>(), Some(PROTOCOL_1_REMOTE.0));
     }
 
     #[test]
@@ -274,6 +364,7 @@ mod tests {
             root: NodeRef(7),
             root_attr: attr,
             journal: None,
+            decodes: None,
         };
         let remote = remote_hello(head(5, 3, b"y", caps::LANES));
         let mut frames = Vec::new();

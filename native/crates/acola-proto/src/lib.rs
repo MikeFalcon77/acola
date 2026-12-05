@@ -19,6 +19,8 @@ mod messages;
 pub mod wire;
 
 #[cfg(test)]
+mod compat_tests;
+#[cfg(test)]
 mod tests;
 
 pub use class::Class;

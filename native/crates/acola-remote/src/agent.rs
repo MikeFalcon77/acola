@@ -179,6 +179,7 @@ fn frame(h: &Handle, s: &Shared, opts: &Options, ty: u8, body: &[u8]) -> Result<
                 cache: None,
                 staging_free: free,
                 lane_token: None,
+                decodes: acola_proto::hello::decodes::<LocalMsg>(),
             })));
         }
         LocalMsg::Run(r) => {

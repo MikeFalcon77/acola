@@ -38,6 +38,22 @@ one-shot mode.
   with default settings
 - **THEN** within 2 seconds no process of that build runs on the server
 
+### Requirement: Compatibility across releases
+Every acola component SHALL work with older and newer releases of the components it talks to,
+in both directions, for every pair of releases within the support window: each release SHALL
+accept the protocol versions of every release from the 12 months before it, and at least the two
+protocol versions before its own. A pair outside the window SHALL end with an error before the
+command starts, naming both releases and the side to update.
+
+#### Scenario: Newer client, older agent
+- **WHEN** acola is updated on the client and the agent on the build host is a release from 6
+  months earlier
+- **THEN** `acola HOST -- make` builds without reinstalling the agent
+
+#### Scenario: Older client, newer server
+- **WHEN** a server runs a newer release than a client, within the support window
+- **THEN** the client's builds run, using only features both releases know
+
 ### Requirement: Fallback to a simpler mode
 When a component of the chosen mode cannot be reached, such as the local daemon, a server or the
 coordinator, acola SHALL fall back to the next simpler mode it is allowed to use and print one line

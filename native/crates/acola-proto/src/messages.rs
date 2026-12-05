@@ -210,7 +210,10 @@ protocol! {
             root: NodeRef,
             root_attr: Attr<'a>,
             /// Local journal position now; none where there is no persistent journal.
-            journal: Option<JournalToken>,
+            journal: Option<JournalToken>;
+            /// Remote → local message codes the client decodes (`hello::Codes`); absent: protocol
+            /// 1's. Tag 1 is kept for capabilities past 64 bits.
+            2 => decodes: [u8; 32],
         }
         /// First frame on a direct socket (D17).
         Connect {
@@ -320,7 +323,10 @@ protocol! {
             /// Free bytes in staging.
             staging_free: u64,
             /// Direct sockets only: the token further lanes present (D17).
-            lane_token: Option<[u8; 32]>,
+            lane_token: Option<[u8; 32]>;
+            /// Local → remote message codes the agent decodes (`hello::Codes`); absent: protocol
+            /// 1's. Tag 1 is kept for capabilities past 64 bits.
+            2 => decodes: [u8; 32],
         }
         /// `tcp-plain` only: the listener's nonce and signature (D17).
         RemoteAuth {

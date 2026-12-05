@@ -2,6 +2,10 @@
 //! enums, the records, one enum of messages per direction with their codecs and priority
 //! classes, `Arbitrary` for property tests and fuzzing, and the registries `protocol.md` is
 //! generated from.
+//!
+//! A record lists its fixed fields, then optionally `;` and its tagged fields as
+//! `TAG => name: Type`, each an `Option<Type>` in the struct. Tagged fields are encoded only at
+//! the end of a message body, so only message bodies have them.
 
 /// A message's priority class: one class, or `reply | push` chosen by whether `req` is set.
 macro_rules! class_of {
@@ -15,6 +19,27 @@ macro_rules! class_of {
             $crate::Class::$push
         }
     };
+}
+
+/// `Wire` for a record without tagged fields, so it can be a field of another record.
+macro_rules! record_wire {
+    ([] $rname:ident $(<$rlt:lifetime>)? { $( $fname:ident : $fty:ty ),* }) => {
+        impl<'de $(, $rlt)?> $crate::wire::Wire<'de> for $rname $(<$rlt>)?
+        where
+            $( $fty: $crate::wire::Wire<'de>, )*
+        {
+            fn encode(&self, out: &mut Vec<u8>) {
+                $crate::wire::Body::encode_body(self, out)
+            }
+            fn encoded_len(&self) -> usize {
+                $crate::wire::Body::body_len(self)
+            }
+            fn decode(_r: &mut $crate::wire::Reader<'de>) -> $crate::Result<Self> {
+                Ok($rname { $( $fname: <$fty as $crate::wire::Wire<'de>>::decode(_r)?, )* })
+            }
+        }
+    };
+    ([$($tag:tt)+] $($rest:tt)*) => {};
 }
 
 macro_rules! protocol {
@@ -32,6 +57,10 @@ macro_rules! protocol {
                 $(#[doc = $rd:literal])*
                 $rname:ident $(<$rlt:lifetime>)? {
                     $( $(#[doc = $fd:literal])* $fname:ident : $fty:ty ),* $(,)?
+                    $( ;
+                        $( $(#[doc = $td:literal])* $tag:literal => $tname:ident : $tty:ty ),*
+                        $(,)?
+                    )?
                 }
             )*
         }
@@ -105,24 +134,60 @@ macro_rules! protocol {
             #[derive(Debug, Clone, PartialEq, Eq)]
             pub struct $rname $(<$rlt>)? {
                 $( $(#[doc = $fd])* pub $fname: $fty, )*
+                $( $( $(#[doc = $td])* pub $tname: Option<$tty>, )* )?
             }
 
-            impl<'de $(, $rlt)?> $crate::wire::Wire<'de> for $rname $(<$rlt>)?
+            const _: () = {
+                // Tags rise strictly from 1: the encoder writes them in this order.
+                let tags: &[u64] = &[$( $($tag),* )?];
+                let mut i = 0;
+                while i < tags.len() {
+                    assert!(tags[i] >= 1 && (i == 0 || tags[i - 1] < tags[i]));
+                    i += 1;
+                }
+            };
+
+            impl<'de $(, $rlt)?> $crate::wire::Body<'de> for $rname $(<$rlt>)?
             where
                 $( $fty: $crate::wire::Wire<'de>, )*
+                $( $( $tty: $crate::wire::Wire<'de>, )* )?
             {
-                fn encode(&self, _out: &mut Vec<u8>) {
-                    $( self.$fname.encode(_out); )*
+                fn body_len(&self) -> usize {
+                    0 $( + $crate::wire::Wire::encoded_len(&self.$fname) )*
+                    $( $(
+                        + self.$tname.as_ref().map_or(0, |v| $crate::wire::tagged_len($tag, v))
+                    )* )?
                 }
-                fn encoded_len(&self) -> usize {
-                    0 $( + self.$fname.encoded_len() )*
+                fn encode_body(&self, _out: &mut Vec<u8>) {
+                    $( $crate::wire::Wire::encode(&self.$fname, _out); )*
+                    $( $(
+                        if let Some(v) = &self.$tname {
+                            $crate::wire::put_tagged(_out, $tag, v);
+                        }
+                    )* )?
                 }
-                fn decode(_r: &mut $crate::wire::Reader<'de>) -> $crate::Result<Self> {
-                    Ok($rname {
-                        $( $fname: <$fty as $crate::wire::Wire<'de>>::decode(_r)?, )*
-                    })
+                fn decode_body(r: &mut $crate::wire::Reader<'de>) -> $crate::Result<Self> {
+                    #[allow(unused_mut)]
+                    let mut m = $rname {
+                        $( $fname: <$fty as $crate::wire::Wire<'de>>::decode(r)?, )*
+                        $( $( $tname: None, )* )?
+                    };
+                    $crate::wire::for_each_tagged(r, |_tag, _value| {
+                        $( $(
+                            if _tag == $tag {
+                                m.$tname = Some($crate::wire::tagged_value(_tag, _value)?);
+                            } else
+                        )* )?
+                        {}
+                        Ok(())
+                    })?;
+                    Ok(m)
                 }
             }
+
+            // Only a record without tagged fields is a field of others: tagged fields run to
+            // the end of a body.
+            record_wire!([$( $($tag)* )?] $rname $(<$rlt>)? { $( $fname: $fty ),* });
 
             impl $(<$rlt>)? $crate::wire::WireDoc for $rname $(<$rlt>)? {
                 fn describe() -> String {
@@ -134,13 +199,20 @@ macro_rules! protocol {
                 const DOC: &'static str = concat!($($rd, "\n"),*);
 
                 fn doc_fields() -> Vec<$crate::docs::FieldInfo> {
-                    vec![$(
-                        $crate::docs::FieldInfo {
+                    vec![
+                        $( $crate::docs::FieldInfo {
+                            tag: None,
                             name: stringify!($fname),
                             ty: <$fty as $crate::wire::WireDoc>::describe(),
                             doc: concat!($($fd, "\n"),*),
-                        },
-                    )*]
+                        }, )*
+                        $( $( $crate::docs::FieldInfo {
+                            tag: Some($tag),
+                            name: stringify!($tname),
+                            ty: <$tty as $crate::wire::WireDoc>::describe(),
+                            doc: concat!($($td, "\n"),*),
+                        }, )* )?
+                    ]
                 }
             }
 
@@ -148,9 +220,13 @@ macro_rules! protocol {
             impl<'de $(, $rlt)?> arbitrary::Arbitrary<'de> for $rname $(<$rlt>)?
             where
                 $( $fty: arbitrary::Arbitrary<'de>, )*
+                $( $( $tty: arbitrary::Arbitrary<'de>, )* )?
             {
                 fn arbitrary(_u: &mut arbitrary::Unstructured<'de>) -> arbitrary::Result<Self> {
-                    Ok($rname { $( $fname: _u.arbitrary()?, )* })
+                    Ok($rname {
+                        $( $fname: _u.arbitrary()?, )*
+                        $( $( $tname: _u.arbitrary()?, )* )?
+                    })
                 }
             }
         )*
@@ -200,13 +276,13 @@ macro_rules! protocol {
                 }
 
                 fn body_len(&self) -> usize {
-                    use $crate::wire::Wire;
-                    match self { $( Self::$var(m) => m.encoded_len(), )* }
+                    use $crate::wire::Body;
+                    match self { $( Self::$var(m) => m.body_len(), )* }
                 }
 
                 fn encode_body(&self, out: &mut Vec<u8>) {
-                    use $crate::wire::Wire;
-                    match self { $( Self::$var(m) => m.encode(out), )* }
+                    use $crate::wire::Body;
+                    match self { $( Self::$var(m) => m.encode_body(out), )* }
                 }
 
                 #[cfg(any(test, feature = "arbitrary"))]
@@ -224,10 +300,10 @@ macro_rules! protocol {
                 }
 
                 fn decode(ty: u8, body: &'a [u8]) -> $crate::Result<Self> {
-                    use $crate::wire::Wire;
+                    use $crate::wire::Body;
                     let mut r = $crate::wire::Reader::new(body);
                     match ty {
-                        $( $code => Ok(Self::$var(<$body $(<$blt>)?>::decode(&mut r)?)), )*
+                        $( $code => Ok(Self::$var(<$body $(<$blt>)?>::decode_body(&mut r)?)), )*
                         _ => Err($crate::Error::UnknownType { direction: $dirname, ty }),
                     }
                 }

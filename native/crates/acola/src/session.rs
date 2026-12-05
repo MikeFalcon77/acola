@@ -222,6 +222,7 @@ pub fn run(
         root: p.tree.root(),
         root_attr: root_attr(&p.tree)?,
         journal: None,
+        decodes: acola_proto::hello::decodes::<RemoteMsg>(),
     }));
     let cwd = push_path(&p.tree, &out, &p.cwd)?;
     let argv: Vec<&[u8]> = p.argv.iter().map(|a| a.as_bytes()).collect();
@@ -487,6 +488,7 @@ mod tests {
             cache: None,
             staging_free: 1 << 30,
             lane_token: None,
+            decodes: acola_proto::hello::decodes::<LocalMsg>(),
         }));
         // The listings down to the working directory, and RUN naming it.
         let (mut dirs, mut run_body) = (Vec::new(), None);

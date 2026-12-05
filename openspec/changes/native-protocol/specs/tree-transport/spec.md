@@ -174,16 +174,45 @@ units, and no thread hand-off on the reply path. The statistics SHALL name the p
 - **THEN** the lookup completes within the TCP round trip plus 200 µs
 
 ### Requirement: Version negotiation
-Both sides SHALL exchange protocol versions before anything else. When the versions are
-incompatible, acola SHALL exit before the command starts, with an error naming both versions.
+Both sides SHALL exchange protocol versions and capabilities before anything else. The session
+SHALL speak the lower of the two versions and use only the capabilities both sides offer. When
+the versions are incompatible, acola SHALL exit before the command starts, with an error naming
+both versions and the side to update.
 
-#### Scenario: Old agent on the build host
-- **WHEN** the agent installed on the build host speaks an incompatible protocol version
-- **THEN** acola exits with an error naming both versions and suggesting `acola --install`
+#### Scenario: Agent outside the support window
+- **WHEN** the agent installed on the build host speaks a protocol version outside the support
+  window
+- **THEN** acola exits with an error naming both versions, saying which side is older, and
+  suggesting `acola --install` for the agent
+
+### Requirement: Compatibility both ways
+acola and the agent SHALL work together in both directions, an older client with a newer agent
+and a newer client with an older agent, for every pair of releases within the support window:
+each release SHALL accept the protocol versions of every release from the 12 months before it,
+and at least the two protocol versions before its own. A side SHALL NOT send what the other side
+has not agreed to through the version or a capability, unless the other side skips it safely.
+
+#### Scenario: Older client, newer agent
+- **WHEN** the agent on the build host is of a newer release than acola, within the support
+  window
+- **THEN** the build runs, the session speaks acola's protocol version, and features only the
+  agent knows stay off
+
+#### Scenario: Newer client, older agent
+- **WHEN** acola is of a newer release than the agent on the build host, within the support
+  window
+- **THEN** the build runs without `acola --install`, the session speaks the agent's protocol
+  version, and features only acola knows stay off
+
+#### Scenario: Fields and capabilities the receiver does not know
+- **WHEN** a HELLO offers capability bits the receiver does not know, or a message carries tagged
+  fields it does not know
+- **THEN** the receiver ignores them, and the session uses only what both sides know
 
 ### Requirement: Malformed input
 A malformed or unexpected frame SHALL end the session with an error. It SHALL NOT crash either
-side, and SHALL NOT read or write anything outside the tree.
+side, and SHALL NOT read or write anything outside the tree. A well-formed tagged field whose
+tag the receiver does not know is not malformed: the receiver skips it.
 
 #### Scenario: Corrupted stream
 - **WHEN** a frame with an invalid length or an unknown type arrives
