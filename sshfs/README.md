@@ -1,14 +1,17 @@
-# acola
+# Naïve proof of concept (sshfs)
 
-A naïve proof of concept of acola: run a build on a remote Linux host against
-the source tree on this machine, without copying the tree there. Outputs land
-back in the local tree. It shows the idea works; the real implementation is
-`../native`.
+This is not acola: it is a naïve proof-of-concept implementation of acola's
+idea in POSIX sh, with sftp-server and sshfs. It runs a build on a remote Linux
+host against the source tree on this machine, without copying the tree there,
+and outputs land back in the local tree. It showed the idea works and stays as
+the reference; acola itself is `../native`.
 
 ```sh
 cd my-project
 acola buildhost -- make          # or: cargo build, mvn package, ./build.sh …
 ```
+
+`acola` here and below is this directory's script, not the native client.
 
 ## How it works
 
@@ -108,7 +111,7 @@ connection-drop cleanup.
   resolve to your home, not `/root`.
 - macOS file names are case-insensitive, Linux tools are not.
 - Absolute symlinks in the tree point at the build host's filesystem.
-- "Not copied" means not written to the host's disk by acola: contents pass
+- "Not copied" means not written to the host's disk by the prototype: contents pass
   through its page cache, and output dirs and tool caches (`~/.m2`,
   `~/.cargo`, Go's build cache) keep derived files there.
 - sshfs's own stdin/stdout are the only SFTP channel; `scp`/`rsync` from the
