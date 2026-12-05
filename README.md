@@ -78,15 +78,15 @@ its own mark.
   over every transport; output is complete before the exit code.
 - ✅ **Results**: outputs are written on the host at disk speed, sent back in the background, and
   applied whole before `acola` exits.
-- ⏳ **Incremental builds**: a tree keeps its mount path and persistent output directories (done),
-  an encrypted metadata cache and its kept outputs (M2) on the host between sessions, identified
-  by a local id, not its path.
 - ✅ **ssh**: your own ssh configuration, the cheapest cipher for your machine and a reused
   master connection; any way in through a custom ssh command or a connect command such as
   `virtctl ssh` or `kubectl exec`.
+- ✅ **Observability**: `--stats` per build.
+- ⏳ **Incremental builds**: a tree keeps its mount path and persistent output directories (done),
+  an encrypted metadata cache and its kept outputs (M2) on the host between sessions, identified
+  by a local id, not its path.
 - 🗓️ **Direct sockets** (M5): TLS sockets without ssh (keys added once on both sides), an
   explicit trusted mode, a LAN profile, and direct sessions through forwarded ports.
-- ✅ **Observability**: `--stats` per build.
 
 ⏳ **Tool integration** ([tool-integration](openspec/changes/tool-integration/proposal.md))
 
