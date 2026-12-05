@@ -226,7 +226,15 @@ impl Reach {
         host: &str,
         cpus: &HostCpus,
     ) -> acola_link::Result<Launcher> {
-        let config = settings::Config::load(&settings::config_path(home))?;
+        let path = settings::config_path(home);
+        let config = settings::Config::load(&path)?;
+        // One launcher per remote command, and some commands make two: warn once.
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
+            for key in &config.unknown {
+                eprintln!("acola: {}: unknown key {key} (ignored)", path.display());
+            }
+        });
         let env = |k: &str| std::env::var(k).ok();
         let via = Sources::new(
             self.ssh.clone(),

@@ -20,7 +20,7 @@ use crate::{Error, Result};
 
 /// A command: a list of words, or a string split like a shell would.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "a command: a string or a list of words")]
 pub enum Command {
     Words(Vec<String>),
     Line(String),
@@ -36,7 +36,7 @@ impl Command {
     }
 }
 
-/// A host's entry. Other keys belong to other parts of acola and are ignored here.
+/// A host's entry; other keys are ignored, and `Config::unknown` lists them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct HostSettings {
     pub ssh_command: Option<Command>,
@@ -48,11 +48,59 @@ pub struct HostSettings {
 pub struct Config {
     #[serde(default)]
     pub hosts: BTreeMap<String, HostSettings>,
+    /// Keys the link does not read, as paths like `hosts.vm1.address`; they are ignored, not
+    /// refused, so a file written for another acola version still works (D5).
+    #[serde(skip)]
+    pub unknown: Vec<String>,
+}
+
+/// A key as a path segment: bare if it is a TOML bare key, else quoted, so `hosts."my.host".x`
+/// cannot be read as another path and no control character is printed raw.
+fn segment(k: &str) -> String {
+    if !k.is_empty()
+        && k.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        k.to_string()
+    } else {
+        format!("{k:?}")
+    }
+}
+
+/// The key paths of `table` other than the top-level `hosts` and, inside it, each host's
+/// `ssh_command` and `connect`. An unknown table is named once, not walked.
+fn unknown_keys(table: &toml::Table) -> Vec<String> {
+    let mut out = Vec::new();
+    for (k, v) in table {
+        match (k.as_str(), v.as_table()) {
+            ("hosts", Some(hosts)) => {
+                for (name, host) in hosts {
+                    let Some(host) = host.as_table() else {
+                        continue;
+                    };
+                    for key in host
+                        .keys()
+                        .filter(|k| !matches!(k.as_str(), "ssh_command" | "connect"))
+                    {
+                        out.push(format!("hosts.{}.{}", segment(name), segment(key)));
+                    }
+                }
+            }
+            _ => out.push(segment(k)),
+        }
+    }
+    out
 }
 
 impl Config {
     pub fn parse(text: &str) -> Result<Config> {
-        toml::from_str(text).map_err(|e| Error::Launch(format!("config: {e}")))
+        let mut config: Config =
+            toml::from_str(text).map_err(|e| Error::Launch(format!("config: {e}")))?;
+        let table: toml::Table = text
+            .parse()
+            .map_err(|e| Error::Launch(format!("config: {e}")))?;
+        config.unknown = unknown_keys(&table);
+        Ok(config)
     }
 
     /// Reads the file; a missing file is an empty configuration.
@@ -213,6 +261,32 @@ mod tests {
     }
 
     #[test]
+    fn unknown_keys_are_listed_not_refused() {
+        let c = Config::parse(
+            "[hosts.h]\nssh_command = \"ssh\"\nssh_comand = \"x\"\n\n[daemon]\nport = 1\n\n[hosts.h.extra]\na = 1\n",
+        )
+        .unwrap();
+        assert_eq!(c.unknown, ["daemon", "hosts.h.extra", "hosts.h.ssh_comand"]);
+        assert_eq!(c.host("h").ssh_command, Some(Command::Line("ssh".into())));
+        assert!(Config::parse("").unwrap().unknown.is_empty());
+        let odd = Config::parse("[hosts.\"my.host\"]\n\"a b\" = 1\n\"q\\\"\" = 2\n").unwrap();
+        assert_eq!(
+            odd.unknown,
+            [r#"hosts."my.host"."a b""#, r#"hosts."my.host"."q\"""#]
+        );
+        let top = Config::parse("verbose = true\n").unwrap();
+        assert_eq!(top.unknown, ["verbose"]);
+    }
+
+    #[test]
+    fn a_bad_command_says_what_is_expected() {
+        let e = Config::parse("[hosts.h]\nconnect = 3\n")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("a string or a list of words"), "{e}");
+    }
+
+    #[test]
     fn config_file() {
         let c = Config::parse(
             "[hosts.vm1]\nconnect = [\"virtctl\", \"ssh\", \"--command\"]\naddress = \"127.0.0.1:7700\"\n\n[hosts.b]\nssh_command = \"ssh -i ~/k\"\n",
@@ -232,6 +306,7 @@ mod tests {
             Via::Ssh(vec!["ssh".into(), "-i".into(), "/h/k".into()])
         );
         assert_eq!(c.host("unknown"), HostSettings::default());
+        assert_eq!(c.unknown, ["hosts.vm1.address"]);
         assert!(
             Config::parse("[hosts.x]\nconnect = []\n")
                 .unwrap()
