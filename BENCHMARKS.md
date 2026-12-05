@@ -68,7 +68,8 @@ local scratchdir", which write their outputs into the tree, so every output cros
   intact; with 8f64023 it arrives empty without an error (footnote 3).
 - Apache Maven takes 430.0 s with 3bcc827, 1738% longer than Local, and passes the license
   check that fails over the LAN (footnote 1).
-- JUnit 5's warm-up fails the same way as git, also with 8f64023 (footnote 4).
+- JUnit 5's warm-up fails the same way as git with 1a17134 and 8f64023 (footnote 4); its re-run
+  with 3bcc827 is queued.
 - Jellyfin takes 1163.0 s with 8f64023, 3910% longer than Local; dotnet's own timing covers
   118.1 s of it. With the earlier build it took 473.0 s (footnote 7).
 - These rows have no WAN sshfs time.
@@ -138,8 +139,9 @@ builder's disk: `node_modules/` and `built/` for TypeScript.
    whole.
 4. The warm-up (`gradlew --parallel assemble`, which fills the download cache) failed: the client
    could not write Gradle's `.gradle/noVersion/buildLogic.lock` back into the Mac's tree ("Stale
-   NFS file handle", 8 times), the error of footnote 3. With acola PoC @ 8f64023, the same, and
-   Gradle could not read its `executionHistory.bin` in the tree (`gradle/plugins/.gradle/`).
+   NFS file handle", 8 times), the error of footnote 3. With acola PoC @ 8f64023, the same; that
+   run's other error, an unreadable `executionHistory.bin`, came from a copy the first failed run
+   had left in the tree, since the warm-up runs before the clean step.
 5. bmake stopped in the `libraries` stage of `buildworld` after 502.8 s. The next run overwrote
    the log before the error line was read, so the cause is not known.
 6. The median of 3 runs on 2026-12-05, one column after the other in each round, with acola PoC at
