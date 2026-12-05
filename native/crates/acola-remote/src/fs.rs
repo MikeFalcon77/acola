@@ -18,6 +18,7 @@ use acola_proto::{
     RemoteMsg, Remove, Rename, SetAttr,
 };
 
+use crate::staging::{Blob, Staging};
 use crate::store::{CHUNK, Store};
 
 pub type Ino = u64;
@@ -140,9 +141,9 @@ impl Listing {
     }
 }
 
-/// Content the build wrote, in an unlinked file in staging.
+/// Content the build wrote, in a staged file.
 struct Staged {
-    file: Arc<File>,
+    file: Arc<Blob>,
     /// Open handles that may write.
     writers: u32,
     /// Changed since its last CLOSE_WRITE (or never sent).
@@ -203,7 +204,7 @@ enum Pending {
 
 /// A content copied up for writing: the staging file being filled.
 struct Copy {
-    file: Arc<File>,
+    file: Arc<Blob>,
     failed: Option<Errno>,
 }
 
@@ -211,7 +212,7 @@ struct Copy {
 struct Upload {
     content: u64,
     object: Ino,
-    file: Arc<File>,
+    file: Arc<Blob>,
     size: u64,
     sent: u64,
     /// Waiting for APPLIED's answer to the hash (D13).
@@ -222,7 +223,7 @@ struct Upload {
 pub struct Due {
     ino: Ino,
     content: u64,
-    pub file: Arc<File>,
+    pub file: Arc<Blob>,
     pub size: u64,
     mtime: i64,
 }
@@ -246,7 +247,7 @@ pub struct State {
     copies: HashMap<Ino, Copy>,
     copy_wait: HashMap<Ino, Vec<Retry>>,
     store: Store,
-    staging: PathBuf,
+    staging: Arc<Staging>,
     /// Open handles: inode and whether it may write.
     handles: HashMap<u64, (Ino, bool)>,
     dir_snapshots: HashMap<u64, Arc<Vec<DirItem>>>,
@@ -294,7 +295,7 @@ impl Fs {
     pub fn new(
         root: NodeRef,
         attr: &acola_proto::Attr<'_>,
-        staging: PathBuf,
+        staging: Arc<Staging>,
         store_cap: u64,
         read_only: bool,
         up: Arc<dyn Upstream>,
@@ -369,6 +370,21 @@ impl Fs {
 
     pub fn readdir(&self, fh: u64) -> Option<Arc<Vec<DirItem>>> {
         self.lock().dir_snapshots.get(&fh).cloned()
+    }
+
+    /// The attributes of `items` now, for READDIRPLUS: a snapshot's are from its opendir, and
+    /// the kernel would take an older size over the build's later writes. None for an object
+    /// that has no name any more.
+    pub fn attrs_now(&self, items: &[DirItem]) -> Vec<Option<Attr>> {
+        let s = self.lock();
+        items
+            .iter()
+            .map(|it| {
+                let ino = it.attr.ino;
+                let n = s.nodes.get(&ino)?;
+                (ino == ROOT || !n.names.is_empty()).then(|| n.attr(ino))
+            })
+            .collect()
     }
 
     pub fn releasedir(&self, fh: u64) {
@@ -463,7 +479,7 @@ impl Fs {
     }
 
     /// The next upload piece to send: content id, file, offset and length.
-    pub fn next_piece(&self) -> Option<(u64, Arc<File>, u64, usize)> {
+    pub fn next_piece(&self) -> Option<(u64, Arc<Blob>, u64, usize)> {
         self.lock().next_piece()
     }
 
@@ -477,20 +493,24 @@ impl Fs {
     pub fn upload_step(&self, all: bool, room: usize) {
         for due in self.take_due(all) {
             let hash = if due.size >= HASH_MIN {
-                hash_file(&due.file, due.size).ok()
+                due.file.file().and_then(|f| hash_file(&f, due.size)).ok()
             } else {
                 None
             };
             self.close_write(due, hash);
         }
         while self.up.queued(Class::U4) < room {
-            let Some((content, file, offset, len)) = self.next_piece() else {
+            let Some((content, blob, offset, len)) = self.next_piece() else {
                 break;
             };
             let mut buf = vec![0; len];
             // A staged file that can't be read back (a bug or a failing disk): the piece goes
             // empty, so the client reports the content missing.
-            if file.read_exact_at(&mut buf, offset).is_err() {
+            if blob
+                .file()
+                .and_then(|f| f.read_exact_at(&mut buf, offset))
+                .is_err()
+            {
                 buf.clear();
                 self.lock().stats.errors += 1;
             }
@@ -507,8 +527,13 @@ impl Fs {
             .any(|n| !n.names.is_empty() && n.staged.as_ref().is_some_and(|st| st.dirty))
     }
 
+    /// Removes the session's staged files (D13), at its end.
+    pub fn remove_staging(&self) {
+        self.lock().staging.remove_all();
+    }
+
     pub fn staging_dir(&self) -> PathBuf {
-        self.lock().staging.clone()
+        self.lock().staging.dir().to_path_buf()
     }
 
     /// No upload is queued or waits for its hash answer.
@@ -730,7 +755,10 @@ impl State {
             Some(&Pending::Copy(ino)) => {
                 if let Some(c) = self.copies.get_mut(&ino)
                     && c.failed.is_none()
-                    && let Err(e) = c.file.write_all_at(d.bytes, d.offset)
+                    && let Err(e) = c
+                        .file
+                        .file()
+                        .and_then(|f| f.write_all_at(d.bytes, d.offset))
                 {
                     c.failed = Some(io_errno(&e));
                 }
@@ -946,9 +974,10 @@ impl State {
         if n.staged.is_some() {
             return self.thaw(ino, empty).map(Writable::Ready);
         }
-        let file = Arc::new(self.staging_file().map_err(|e| io_errno(&e))?);
+        let blob = self.staging_file()?;
+        let file = blob.file().map_err(|e| io_errno(&e))?;
         if empty {
-            self.stage(ino, file.clone());
+            self.stage(ino, blob);
             return Ok(Writable::Ready(file));
         }
         // Copy up: every chunk from the store, or the whole file from the local side.
@@ -960,12 +989,18 @@ impl State {
                 file.write_all_at(&bytes, c * CHUNK)
                     .map_err(|e| io_errno(&e))?;
             }
-            self.stage(ino, file.clone());
+            self.stage(ino, blob);
             return Ok(Writable::Ready(file));
         }
         let req = self.new_req();
         self.pending.insert(req, Pending::Copy(ino));
-        self.copies.insert(ino, Copy { file, failed: None });
+        self.copies.insert(
+            ino,
+            Copy {
+                file: blob,
+                failed: None,
+            },
+        );
         self.stats.copy_requests += 1;
         self.stats.data_misses += 1;
         up.send(&RemoteMsg::Read(Read {
@@ -985,22 +1020,29 @@ impl State {
         let n = &self.nodes[&ino];
         let st = n.staged.as_ref().ok_or(libc::EIO)?;
         if !st.frozen {
-            return Ok(st.file.clone());
+            return st.file.file().map_err(|e| io_errno(&e));
         }
-        let file = self.staging_file().map_err(|e| io_errno(&e))?;
+        let blob = self.staging_file()?;
+        let file = blob.file().map_err(|e| io_errno(&e))?;
         if !empty {
-            copy_file(&st.file, &file, n.size).map_err(|e| io_errno(&e))?;
+            st.file
+                .file()
+                .and_then(|from| copy_file(&from, &file, n.size))
+                .map_err(|e| io_errno(&e))?;
         }
         let st = self.nodes.get_mut(&ino).unwrap().staged.as_mut().unwrap();
-        (st.file, st.frozen) = (Arc::new(file), false);
-        Ok(st.file.clone())
+        (st.file, st.frozen) = (blob, false);
+        Ok(file)
     }
 
-    fn staging_file(&self) -> io::Result<File> {
-        crate::staging::anonymous_file(&self.staging)
+    fn staging_file(&self) -> Result<Arc<Blob>, Errno> {
+        self.staging
+            .create()
+            .map(Arc::new)
+            .map_err(|e| io_errno(&e))
     }
 
-    fn stage(&mut self, ino: Ino, file: Arc<File>) {
+    fn stage(&mut self, ino: Ino, file: Arc<Blob>) {
         let n = self.nodes.get_mut(&ino).unwrap();
         n.staged = Some(Staged {
             file,
@@ -1092,10 +1134,14 @@ impl State {
         if let Some(st) = &n.staged {
             let end = offset.saturating_add(size).min(n.size);
             let mut buf = vec![0; end.saturating_sub(offset) as usize];
-            let r = read_at(&st.file, &mut buf, offset).map(|k| {
-                buf.truncate(k);
-                buf
-            });
+            let r = st
+                .file
+                .file()
+                .and_then(|f| read_at(&f, &mut buf, offset))
+                .map(|k| {
+                    buf.truncate(k);
+                    buf
+                });
             return done(self, r.map_err(|e| io_errno(&e)));
         }
         if self.copies.contains_key(&ino) {
@@ -1328,7 +1374,7 @@ impl State {
             if s.child(parent, &name).is_some() {
                 return Err(libc::EEXIST);
             }
-            let file = Arc::new(s.staging_file().map_err(|e| io_errno(&e))?);
+            let file = s.staging_file()?;
             let r = s.remote_id();
             let ino = s.add_child(
                 parent,
@@ -1830,7 +1876,7 @@ impl State {
         }
     }
 
-    fn next_piece(&mut self) -> Option<(u64, Arc<File>, u64, usize)> {
+    fn next_piece(&mut self) -> Option<(u64, Arc<Blob>, u64, usize)> {
         let u = self.uploads.iter().find(|u| !u.asked)?;
         let len = (u.size - u.sent).min(UPLOAD_PIECE as u64) as usize;
         Some((u.content, u.file.clone(), u.sent, len))

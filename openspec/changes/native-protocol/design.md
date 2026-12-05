@@ -425,6 +425,14 @@ Remote → local:
   `HAS_INODE_DAX`; neither offers `HAS_RESEND`, `ALLOW_IDMAP` or `REQUEST_TIMEOUT` [v].
 - READDIRPLUS always, not `READDIRPLUS_AUTO`: with AUTO the kernel went back to READDIR after the
   first batch when no lookups followed, and 975 of 1000 later `stat`s went upstream [v].
+- A directory handle lists the names as they were at its open, but READDIRPLUS gives each
+  entry's attributes as they are when the page is read, and leaves out entries removed since.
+  - [v] Fixed 2026-12-05: READDIRPLUS gave the attributes of the open. Under a parallel build,
+    a listing opened while `as` wrote an object carried its older, smaller size; the kernel took
+    it (the reply came after the write) and cut its cached pages, so `ar` and `ld` read objects
+    without their section headers ("corrupt string table index"). Through acola over the LAN, 4
+    of 6 git builds failed so; after the fix 8 of 8 passed. Test: a listing opened before a
+    write gives the size after it (`acola-remote` tests).
 - `MAX_PAGES` reaches the kernel's limit of 256 pages, so 1 MiB is the largest useful `max_write`
   (`fuser` sizes `max_pages` from it): an 8 MiB O_DIRECT read comes as 1 MiB READs [v]. Both
   hosts cap `max_readahead` at 128 KiB, so buffered reads come as 128 KiB READs, 256 KiB after
@@ -624,14 +632,15 @@ Scheduling:
   staged files stay open; the others reopen by name. A file goes when the build unlinks it, and
   the directory when the session ends. The session holds a `flock` on `<session>.lock` beside
   it, and a new session of the tree removes every directory whose lock is free, so a killed
-  session's files go with the next one or with the tree's expiry (D24).
+  session's files go with the next one or with the tree's expiry (D24). A file is journaled
+  100 ms after its last close: CLOSE_WRITE leaves then, not at the close, so write-then-rename
+  journals CREATE, RENAME, CLOSE_WRITE and then SETATTR with the build's mtime, and sends the
+  content once. A write during the file's upload goes to a copy.
   - [v] Fixed 2026-12-05: staging files were unlinked at creation, so each staged file held a
     descriptor until the session ended. After about 1,000 written files, past the agent's soft
     `RLIMIT_NOFILE` of 1024, every create failed with EMFILE: `git checkout .` of Jellyfin could
     not recreate 1,639 files, and git, Maven and JUnit 5 builds failed. Test: 320 files written
-    and read back through the file system keep at most 8 open (`acola-remote` tests). A file is journaled 100 ms after its last close: CLOSE_WRITE leaves then, not at the
-  close, so write-then-rename journals CREATE, RENAME, CLOSE_WRITE and then SETATTR with the
-  build's mtime, and sends the content once. A write during the file's upload goes to a copy.
+    and read back through the file system keep at most 8 open (`acola-remote` tests).
 - An output of 1 MiB or more carries its BLAKE3 in CLOSE_WRITE. The applier keeps the file it
   would replace when size and hash match (setting the mode if it differs) and answers in APPLIED's
   `hashed` list, a field added for this; the remote sends WDATA only after `have = false`.

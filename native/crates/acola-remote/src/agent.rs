@@ -121,6 +121,10 @@ pub fn run(
     )?;
     let h = link.handle();
     let result = session(&h, &shared, &opts);
+    // The staged files go now, not with the last reference to the file system.
+    if let Some(fs) = shared.fs.get() {
+        fs.remove_staging();
+    }
     h.close();
     match &result {
         Ok(()) => {
@@ -150,8 +154,8 @@ fn frame(h: &Handle, s: &Shared, opts: &Options, ty: u8, body: &[u8]) -> Result<
             thread::spawn(move || {
                 let _ = workdir::expire(&root, std::time::SystemTime::now(), workdir::MAX_AGE);
             });
-            let staging = crate::staging::session_dir(&work)?;
-            let free = platform::free_space(&staging);
+            let staging = crate::staging::Staging::new(&work, crate::staging::OPEN_CAP)?;
+            let free = platform::free_space(staging.dir());
             let fs = Fs::new(
                 hello.root,
                 &hello.root_attr,
