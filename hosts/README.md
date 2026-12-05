@@ -112,5 +112,5 @@ Pin the versions a project asks for. On the builder VM, keep the corpus's versio
 stay comparable; a version change there is recorded in BENCHMARKS.md. Bun is its release binary:
 `curl -fsSL https://bun.sh/install | BUN_INSTALL=$E bash -s bun-v<version>`.
 
-The profile's cache directories are defaults: [bench/baseline.sh](../bench/baseline.sh)
+The profile's cache directories are defaults: [tests/bench/baseline.sh](../bench/baseline.sh)
 sets its own `CARGO_HOME`, `GOPATH` and `GOCACHE` for each corpus run.

@@ -1253,17 +1253,17 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
 ### D27. Benchmark corpus and smoke suite
 
 - The smoke suite checks function, the corpus checks performance. The smoke suite
-  (`tests/smoke.sh`, task 1.7) is a small Rust workspace plus the prototype's checks; it
+  (`tests/smoke/smoke.sh`, task 1.7) is a small Rust workspace plus the prototype's checks; it
   runs in under 2 minutes over a WAN link and after every task that changes behaviour. Corpus runs take
   from tens of minutes to hours, so they run only when the user confirms them (execution plan,
   Rules).
-- `tests/smoke.sh sshfs/acola HOST` passed in 55–77 s [v] (2026-12-04, from
+- `tests/smoke/smoke.sh sshfs/acola HOST` passed in 55–77 s [v] (2026-12-04, from
   the Intel Mac client to the 2-CPU host, 121 ms RTT): 21 checks pass, the workspace's cold build takes about 20 s and
   Ctrl-C ends the remote build in 0.2–0.5 s. One skip: separate stdout and stderr, since the
   prototype sends the build's stdout to stderr. Each tree's checks run as a group of their own,
   side by side; in sequence the suite takes 160 s. In 12 runs, "build stdout does not corrupt
   SFTP" failed once and did not recur.
-- `tests/smoke.sh target/release/acola HOST` with native acola (task 5.7), from the Intel
+- `tests/smoke/smoke.sh target/release/acola HOST` with native acola (task 5.7), from the Intel
   Mac client to the many-core host over the internet (about 115 ms RTT), 2026-12-04: 19–22 s in
   the last five runs; every check passes but the three that need `make` or `go`, which the host lacks (C
   build, output-directory build, Go build), and Java is skipped (no `mvn`). With Go 1.27.4 in `~/.acola/env`
@@ -1283,7 +1283,7 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   "have", since the agent waits for every answer before EXIT.
 
 - Projects that take 5 to 10 minutes to build cold on an older Intel Mac client itself, one or more per
-  supported tool, pinned by commit in `bench/corpus.toml`, plus acola building itself.
+  supported tool, pinned by commit in `tests/bench/corpus.toml`, plus acola building itself.
   Candidates, timed in task 1.5; one outside 5–10 minutes is replaced by the next candidate:
 
 | Tool | Project (candidates) | Command | Checks and tests (tool-integration T9, T11) |
@@ -1303,7 +1303,7 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
 | all | the whole corpus | — | Trivy, Semgrep |
 
 - Lower bound on the builder VM (32 CPUs, 62 GiB, Ubuntu 26.04, toolchains from apt), 2026-12-04
-  [v]: `bench/baseline.sh bench/corpus.toml DIR` clones each project at its pinned
+  [v]: `tests/bench/baseline.sh tests/bench/corpus.toml DIR` clones each project at its pinned
   commit, warms its download caches, empties its build caches, then times a build of a clean tree with every CPU
   in use. Wall seconds: curl 23.4, git 12.4, Protocol Buffers 56.0, Nushell 183.4, Prometheus
   52.0, Apache Maven 23.4, JUnit 5 59.2, TypeScript 21.7, pydantic-core 104.8 (`python3 -m build
@@ -1334,7 +1334,7 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   acola's own caches (metadata cache, kept content, traces), never the build's. The one
   exception is an incremental build after an edit (tasks 6.7 and 10.3, persistent-mode task 5.2),
   which reuses its own previous build's output by design.
-- How the corpus is built, queued, re-run and recorded: [bench/README.md](../../../bench/README.md).
+- How the corpus is built, queued, re-run and recorded: [tests/bench/README.md](../../../bench/README.md).
 
 ### D28. Keeping requests in the kernel
 

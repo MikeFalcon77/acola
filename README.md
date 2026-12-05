@@ -35,33 +35,37 @@ is in [docs/usage.md](docs/usage.md).
   Over the LAN, builds that keep their outputs on the host take 0–12% longer than local and are
   faster than the prototype on every row; over the WAN, native acola is 1.4 to 14.5 times faster
   than the prototype on the 8 rows run through both.
-- **File-system correctness** ([bench/FSX.md](bench/FSX.md)): pjdfstest, fsx,
+- **File-system correctness** ([tests/fsx/FSX.md](tests/fsx/FSX.md)): pjdfstest, fsx,
   fsstress and a write-back scenario through native acola, with the issues found ranked by their
   effect on builds: three open (one not reproduced, no fallocate, no FIFOs or sockets in the tree)
   and those fixed since.
 
 ## Features
 
-Planned for the native version. Each group is an OpenSpec change; its `proposal.md` says why,
-`design.md` how, and `tasks.md` how far it is. The milestones are in the
-[execution plan](openspec/reference/project/execution-plan.md#milestones). ✅ marks a
-group that is done, ⏳ one in progress, 🗓️ one planned.
+Each group is an OpenSpec change; its `proposal.md` says why, `design.md` how, and `tasks.md` how
+far it is. The milestones are in the
+[execution plan](openspec/reference/project/execution-plan.md#milestones). ✅ marks what is
+done, ⏳ what is in progress, 🗓️ what is planned; in a group that is in progress, each feature has
+its own mark.
 
 ⏳ **Native protocol** ([native-protocol](openspec/changes/native-protocol/proposal.md), M1–M6)
 
-- **Fast start**: the build starts right after the handshake; nothing is copied first.
-- **Commands as they are**: the command, stdout and stderr as separate streams, and Ctrl-C over
-  every transport; output is complete before the exit code.
-- **Results**: outputs are written on the host at disk speed, sent back in the background, and
+A FUSE file system on the agent that implements acola's native protocol: the build host's view
+of your tree, served on demand from your machine over one connection.
+
+- ✅ **Fast start**: the build starts right after the handshake; nothing is copied first.
+- ⏳ **Commands as they are**: the command, stdout and stderr as separate streams, and Ctrl-C over
+  every transport (ssh now); output is complete before the exit code.
+- ✅ **Results**: outputs are written on the host at disk speed, sent back in the background, and
   applied whole before `acola` exits.
-- **Incremental builds**: a tree keeps its mount path, persistent output directories, an
-  encrypted metadata cache and its kept outputs on the host between sessions, identified by a
-  local id, not its path.
-- **Transports**: ssh first, with your own ssh configuration and the cheapest cipher for your
+- ⏳ **Incremental builds**: a tree keeps its mount path and persistent output directories (done),
+  an encrypted metadata cache and its kept outputs (M2) on the host between sessions, identified
+  by a local id, not its path.
+- ⏳ **Transports**: ssh first, with your own ssh configuration and the cheapest cipher for your
   machine; direct TLS sockets without ssh (keys added once on both sides); an explicit trusted mode
-  and a LAN profile. Any way in: a custom ssh command, a connect command such as
-  `virtctl ssh` or `kubectl exec`, and direct sessions through forwarded ports.
-- **Observability**: `--stats` per build.
+  and a LAN profile (M5). Any way in: a custom ssh command and a connect command such as
+  `virtctl ssh` or `kubectl exec` (done), and direct sessions through forwarded ports (M5).
+- ✅ **Observability**: `--stats` per build.
 
 🗓️ **Build environments** ([build-environments](openspec/changes/build-environments/proposal.md))
 
@@ -71,15 +75,16 @@ group that is done, ⏳ one in progress, 🗓️ one planned.
 
 ⏳ **Tool integration** ([tool-integration](openspec/changes/tool-integration/proposal.md))
 
-- **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (C#, F#) and
-  Python projects build without changes; Meson, Zig, SwiftPM, sbt and Mix follow.
-- **A switch like `CC=distcc`**: with acola's shims on PATH, `ACOLA_HOST=buildhost cargo build`
+- ⏳ **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (C#, F#) and
+  Python projects build without changes (the corpus in [BENCHMARKS.md](BENCHMARKS.md)); Meson, Zig,
+  SwiftPM, sbt and Mix follow.
+- 🗓️ **A switch like `CC=distcc`**: with acola's shims on PATH, `ACOLA_HOST=buildhost cargo build`
   builds remotely and plain `cargo build` locally.
-- **Presets** keep bulky outputs (`target/`, `node_modules/`) on the host and bring artifacts back.
-- **Checks and scans**: linters, type checkers and security scanners (golangci-lint, govulncheck,
+- ⏳ **Presets** keep bulky outputs (`target/`, `node_modules/`) on the host and bring artifacts back.
+- 🗓️ **Checks and scans**: linters, type checkers and security scanners (golangci-lint, govulncheck,
   clippy, tsc, ESLint, mypy, `dotnet format`, clang-tidy, Trivy, Semgrep) offload the same way,
   with their output, exit codes and reports unchanged; git hooks and CI scripts keep working.
-- **Large trees**: the Linux kernel, FreeBSD's userland and kernel (on a FreeBSD host, or
+- ⏳ **Large trees**: the Linux kernel, FreeBSD's userland and kernel (on a FreeBSD host, or
   cross-built from Linux), with out-of-tree output directories on the host.
 
 🗓️ **Persistent mode** ([persistent-mode](openspec/changes/persistent-mode/proposal.md))
@@ -178,9 +183,10 @@ LAN acola costs little more than a local disk.
 |---|---|
 | `crates/` | the Cargo workspace's crates: `acola` (the binary), `acola-proto`, `acola-link`, `acola-local`, `acola-remote`, `acola-tools` |
 | `docs/` | [usage](docs/usage.md) (install, use, limits, tests) and the generated [protocol](docs/protocol.md) |
-| `tests/` | the smoke suite |
+| `tests/smoke/` | the smoke suite: `smoke.sh` and its Cargo workspace |
+| `tests/fsx/` | file-system correctness: [FSX.md](tests/fsx/FSX.md), the issues by severity, and the run reports |
+| `tests/bench/` | the benchmark corpus and scripts; results in [BENCHMARKS.md](BENCHMARKS.md) |
 | `examples/` | example projects per build tool, also integration tests |
-| `bench/` | the benchmark corpus and scripts; [FSX.md](bench/FSX.md), file-system correctness issues by severity |
 | `checks/`, `fuzz/`, `scripts/` | platform checks, the decoder fuzz target, build scripts |
 | `sshfs/` | the naïve proof of concept ("the prototype"), its examples and smoke tests |
 | `BENCHMARKS.md` | measured build times |

@@ -20,7 +20,7 @@ for c in timeout perl; do
 	}
 done
 here=$(cd "$(dirname "$0")" && pwd)
-top=$(cd "$here/.." && pwd)
+top=$(cd "$here/../.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/acola-smoke.XXXXXX") || exit 1
 tmp=$(cd "$tmp" && pwd -P)
 t0=$(date +%s)
@@ -76,7 +76,7 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 "$rb" --install "$host" || exit 1
-cp -R "$here/smoke" "$tmp/smoke"
+cp -R "$here/workspace" "$tmp/smoke"
 for d in $trees; do
 	[ -e "$tmp/$d" ] || cp -R "$top/sshfs/examples/$d" "$tmp/$d"
 done

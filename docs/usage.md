@@ -145,6 +145,6 @@ hits, results sent and skipped, and messages and bytes per priority class each w
 
 ## Tests
 
-`cargo test --workspace` runs the unit tests. `tests/smoke.sh ACOLA HOST` runs the smoke suite
-through an acola against a host with cargo, make, a C compiler and go (`tests/smoke/` and the
+`cargo test --workspace` runs the unit tests. `tests/smoke/smoke.sh ACOLA HOST` runs the smoke suite
+through an acola against a host with cargo, make, a C compiler and go (`tests/smoke/workspace/` and the
 prototype's examples).
