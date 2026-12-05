@@ -23,17 +23,7 @@ defaults:
 
 jobs:
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Ubuntu 24.04 blocks unprivileged user namespaces through AppArmor; the FUSE tests need them.
-      - if: runner.os == 'Linux'
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: cargo test --workspace --locked
+    uses: ./.github/workflows/ci.yml
 
   # Static musl binaries, built natively per architecture: each runs on any Linux and is also the
   # agent the other packages carry for `acola --install`.

@@ -1,0 +1,59 @@
+name: CI
+
+# Format, lint and unit tests on Linux and macOS. The platform code in
+# crates/*/src/platform/{linux,macos}.rs is cfg-split, so clippy runs on both. release.yml calls
+# this workflow before it builds anything.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Not for a release: a rerun of a tag must not cancel its test job.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup component add clippy rustfmt
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-stable-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-stable-
+      # Ubuntu 24.04 blocks unprivileged user namespaces through AppArmor; acola-remote's Linux platform code creates one.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - if: matrix.runner == 'ubuntu-24.04'
+        run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      # The fuzz crate is outside the workspace. Not --locked: its checked-in Cargo.lock records an
+      # older acola-proto version (it goes stale at each version bump), so --locked fails.
+      - if: matrix.runner == 'ubuntu-24.04'
+        run: cargo check --manifest-path tests/fuzz/Cargo.toml
