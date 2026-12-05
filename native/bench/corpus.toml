@@ -88,7 +88,7 @@ commit = "83d0d0e7f76e23e2e085c8ff67d28b772d35967d"
 # whose analyzer reports CA1860 (an error in .editorconfig) where SDK 10's did not: lowered to a
 # suggestion, so it still runs.
 warm = "sed -i 's/latestMinor/latestMajor/' global.json && dotnet restore"
-clean = "git clean -fdxq && git checkout -q . && sed -i 's/latestMinor/latestMajor/' global.json && sed -i 's/^dotnet_diagnostic.CA1860.severity = error/dotnet_diagnostic.CA1860.severity = suggestion/' .editorconfig"
+clean = "dotnet build-server shutdown >/dev/null && git clean -fdxq && git checkout -q . && sed -i 's/latestMinor/latestMajor/' global.json && sed -i 's/^dotnet_diagnostic.CA1860.severity = error/dotnet_diagnostic.CA1860.severity = suggestion/' .editorconfig"
 build = "dotnet build -c Release"
 
 [pydantic-core]

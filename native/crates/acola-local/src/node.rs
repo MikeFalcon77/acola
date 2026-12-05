@@ -176,6 +176,13 @@ impl Tree {
         Ok(id)
     }
 
+    /// Records the birth time `node` has now, after setting its times moved it.
+    pub fn set_birth(&self, node: NodeRef, birth: Option<i64>) {
+        if let Some(n) = self.nodes.write().unwrap().map.get_mut(&node) {
+            n.birth = birth;
+        }
+    }
+
     /// Forgets that `name` in `parent` names `node`, after an unlink or a rename.
     pub fn unlearn(&self, node: NodeRef, parent: NodeRef, name: &[u8]) {
         if let Some(n) = self.nodes.write().unwrap().map.get_mut(&node) {

@@ -11,7 +11,11 @@ use acola_proto::{
 };
 
 use crate::fs::{Attr, Done, Errno, Fs, ROOT, SetAttrs, Upstream};
+use crate::staging::Staging;
 use crate::store::CHUNK;
+
+/// Staged files the tests keep open at once: small, so the cache's limit shows.
+const STAGING_CAP: usize = 8;
 
 #[derive(Default)]
 struct Up {
@@ -65,7 +69,8 @@ fn attr(kind: Kind, size: u64) -> WireAttr<'static> {
 struct T {
     up: Arc<Up>,
     fs: Arc<Fs>,
-    _staging: tempfile::TempDir,
+    staging: Arc<Staging>,
+    _dir: tempfile::TempDir,
 }
 
 fn setup() -> T {
@@ -73,12 +78,13 @@ fn setup() -> T {
 }
 
 fn setup_with(read_only: bool) -> T {
-    let staging = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let staging = Staging::new(dir.path(), STAGING_CAP).unwrap();
     let up = Arc::new(Up::default());
     let fs = Arc::new(Fs::new(
         NodeRef(2),
         &attr(Kind::Dir, 0),
-        staging.path().to_path_buf(),
+        staging.clone(),
         64 << 20,
         read_only,
         up.clone(),
@@ -86,7 +92,8 @@ fn setup_with(read_only: bool) -> T {
     T {
         up,
         fs,
-        _staging: staging,
+        staging,
+        _dir: dir,
     }
 }
 
@@ -288,6 +295,58 @@ fn uploads(t: &T) {
 }
 
 #[test]
+fn many_written_files_keep_few_open() {
+    let t = setup();
+    listed(&t, &[]);
+    let n = 40 * STAGING_CAP;
+    for i in 0..n {
+        let (_, fh) = write_file(&t, &format!("f{i}.o"), format!("object {i}").as_bytes());
+        t.fs.release(fh);
+        assert!(t.staging.open_files() <= STAGING_CAP);
+    }
+    for i in 0..n {
+        let (done, rx) = answer();
+        t.fs.read(ino(&t, ROOT, &format!("f{i}.o")), 0, 64, done);
+        assert_eq!(now(&rx).unwrap(), format!("object {i}").as_bytes());
+    }
+    uploads(&t);
+    assert_eq!(t.up.wdata.lock().unwrap().len(), n);
+    assert!(t.up.wdata.lock().unwrap().iter().all(|w| w.2 > 0));
+    assert!(t.staging.open_files() <= STAGING_CAP);
+}
+
+#[test]
+fn a_listing_opened_before_a_change_gives_the_entries_after_it() {
+    let t = setup();
+    listed(&t, &[]);
+    let (o, fh) = write_file(&t, "a.o", b"header");
+    let (_, gone) = write_file(&t, "gone.o", b"x");
+    let (_, moved) = write_file(&t, "old.o", b"y");
+    let (done, rx) = answer();
+    t.fs.opendir(ROOT, done);
+    let dir = now(&rx).unwrap();
+    // Other jobs finish a.o, remove gone.o and rename old.o, after the opendir.
+    t.fs.write(fh, 6, &[0; 4000]).unwrap();
+    t.fs.release(fh);
+    t.fs.release(gone);
+    let (done, rx) = answer();
+    t.fs.unlink(ROOT, b"gone.o", false, done);
+    now(&rx).unwrap();
+    t.fs.release(moved);
+    let (done, rx) = answer();
+    t.fs.rename(ROOT, b"old.o", ROOT, b"new.o", 0, done);
+    now(&rx).unwrap();
+    let items = t.fs.readdir(dir).unwrap();
+    let item = |name: &[u8]| items.iter().find(|it| &*it.name == name).unwrap();
+    let now = |name: &[u8]| t.fs.entry_now(ROOT, item(name));
+    assert_eq!(item(b"a.o").attr.size, 6, "the snapshot's");
+    assert_eq!(now(b"a.o").map(|a| (a.ino, a.size)), Some((o, 4006)));
+    assert!(now(b"gone.o").is_none());
+    assert!(now(b"old.o").is_none(), "a renamed name is gone");
+    assert_eq!(now(b".").map(|a| a.ino), Some(ROOT));
+}
+
+#[test]
 fn write_then_rename_sends_the_content_once() {
     let t = setup();
     listed(&t, &[]);
@@ -461,14 +520,14 @@ fn a_rewrite_during_the_upload_writes_to_a_copy() {
     let (o, fh) = write_file(&t, "o", b"first");
     t.fs.release(fh);
     let d = t.fs.take_due(true).pop().unwrap();
-    let frozen = d.file.clone();
+    let frozen = d.blob.clone();
     t.fs.close_write(d, None);
     let (done, rx) = answer();
     t.fs.open(o, true, false, done);
     let fh = now(&rx).unwrap();
     t.fs.write(fh, 0, b"FIRST").unwrap();
     let mut buf = [0u8; 5];
-    std::os::unix::fs::FileExt::read_exact_at(&*frozen, &mut buf, 0).unwrap();
+    std::os::unix::fs::FileExt::read_exact_at(&*frozen.file().unwrap(), &mut buf, 0).unwrap();
     assert_eq!(&buf, b"first", "the upload's content stays");
     t.fs.release(fh);
     let d = t.fs.take_due(true).pop().unwrap();
