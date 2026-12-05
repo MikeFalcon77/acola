@@ -41,14 +41,14 @@ output dirs on the host", which write their outputs into the tree, so every outp
   failed). The gap is widest where a build makes many small file-system calls: curl's
   `configure` (+4% against sshfs's +35%), Protocol Buffers (+2% against +40%) and both Linux
   builds (+12% against +61%). TypeScript with npm, slower than sshfs in a single run, is 6%
-  faster in the median of 3 (footnote 5).
+  faster in the median of 3 (footnote 4).
 - FreeBSD `buildkernel` and `buildworld` complete through acola PoC and fail through sshfs.
 
 ### LAN, no output dirs on the host
 
 - git takes 18% longer than Local through acola PoC, against 77% through sshfs; JUnit 5 6%,
   against 14%.
-- Jellyfin takes 47% longer, against 42% through sshfs (medians of 3, footnote 6).
+- Jellyfin takes 47% longer, against 42% through sshfs (medians of 3, footnote 5).
 - Apache Maven fails the same license check through sshfs and acola PoC (footnote 1).
 
 ### WAN, output dirs on the host
@@ -68,10 +68,10 @@ output dirs on the host", which write their outputs into the tree, so every outp
   `git` binary and its hard links back into the Mac's tree.
 - Apache Maven takes 430.0 s with 3bcc827, 1738% longer than Local, and passes the license
   check that fails over the LAN (footnote 1).
-- JUnit 5's warm-up fails the same way as git with 1a17134 and 8f64023 (footnote 3); its re-run
-  with 3bcc827 is queued.
+- JUnit 5 takes 287.0 s with 3bcc827, 133% longer than Local. Earlier builds failed its warm-up
+  writing Gradle's lock file back into the Mac's tree.
 - Jellyfin takes 493.0 s with 3bcc827, 1600% longer than Local; dotnet's own timing covers
-  108.6 s of it (footnote 6).
+  108.6 s of it (footnote 5).
 - These rows have no WAN sshfs time.
 
 ## Benchmark results
@@ -88,7 +88,7 @@ output dirs on the host", which write their outputs into the tree, so every outp
 |---|---|
 | LAN sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.2p1 `sftp-server` |
 | WAN sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.5p1 `sftp-server` |
-| acola PoC | @ 7cbc3a2, 2026-12-04<br>@ 1a17134, 2026-12-05: LAN git, JUnit 5, Jellyfin and TypeScript with npm; WAN JUnit 5 also with the Mac client @ 7cbc3a2 (client code unchanged in 1a17134)<br>@ 8f64023, 2026-12-05: WAN JUnit 5<br>@ 3bcc827, 2026-12-05: WAN git, Apache Maven and Jellyfin |
+| acola PoC | @ 7cbc3a2, 2026-12-04<br>@ 1a17134, 2026-12-05: LAN git, JUnit 5, Jellyfin and TypeScript with npm<br>@ 3bcc827, 2026-12-05: WAN git, Apache Maven, JUnit 5 and Jellyfin |
 
 | Project | Build | Build cache | Mac | Local | LAN reverse sshfs | WAN reverse sshfs | LAN acola PoC | WAN acola PoC |
 |---|---|---|---|---|---|---|---|---|
@@ -98,19 +98,19 @@ output dirs on the host", which write their outputs into the tree, so every outp
 | Nushell (v0.117.0) | Cargo | warm download | — | 183.4 s | 185.5 s (+1%) | 1887.0 s (+929%) | ✅ 184.2 s (+0%) | ✅ 404.0 s (+120%) |
 | Prometheus (v3.16.0) | `go build` | warm download | — | 52.0 s | 55.3 s (+6%) | 1170.0 s (+2150%) | ✅ 54.5 s (+5%) | ✅ 296.0 s (+469%) |
 | pydantic-core (v2.41.5) | maturin wheel | warm download | — | 104.8 s | 115.7 s (+10%) | 196.0 s (+87%) | ✅ 105.3 s (+0%) | ✅ 132.0 s (+26%) |
-| TypeScript (v6.0.3) | npm, hereby | warm download | — | 18.5 s⁵ | 19.7 s (+6%)⁵ | 120.0 s (+549%) | ✅ 18.5 s (+0%)⁵ | ✅ 24.0 s (+30%) |
+| TypeScript (v6.0.3) | npm, hereby | warm download | — | 18.5 s⁴ | 19.7 s (+6%)⁴ | 120.0 s (+549%) | ✅ 18.5 s (+0%)⁴ | ✅ 24.0 s (+30%) |
 | TypeScript (v6.0.3) | Bun, hereby | cold | — | 15.4 s | 16.6 s (+8%) | 109.0 s (+608%) | ✅ 15.6 s (+1%) | ✅ 22.0 s (+43%) |
 | **No output dirs on the host** |  |  |  |  |  |  |  |  |
 | git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | — | ✅ 14.6 s (+18%) | 409.0 s (+3198%) |
 | Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download | — | 23.4 s | ❌ failed¹ | — | ❌ failed¹ | 430.0 s (+1738%) |
-| JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | — | ✅ 130.4 s (+6%) | ❌ failed³ |
-| Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 29.0 s⁶ | 41.3 s (+42%)⁶ | — | ❓ 42.6 s (+47%)⁶ | 493.0 s (+1600%)⁶ |
+| JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | — | ✅ 130.4 s (+6%) | 287.0 s (+133%) |
+| Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 29.0 s⁵ | 41.3 s (+42%)⁵ | — | ❓ 42.6 s (+47%)⁵ | 493.0 s (+1600%)⁵ |
 | **Kernel/world** |  |  |  |  |  |  |  |  |
 | Linux (v7.3.7) | `defconfig` | — | — | 105.2 s | 169.8 s (+61%) | — | ✅ 118.2 s (+12%) | 630.0 s (+499%) |
 | Linux (v7.3.7) | `allmodconfig` | — | — | 1299.5 s | 2094.6 s (+61%) | — | ✅ 1453.0 s (+12%) | 2053.0 s (+58%) |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | — | 354.6 s | 365.6 s (+3%) | — | ✅ 358.0 s (+1%) | 545.0 s (+54%) |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | — | 96.6 s | ❌ failed² | — | ✅ 106.4 s (+10%) | 637.0 s (+559%) |
-| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildworld` through `make.py`, objdir `obj-world` | — | — | 1419.5 s | ❌ failed⁴ | — | ✅ 1439.9 s (+1%) | 2011.0 s (+42%) |
+| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildworld` through `make.py`, objdir `obj-world` | — | — | 1419.5 s | ❌ failed³ | — | ✅ 1439.9 s (+1%) | 2011.0 s (+42%) |
 
 `make.py` builds its own bmake in each objdir, so `buildworld` (in `obj-world`) and
 `kernel-toolchain` (in `obj-GENERIC`) each include that bootstrap; `buildkernel` reuses
@@ -131,17 +131,12 @@ packages on the builder's disk: `node_modules/` and `built/` for TypeScript.
    `sys/vm/uma_align_mask.h`, `sys/sys/_task.h`) under the 32-job build, after 20.4 s. The first
    attempt failed earlier, in `make.py`'s bmake bootstrap, because the prototype ran builds with
    SIGINT ignored (fixed in e3f25a3).
-3. The warm-up (`gradlew --parallel assemble`, which fills the download cache) failed: the client
-   could not write Gradle's `.gradle/noVersion/buildLogic.lock` back into the Mac's tree ("Stale
-   NFS file handle", 8 times). With acola PoC @ 8f64023, the same; that
-   run's other error, an unreadable `executionHistory.bin`, came from a copy the first failed run
-   had left in the tree, since the warm-up runs before the clean step.
-4. bmake stopped in the `libraries` stage of `buildworld` after 502.8 s. The next run overwrote
+3. bmake stopped in the `libraries` stage of `buildworld` after 502.8 s. The next run overwrote
    the log before the error line was read, so the cause is not known.
-5. The median of 3 runs on 2026-12-05, one column after the other in each round, with acola PoC at
+4. The median of 3 runs on 2026-12-05, one column after the other in each round, with acola PoC at
    1a17134: Local 18.3–18.5 s, LAN reverse sshfs 19.6–19.9 s, LAN acola PoC 18.4–18.6 s. Single
    runs on 2026-12-04 took 21.7 s, 19.7 s and 23.8 s.
-6. The clean step now stops .NET's build servers (MSBuild nodes and the compiler server), which
+5. The clean step now stops .NET's build servers (MSBuild nodes and the compiler server), which
    earlier runs found still running from the previous build. LAN: the median of 3 runs on
    2026-12-05, one column after the other in each round: Local 28.2–31.0 s, LAN reverse sshfs
    39.8–44.0 s, LAN acola PoC 41.6–42.7 s, of which dotnet itself reported 31.1–31.8 s. WAN: one
