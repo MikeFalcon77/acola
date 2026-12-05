@@ -24,6 +24,25 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | WAN: Mac → builder | ssh through the cluster's API server (`virtctl ssh`) | 113 ms (median of 20 one-byte echoes) | … |
 | LAN: client VM → builder | an SR-IOV VF on each VM, one port of a Mellanox (mlx5) NIC | 0.077 ms idle, 0.022 ms under load (ping) | … |
 
+## Conclusions: acola PoC over the LAN
+
+From the client VM to the builder; the times are in [Benchmark results](#benchmark-results) below.
+
+- Every build that completes through acola PoC takes 0–12% longer than Local: within 2% for
+  acola itself, Protocol Buffers, Nushell, pydantic-core, TypeScript with Bun and FreeBSD
+  `kernel-toolchain` and `buildworld`; 4–5% for curl and Prometheus; 10–12% for TypeScript with npm, FreeBSD `buildkernel` and
+  both Linux builds.
+- It is faster than LAN reverse sshfs on 12 of the 13 rows that both ran (on two of them, sshfs failed). The gap is
+  widest where a build makes many small file-system calls: curl's `configure` (+4% against
+  sshfs's +35%), Protocol Buffers (+2% against +40%) and both Linux builds (+12% against +61%).
+  The one exception, TypeScript with npm (23.8 s against 19.7 s), is a single run in which
+  sshfs was also faster than Local.
+- FreeBSD `buildkernel` and `buildworld` complete through acola PoC and fail through sshfs.
+- git, JUnit 5 and Jellyfin, which write their outputs into the tree, fail through acola PoC:
+  footnotes 3, 6 and 7 below, two bugs being fixed (the agent running out of file descriptors,
+  and a file read back incomplete right after it was written). Apache Maven fails the same
+  license check through sshfs and acola PoC (footnote 1).
+
 ## Benchmark results
 
 - **Mac**: the tree on the WAN client (Mac), built there directly, for comparison.
