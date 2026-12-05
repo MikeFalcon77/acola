@@ -146,8 +146,9 @@ watcher=$!
 exec 4>"$tmp/go"
 set -m
 # SIGINT may be ignored on entry (a background run), and children inherit
-# that; sh cannot reset it, perl can.
-(cd "$ws" && exec perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die' "$rb" "$host" sleep 47.$tag) >/dev/null 2>&1 &
+# that; sh cannot reset it, perl can. perl also gives the client a process
+# group of its own, which set -m does only with a terminal (not in CI).
+(cd "$ws" && exec perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV or die' "$rb" "$host" sleep 47.$tag) >/dev/null 2>&1 &
 pid=$!
 set +m
 i=0
