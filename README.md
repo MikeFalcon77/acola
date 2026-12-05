@@ -18,7 +18,7 @@ build declared in their terms; sync tools (mutagen, rsync) copy the tree to the 
 the whole, unchanged build on the host's toolchain against the live local tree. The full
 comparison is in [openspec/reference/project/requirements.md](openspec/reference/project/requirements.md).
 
-`sshfs/` is a naïve proof of concept, not acola: POSIX sh with `sftp-server` and `sshfs`, written
+`sshfs/` is a naïve proof of concept: POSIX sh with `sftp-server` and `sshfs`, written
 to show that an unchanged build can run against a tree served over ssh, and not meant for real
 use. Its examples (C, Go, Rust, Java) build on a Linux host. See [sshfs/README.md](sshfs/README.md).
 
