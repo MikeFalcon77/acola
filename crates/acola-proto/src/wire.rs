@@ -10,14 +10,18 @@ pub struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    /// A cursor at the start of `buf`.
     pub fn new(buf: &'a [u8]) -> Self {
         Reader { buf }
     }
 
+    /// Bytes not yet read.
     pub fn remaining(&self) -> usize {
         self.buf.len()
     }
 
+    /// The next `n` bytes, borrowed from the buffer, and advances past them; `Truncated` if fewer
+    /// remain, with the position unchanged.
     pub fn take(&mut self, n: usize) -> Result<&'a [u8]> {
         if n > self.buf.len() {
             return Err(Error::Truncated);
@@ -27,10 +31,14 @@ impl<'a> Reader<'a> {
         Ok(head)
     }
 
+    /// The next byte; `Truncated` if none remain.
     pub fn byte(&mut self) -> Result<u8> {
         Ok(self.take(1)?[0])
     }
 
+    /// An unsigned LEB128 varint of at most 10 bytes (signed types apply zigzag in their `Wire`
+    /// impls). `VarintOverflow` if it does not fit in 64 bits, `Truncated` if the buffer ends
+    /// first; the bytes read before an error stay consumed. Non-minimal encodings are accepted.
     pub fn varint(&mut self) -> Result<u64> {
         let mut value = 0u64;
         for i in 0..10 {
@@ -88,6 +96,7 @@ pub fn tagged_value<'a, T: Wire<'a>>(tag: u64, mut r: Reader<'a>) -> Result<T> {
     Ok(v)
 }
 
+/// Appends `v` as a LEB128 varint.
 pub fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push(v as u8 | 0x80);
@@ -96,6 +105,7 @@ pub fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     out.push(v as u8);
 }
 
+/// The length in bytes of `v` as a varint.
 pub const fn varint_len(v: u64) -> usize {
     if v == 0 {
         1
