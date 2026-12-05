@@ -5,6 +5,11 @@
 
 use crate::{Error, Result};
 
+/// Quotes `s` as one word for the host's shell; `split` reads it back unchanged.
+pub fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 pub fn split(s: &str, home: Option<&str>) -> Result<Vec<String>> {
     let mut words = Vec::new();
     let mut word = String::new();
@@ -109,6 +114,14 @@ mod tests {
         );
         assert_eq!(split("~/x", None).unwrap(), ["~/x"]);
         assert_eq!(w("a $HOME `id` ;|&"), ["a", "$HOME", "`id`", ";|&"]);
+    }
+
+    #[test]
+    fn quote_round_trips() {
+        for s in ["a b", "it's", "$HOME", "~/x", "", "a\"b\\c `d`"] {
+            assert_eq!(split(&quote(s), None).unwrap(), [s], "{s:?}");
+            assert_eq!(split(&quote(s), Some("/home/u")).unwrap(), [s], "{s:?}");
+        }
     }
 
     #[test]

@@ -24,6 +24,7 @@ use crate::io::{Handle, Link};
 use crate::lane::Config;
 use crate::sched::{DataOut, Job, WDataOut};
 use crate::ssh::{Launcher, Terminal};
+use crate::words;
 use crate::{Error, Result};
 
 const CHUNK: usize = 1 << 20;
@@ -775,10 +776,15 @@ fn cpu_secs(pid: u32) -> Option<f64> {
     Some(days * 86400.0 + secs)
 }
 
+/// The remote command line: the agent's path as one shell word, then `args`.
+fn agent_cmd(agent: &str, args: &str) -> String {
+    format!("{} {args}", words::quote(agent))
+}
+
 /// The whole benchmark against the host `launcher` reaches, with `agent` as the agent's path.
 pub fn run(launcher: &Launcher, agent: &str, opt: &Options) -> Result<Report> {
     let started = Instant::now();
-    let mut session = launcher.spawn(&format!("{agent} --bench-link"), Terminal::Shared)?;
+    let mut session = launcher.spawn(&agent_cmd(agent, "--bench-link"), Terminal::Shared)?;
     // The master is up once the agent has answered.
     let (mut master, mut cpu0) = (None, None);
     let (mut report, link) = drive(session.stdout, session.stdin, opt, started, || {
@@ -803,7 +809,7 @@ pub fn run(launcher: &Launcher, agent: &str, opt: &Options) -> Result<Report> {
 
 /// ssh's rate to the host: random bytes into `--bench-sink` for `secs`.
 fn ssh_down(launcher: &Launcher, agent: &str, secs: f64) -> Result<f64> {
-    let mut s = launcher.spawn(&format!("{agent} --bench-sink"), Terminal::Shared)?;
+    let mut s = launcher.spawn(&agent_cmd(agent, "--bench-sink"), Terminal::Shared)?;
     let block = random(CHUNK, 0x51);
     let end = Instant::now() + dur(secs);
     while Instant::now() < end {
@@ -822,7 +828,10 @@ fn ssh_down(launcher: &Launcher, agent: &str, secs: f64) -> Result<f64> {
 
 /// ssh's rate from the host: `--bench-source` for `secs`.
 fn ssh_up(launcher: &Launcher, agent: &str, secs: f64) -> Result<f64> {
-    let mut s = launcher.spawn(&format!("{agent} --bench-source {secs}"), Terminal::Shared)?;
+    let mut s = launcher.spawn(
+        &agent_cmd(agent, &format!("--bench-source {secs}")),
+        Terminal::Shared,
+    )?;
     drop(s.stdin);
     let (n, first) = count(s.stdout)?;
     let _ = s.child.wait();
@@ -875,6 +884,18 @@ mod tests {
         let mut out = Vec::new();
         source(0.01, &mut out).unwrap();
         assert!(!out.is_empty());
+    }
+
+    #[test]
+    fn agent_cmd_quotes_the_path() {
+        assert_eq!(
+            agent_cmd("my dir/a", "--bench-sink"),
+            "'my dir/a' --bench-sink"
+        );
+        assert_eq!(
+            crate::words::split(&agent_cmd("it's", "--bench-link"), None).unwrap(),
+            ["it's", "--bench-link"]
+        );
     }
 
     #[test]

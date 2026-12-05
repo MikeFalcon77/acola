@@ -13,6 +13,7 @@ use acola_link::bench;
 use acola_link::cipher::HostCpus;
 use acola_link::settings::{self, Sources};
 use acola_link::ssh::{self, Launcher};
+use acola_link::words;
 use acola_local::{Registry, Tree, tree_root};
 use acola_proto::SigNum;
 
@@ -273,11 +274,6 @@ impl Reach {
     }
 }
 
-/// Quotes `s` for the host's shell.
-fn sh_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
 static PENDING: AtomicI32 = AtomicI32::new(0);
 
 /// The process's umask. Reading it sets it for a moment, so this runs while acola has one
@@ -383,7 +379,7 @@ fn run_build(
     let trace = trace.map(std::fs::File::create).transpose()?;
     let remote = format!(
         "{} session{}",
-        sh_quote(reach.agent()),
+        words::quote(reach.agent()),
         if read_only { " --read-only" } else { "" }
     );
     let mut child = launcher.spawn(&remote, ssh::Terminal::Session)?;
@@ -602,7 +598,7 @@ fn install(args: &[String]) -> ExitCode {
 /// is not `acola-agent`), so a binary for the wrong system
 /// or a broken one leaves the old agent in place.
 fn install_command(agent: &str) -> String {
-    let agent = sh_quote(agent);
+    let agent = words::quote(agent);
     format!(
         "mkdir -p \"$(dirname {agent})\" && cat > {agent}.new && chmod 755 {agent}.new && {agent}.new agent --version && mv -f {agent}.new {agent}"
     )
@@ -632,7 +628,7 @@ fn forget(args: &[String]) -> ExitCode {
             None => return Err(format!("{}: no tree known here", root.display()).into()),
         };
         if let Some(host) = host {
-            let remote = format!("{} forget {id}", sh_quote(reach.agent()));
+            let remote = format!("{} forget {id}", words::quote(reach.agent()));
             reach.remote(&home, &host, &remote, None)?;
         }
         registry.forget(&root)?;
