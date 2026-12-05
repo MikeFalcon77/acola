@@ -45,22 +45,19 @@ Everything goes in the user's home, under `~/.acola/env`:
 | `~/.acola/env/n` | n's Node.js versions |
 | `~/.acola/env/python`, `~/.acola/env/uv` | uv's Pythons and tools |
 
-The agent (`sshfs/acola-agent`, and native acola) puts `~/.acola/env/bin` first in `PATH` and
-sources `~/.acola/env/profile` before the build. Interactive shells get the same from
-`~/.bashrc.acola`, included at the end of `~/.bashrc`:
+`~/.acola/env/profile` is the one place that sets up the toolchains: it puts `~/.acola/env/bin`
+first in `PATH` and sets the managers' variables. The agent (`sshfs/acola-agent`, and native
+acola) sources it, if it is readable, before every build. Interactive shells source it from one
+line at the end of `~/.bashrc`:
 
 ```sh
-# ~/.bashrc.acola
-export PATH="$HOME/.acola/env/bin:$PATH"
-. "$HOME/.acola/env/profile"
-
-# end of ~/.bashrc
-[ -f ~/.bashrc.acola ] && . ~/.bashrc.acola
+[ -r ~/.acola/env/profile ] && . ~/.acola/env/profile
 ```
 
 `~/.acola/env/profile`:
 
 ```sh
+export PATH="$HOME/.acola/env/bin:$PATH"
 export RUSTUP_HOME=$HOME/.acola/env/rustup CARGO_HOME=$HOME/.acola/env
 export GOPATH=$HOME/.acola/env/gopath GOCACHE=$HOME/.acola/env/go-build
 export N_PREFIX=$HOME/.acola/env
@@ -70,7 +67,7 @@ export UV_TOOL_DIR=$HOME/.acola/env/uv/tools UV_TOOL_BIN_DIR=$HOME/.acola/env/bi
 
 A host adds its own lines there, such as `ZIG_GLOBAL_CACHE_DIR` where Zig is installed.
 
-Install, with `E=$HOME/.acola/env` and `$E/bin` on `PATH`:
+Install, with `E=$HOME/.acola/env` and the profile sourced:
 
 ```sh
 # Rust: rustup

@@ -79,13 +79,9 @@ next run starts without a new handshake.
 ### Toolchains on the host
 
 The build gets the agent's environment (your login on the host), plus the variables your ssh
-configuration sends (`SendEnv`; `LANG` and `LC_*` for a connect command). A file
-`~/.acola/env` on the host, if there is one, is sourced before the build:
-
-```sh
-PATH=$HOME/.acola/toolchains/jdk/bin:$PATH
-export PATH
-```
+configuration sends (`SendEnv`; `LANG` and `LC_*` for a connect command). If the agent can read
+`~/.acola/env/profile` on the host, the build's shell sources it before the command. The profile
+puts the toolchains in `PATH`; [hosts/README.md](../hosts/README.md) has the layout.
 
 ### Scratch directories
 

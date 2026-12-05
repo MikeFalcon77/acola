@@ -949,6 +949,15 @@ older Intel Mac client.
   and SIGTERM ignored in the namespace, and a shell cannot trap a signal ignored when it started,
   so a CMD trapping SIGINT was killed after 1 s instead [v].
   A command not found exits 127, one that cannot run 126.
+- If the agent can read `~/.acola/env/profile` (hosts/README.md), the build runs as
+  `sh -c 'p() { . "$1"; }; p "$1"; shift; exec "$@"' acola-profile PROFILE CMD...`, as
+  `sshfs/acola-agent` sources it, on every platform. The agent checks outside the namespace,
+  where its uid is the user's (mapped root inside reads any file of the user's). The profile is
+  sourced in the build's working directory, in a function, so it cannot change CMD's arguments;
+  sh's `exec` then starts CMD (127 not found, 126 not runnable; a script without `#!` runs in
+  sh). The agent adds nothing to `PATH`; the prototype's file form of `~/.acola/env` is not read.
+  [v] (2026-12-05, the Intel Mac client to the development host): the smoke suite passes without
+  a client wrapper that sources the profile; cargo and go come from it.
 - [v] (the Intel Mac client to the many-core host over the internet, about 115 ms RTT,
   2026-12-04): `out` and `err` arrive on acola's stdout and stderr; 10 MiB of stdout arrive whole
   before exit code 3; a line written while a 200 MB output uploaded (1.8–58 s) arrived with no
