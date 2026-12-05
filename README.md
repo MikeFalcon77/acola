@@ -77,8 +77,8 @@ A FUSE file system on the agent that implements acola's native protocol: the bui
 of your tree, served on demand from your machine over one connection.
 
 - ✅ **Fast start**: the build starts right after the handshake; nothing is copied first.
-- ⏳ **Commands as they are**: the command, stdout and stderr as separate streams, and Ctrl-C over
-  every transport (ssh now); output is complete before the exit code.
+- ✅ **Commands as they are**: the command, stdout and stderr as separate streams, and Ctrl-C
+  over every transport; output is complete before the exit code.
 - ✅ **Results**: outputs are written on the host at disk speed, sent back in the background, and
   applied whole before `acola` exits.
 - ⏳ **Incremental builds**: a tree keeps its mount path and persistent output directories (done),
