@@ -20,16 +20,16 @@ acola-remote.workspace = true
 [dev-dependencies]
 tempfile = "3"
 
-# Release packages of the static musl binary (scripts/build-linux.sh, scripts/package.sh).
+# Release packages of the static musl binary (scripts/build-linux.sh; scripts/package.sh puts it in dist/pkg).
 [package.metadata.deb]
 maintainer = "soylent-io <https://github.com/soylent-io/acola>"
 section = "devel"
 depends = "util-linux, fuse3"
-assets = [["../../dist/linux-x86_64/acola", "usr/bin/", "755"], ["../../README.md", "usr/share/doc/acola/", "644"]]
+assets = [["../../dist/pkg/acola", "usr/bin/", "755"], ["../../README.md", "usr/share/doc/acola/", "644"]]
 
 [package.metadata.generate-rpm]
 requires = { util-linux = "*", fuse3 = "*" }
 assets = [
-  { source = "../../dist/linux-x86_64/acola", dest = "/usr/bin/acola", mode = "755" },
+  { source = "../../dist/pkg/acola", dest = "/usr/bin/acola", mode = "755" },
   { source = "../../README.md", dest = "/usr/share/doc/acola/README.md", mode = "644", doc = true },
 ]

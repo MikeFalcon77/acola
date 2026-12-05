@@ -16,10 +16,11 @@ below are relative to the repository root.
 
 ## Install
 
-Releases are on [GitHub](https://github.com/soylent-io/acola/releases): a static Linux x86-64
-binary as .deb, .rpm and .tar.gz, and macOS .zip files that carry the Linux agent as
-`acola-linux-x86_64` beside `acola`, so `acola --install buildhost` works as it is. To build
-from source:
+Releases are on [GitHub](https://github.com/soylent-io/acola/releases): static Linux binaries
+for x86_64 and arm64 (aarch64) as .deb, .rpm and .tar.gz, and macOS .zip files. The .tar.gz and
+.zip archives carry the Linux agents as `acola-linux-x86_64` and `acola-linux-aarch64` beside
+`acola`, so `acola --install buildhost` works as it is for either kind of host. To build from
+source:
 
 acola builds itself: with an `acola` client on PATH and a Linux build host set up as in
 [hosts/README.md](../hosts/README.md) (rustup with the darwin targets, zig, cargo-zigbuild),
@@ -38,9 +39,10 @@ cargo build --release
 scripts/build-linux.sh           # dist/linux-x86_64/acola
 ```
 
-Copy the agent to the build host's `~/.acola/bin/acola-agent`. Without a file named, a client on
-Linux x86-64 copies itself, and another client copies `acola-linux-x86_64` beside it or
-`dist/linux-x86_64/acola`:
+Copy the agent to the build host's `~/.acola/bin/acola-agent`. Without a file named, the client
+asks the host for `uname -sm` and copies the Linux agent for its architecture (`x86_64` or
+`aarch64`): itself on a Linux client of that architecture, else `acola-linux-<arch>` beside it or
+`dist/linux-<arch>/acola`:
 
 ```sh
 target/release/acola --install buildhost
@@ -142,7 +144,7 @@ hits, results sent and skipped, and messages and bytes per priority class each w
 
 ## Limits
 
-- Build hosts run Linux x86-64; the client runs on macOS and Linux.
+- Build hosts run Linux on x86_64 or arm64 (aarch64); the client runs on macOS and Linux.
 - ssh or a connect command only; direct sockets come later.
 - Every run lists the directories it uses again: there is no metadata cache across runs yet,
   and no predictive push. Content read in a run is cached in the agent's RAM for that run.

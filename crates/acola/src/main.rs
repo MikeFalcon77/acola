@@ -244,6 +244,18 @@ impl Reach {
         remote: &str,
         input: Option<std::fs::File>,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        self.remote_to(home, host, remote, input, &mut std::io::stdout())
+    }
+
+    /// As [`Reach::remote`], with the command's standard output written to `out`.
+    fn remote_to(
+        &self,
+        home: &Path,
+        host: &str,
+        remote: &str,
+        input: Option<std::fs::File>,
+        out: &mut dyn Write,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let mut s = self
             .launcher(home, host)?
             .spawn(remote, ssh::Terminal::Shared)?;
@@ -251,7 +263,7 @@ impl Reach {
             std::io::copy(&mut f, &mut s.stdin)?;
         }
         drop(s.stdin);
-        std::io::copy(&mut s.stdout, &mut std::io::stdout())?;
+        std::io::copy(&mut s.stdout, out)?;
         let status = s.child.wait()?;
         if !status.success() {
             return Err(format!("{host}: {status}").into());
@@ -499,33 +511,42 @@ fn print_stats(o: &session::Outcome, launcher: &Launcher) {
     }
 }
 
-/// The agent binary for a Linux x86-64 host: this one on such a client, else
-/// `acola-linux-x86_64` beside it, or `linux-x86_64/acola` in `dist/` (scripts/build.sh) next to
+/// The architecture of a Linux host from its `uname -sm`, as release binaries name it.
+fn linux_arch(uname: &str) -> Result<&'static str, String> {
+    match uname.split_whitespace().collect::<Vec<_>>()[..] {
+        ["Linux", "x86_64" | "amd64"] => Ok("x86_64"),
+        ["Linux", "aarch64" | "arm64"] => Ok("aarch64"),
+        _ => Err(format!("no agent for a {} host", uname.trim())),
+    }
+}
+
+/// The agent binary for a Linux host of `arch`: this one on such a client, else
+/// `acola-linux-<arch>` beside it, or `linux-<arch>/acola` in `dist/` (scripts/build.sh) next to
 /// a client in `dist/<os>-<arch>/` or in `target/release/`.
-fn linux_agent() -> Result<PathBuf, Box<dyn std::error::Error>> {
+fn linux_agent(arch: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let exe = std::env::current_exe()?;
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    if cfg!(target_os = "linux") && arch == std::env::consts::ARCH {
         return Ok(exe);
     }
     let dir = exe.parent().ok_or("no directory")?;
-    agent_candidates(dir)
+    agent_candidates(dir, arch)
         .into_iter()
         .find(|p| p.is_file())
         .ok_or_else(|| {
             format!(
-                "no acola-linux-x86_64 beside {} and no dist/linux-x86_64/acola: name the agent binary",
+                "no acola-linux-{arch} beside {} and no dist/linux-{arch}/acola: name the agent binary",
                 exe.display()
             )
             .into()
         })
 }
 
-/// Where a Linux x86-64 agent may sit, relative to the client's directory.
-fn agent_candidates(dir: &std::path::Path) -> [PathBuf; 3] {
+/// Where a Linux agent for `arch` may sit, relative to the client's directory.
+fn agent_candidates(dir: &std::path::Path, arch: &str) -> [PathBuf; 3] {
     [
-        dir.join("acola-linux-x86_64"),
-        dir.join("../linux-x86_64/acola"),
-        dir.join("../../dist/linux-x86_64/acola"),
+        dir.join(format!("acola-linux-{arch}")),
+        dir.join(format!("../linux-{arch}/acola")),
+        dir.join(format!("../../dist/linux-{arch}/acola")),
     ]
 }
 
@@ -553,7 +574,11 @@ fn install(args: &[String]) -> ExitCode {
     let r = (|| -> Result<(), Box<dyn std::error::Error>> {
         let file = match file {
             Some(f) => f,
-            None => linux_agent()?,
+            None => {
+                let mut uname = Vec::new();
+                reach.remote_to(&home, host, "uname -sm", None, &mut uname)?;
+                linux_agent(linux_arch(&String::from_utf8_lossy(&uname))?)?
+            }
         };
         let src = std::fs::File::open(&file)?;
         let agent = sh_quote(reach.agent());
@@ -752,7 +777,7 @@ mod tests {
 
     #[test]
     fn the_agent_is_found_beside_dist_and_target_clients() {
-        let c = agent_candidates(Path::new("/r/dist/macos-x86_64"));
+        let c = agent_candidates(Path::new("/r/dist/macos-x86_64"), "x86_64");
         assert_eq!(c[0], Path::new("/r/dist/macos-x86_64/acola-linux-x86_64"));
         assert_eq!(
             c[1].components().collect::<Vec<_>>(),
@@ -760,7 +785,17 @@ mod tests {
                 .components()
                 .collect::<Vec<_>>()
         );
-        let t = agent_candidates(Path::new("/r/target/release"));
-        assert!(t[2].ends_with("../../dist/linux-x86_64/acola"));
+        let t = agent_candidates(Path::new("/r/target/release"), "aarch64");
+        assert!(t[2].ends_with("../../dist/linux-aarch64/acola"));
+    }
+
+    #[test]
+    fn the_agent_follows_the_host_architecture() {
+        assert_eq!(super::linux_arch("Linux x86_64\n"), Ok("x86_64"));
+        assert_eq!(super::linux_arch("Linux aarch64\n"), Ok("aarch64"));
+        assert_eq!(super::linux_arch("Linux arm64"), Ok("aarch64"));
+        assert!(super::linux_arch("FreeBSD amd64").is_err());
+        assert!(super::linux_arch("Linux riscv64").is_err());
+        assert!(super::linux_arch("").is_err());
     }
 }
