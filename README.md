@@ -91,11 +91,17 @@ against the live local tree. The full comparison is in
 Measured build times on the builder: locally, through the prototype and through native acola,
 from a LAN and a WAN client: [BENCHMARKS.md](BENCHMARKS.md).
 
+## File-system correctness
+
+pjdfstest, fsx, fsstress and a write-back scenario through native acola, with the issues found
+ranked by their effect on builds and the ones fixed since: [native/bench/FSX.md](native/bench/FSX.md).
+
 ## Layout
 
 | Path | What |
 |---|---|
 | `sshfs/` | the prototype, its examples and smoke tests |
 | `BENCHMARKS.md` | measured build times |
+| `native/bench/FSX.md` | file-system correctness issues by severity, open and fixed |
 | `openspec/changes/` | the changes in progress: native-protocol, persistent-mode, server-mode, cluster-mode, windows-client, tool-integration, build-environments, container-hosts, project-requirements |
 | `openspec/reference/project/` | the project requirements, the comparison and the execution plan |

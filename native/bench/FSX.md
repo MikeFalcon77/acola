@@ -1,45 +1,46 @@
 # File-system issues by severity for builds
 
 From the correctness run of 2026-12-05 (acola 8f64023); details, repros and counts are in
-[fs-correctness-2026-12-05.md](fs-correctness-2026-12-05.md) (§ = its issue number).
+[fs-correctness-2026-12-05.md](fs-correctness-2026-12-05.md) (§ = its issue number). Issues
+fixed since are listed under "Fixed", with the commit; they wait for a re-run. Issues from the
+benchmark builds of the same day are included (no §).
 
 Severity is judged by what a build does: regular files, directories, symlinks and hard links.
 Device nodes are out of scope. Within each section the more serious issue comes first.
 
-## Critical
+## Open
 
 | # | Issue | Effect on builds | Minimal repro (build command) | Kind | Where | § |
 |---|---|---|---|---|---|---|
-| C1 | A rewrite of a multiply-linked file lands on another name of the inode (the last one linked or renamed), not on the name written; if that name is removed later in the build, the new content is lost | Silent wrong output, exit 0. Hard links are common in builds: git's `git-*` links, `ln` in `make install`, pnpm/npm stores, ccache/sccache hard-link mode, cargo's `deps/` to `target/` links | `printf one > a; sleep .3; ln a b; sleep .3; printf two >> a; sleep .3; rm b`: locally `a` is "one" | acola bug; not covered by D13's documented deviation | `acola-local/src/apply.rs` `take_content`: `locate(self.local(object))` picks one name | 1 |
-
-## Medium
-
-| # | Issue | Effect on builds | Minimal repro (build command) | Kind | Where | § |
-|---|---|---|---|---|---|---|
-| M1 | Build-side st_nlink is the number of names the agent has seen, not the inode's count: pre-existing hard links show different counts through different names; an open file shows 1 after its unlink | Tools that detect hard links by `st_nlink > 1` (tar, `rsync -H`, `cp -a`, du, packagers) store copies or miss links; build-side view disagrees with the client | locally `ln d1/a d2/c` (3 names), then `acola HOST -- stat -c %h d1/a d2/c` prints 2, then 3 | acola bug | `acola-remote/src/fs.rs:191`, `names.len().max(1)` | 3 |
-| M2 | Results that can't be applied are listed as `?48bcea` or `unknown object 8000…`, not by path | The user can't tell which output is wrong or missing after exit 70 | variant of C1: `: > a; ln a b; sleep .3; printf one >> a; sleep .3; rm b; sleep .3; printf two >> a`: `a` empty, exit 70 `not applied: ?…` | acola bug (spec: "list the paths") | `acola-local/src/node.rs:236` | 2 |
-| M3 | Names over 255 bytes are accepted on the build host; the client can't create them | The build succeeds, then acola exits 70; generated long names (hash-based caches) are rare | `touch $(printf 'a%.0s' $(seq 256))` gives exit 70, `Invalid argument` | acola bug | no NAME_MAX check in `acola-remote` (`fuse.rs` create/mkdir/link/rename/symlink/lookup) | 4 |
-
-## Low
-
-| # | Issue | Effect on builds | Minimal repro (build command) | Kind | Where | § |
-|---|---|---|---|---|---|---|
+| M4 | Gradle could not read its own cache `gradle/plugins/.gradle/8.14/executionHistory/executionHistory.bin` in the second warm JUnit 5 WAN run (8f64023 on both sides): "Could not read entry … from cache" | The build fails | Not reproduced: a 3 MiB file rewritten with pwrite and mmap at random offsets, one descriptor held open, pauses of 0–1.5 s around the upload delay, read back after each step and at the next session's start, three sessions, with 8f64023 and with the fixes: no mismatch | unknown; may follow from the ESTALE failures (Fixed, first row) leaving Gradle's files out of step | — | — |
 | L1 | No fallocate in any mode (EOPNOTSUPP) | glibc `posix_fallocate` and Go's linker fall back to writing; direct `fallocate(2)` callers fail; large outputs are slower | `fallocate -l 1M f` | gap, undocumented | no `fallocate` in `acola-remote/src/fuse.rs` | 8 |
-| L2 | ctime is unchanged by rename, link and unlink | Build tools key on mtime; ctime-based caches on the build side (git's index stat data) can miss a rename | `: > f; stat -c %Z f; sleep 1.1; mv f g; stat -c %Z g` prints the same value | acola bug | `acola-remote/src/fs.rs` link/unlink/rename don't touch `ctime` | 7 |
-| L3 | mkfifo and Unix-socket bind in the tree return EPERM | Test suites or tools that put a FIFO or socket in the source tree fail; most use /tmp | `mkfifo p` gives `Operation not permitted` | gap, undocumented | `acola-remote/src/fuse.rs:199–210` | 5 |
-| L4 | Set-id bits on the Mac in a directory whose group isn't the user's: a new file's setgid drops silently, an existing file's chmod fails whole (exit 70) | Rare: setuid/setgid outputs, under group-wheel dirs such as /tmp | `printf x > new; chmod 2755 new; chmod 6555 pre` | acola bug, Mac only | `apply.rs` `fchmod` (≈1080) vs `fchmodat` (≈887) | 9 |
-| L5 | atime is reported as the mtime; utimensat's atime is dropped | Hardly any build reads atime | `touch f; touch -a -d @1000000000 f; stat -c %X f` | deviation, undocumented | `acola-remote/src/fuse.rs:72` | 6 |
+| L2 | mkfifo and Unix-socket bind in the tree return EPERM | Test suites or tools that put a FIFO or socket in the source tree fail; most use /tmp | `mkfifo p` gives `Operation not permitted` | gap, undocumented | `acola-remote/src/fuse.rs` `mknod` | 5 |
 
 ## Documented, by design, or not applicable
 
-| Issue | Status | § |
-|---|---|---|
-| A rewrite of a hard-linked file that existed before the build splits its links (the name written gets the content, the others keep the old) | documented deviation D13, the known limitation | 11 |
-| Paths over the Mac's 1,024-byte PATH_MAX and symlink targets of 1 KiB or more are not applied | by design: exit 70 with the list | 10 |
-| Device nodes (block, char) | out of scope; they need CAP_MKNOD and fail in the baseline too | 5 |
-| pjdfstest's uid-switching and chown tests (5,289) | N/A: acola's namespace maps uid 0 only | — |
-| Directory mtimes on the client are the apply time (explicit `touch` on dirs and symlinks does come back) | expected | — |
-| umask 002 on the build host vs 022 on the Mac (0664 vs 0644) | build host environment | — |
+| # | Issue | Status | § |
+|---|---|---|---|
+| L3 | Paths over the Mac's 1,024-byte PATH_MAX and symlink targets of 1 KiB or more are not applied | by design: exit 70 with the list | 10 |
+| L4 | Device nodes (block, char) | out of scope; they need CAP_MKNOD and fail in the baseline too | 5 |
+| L5 | pjdfstest's uid-switching and chown tests (5,289) | N/A: acola's namespace maps uid 0 only | — |
+| L6 | Directory mtimes on the client are the apply time (explicit `touch` on dirs and symlinks does come back) | expected | — |
+| L7 | umask 002 on the build host vs 022 on the Mac (0664 vs 0644) | build host environment | — |
+
+## Fixed
+
+In a70f836; the old numbers are those of this file's first version (38b3655).
+
+| Was | Issue | Fix | § |
+|---|---|---|---|
+| new | A file on disk rewritten by the build and placed as a new file, then changed again under the id the build host knows it by, failed with ESTALE ("Stale NFS file handle", exit 70). Maven WAN warm: `dependencies.lst`, 5 test-repo jars and zips, `.mvn/.gitkeep`; JUnit 5 WAN: Gradle's `.gradle/noVersion/buildLogic.lock`, 8 times | The applier finds such a file by its old id; repro from the Mac to the build host: a lock file kept and rewritten 8 times, 0.2 s apart, from the second session on. Not C1's cause | — |
+| C1 | A rewrite of a multiply-linked file landed on another name of the inode (the last one linked), not on the name written; removing that name lost the new content, exit 0 | A rewritten file with other hard links is written in place once all its content is there, so every name gets it (design.md D13) | 1 |
+| — | A rewrite of a hard-linked file that existed before the build split its links (documented D13 deviation) | The same change: every name, seen by the build or not, gets the content | 11 |
+| M1 | Build-side st_nlink was the number of names the agent had seen, at least 1 | The client's count, changed by the build's links, unlinks and subdirectories; 0 for an open file without names | 3 |
+| M2 | Results that couldn't be applied were listed as `?48bcea` or `unknown object 8000…` | A file gone from disk is named by its last known name; an operation on a file removed before its content arrived is not a failure | 2 |
+| M3 | Names over 255 bytes were accepted on the build host, then failed to apply (exit 70) | ENAMETOOLONG on lookup, create, mkdir, symlink, link, unlink and rename | 4 |
+| L2 | ctime was unchanged by rename, link and unlink | They set the object's ctime | 7 |
+| L4 | Set-id bits on the Mac, in a directory whose group isn't the user's: setgid dropped for a new file, chmod failed whole for an existing one | Setgid is dropped in both cases, as Linux does | 9 |
+| L5 | atime was reported as the mtime; utimensat's atime was dropped | An atime the build sets is kept and reported | 6 |
 
 ## What passed
 
