@@ -24,56 +24,6 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | WAN: Mac → builder | ssh through the cluster's API server (`virtctl ssh`) | 113 ms (median of 20 one-byte echoes) | … |
 | LAN: client VM → builder | an SR-IOV VF on each VM, one port of a Mellanox (mlx5) NIC | 0.077 ms idle, 0.022 ms under load (ping) | … |
 
-## Conclusions
-
-LAN is the client VM to the builder, WAN the Mac to the builder; the times are in
-[Benchmark results](#benchmark-results) below. Rows that keep their outputs on the builder's disk
-(in `$obj` or output dirs, the kernel/world rows included) are apart from the rows under "No
-output dirs on the host", which write their outputs into the tree, so every output crosses the link.
-
-### LAN, output dirs on the host
-
-- Every build takes 0–12% longer through acola PoC than Local: within 2% for acola itself,
-  Protocol Buffers, Nushell, pydantic-core, both TypeScript builds and FreeBSD
-  `kernel-toolchain` and `buildworld`; 4–5% for curl and Prometheus; 10–12% for FreeBSD
-  `buildkernel` and both Linux builds.
-- It is faster than LAN reverse sshfs on all 13 rows that both ran (on two of them, sshfs
-  failed). The gap is widest where a build makes many small file-system calls: curl's
-  `configure` (+4% against sshfs's +35%), Protocol Buffers (+2% against +40%) and both Linux
-  builds (+12% against +61%). TypeScript with npm, slower than sshfs in a single run, is 6%
-  faster in the median of 3 (footnote 4).
-- FreeBSD `buildkernel` and `buildworld` complete through acola PoC and fail through sshfs.
-
-### LAN, no output dirs on the host
-
-- git takes 18% longer than Local through acola PoC, against 77% through sshfs; JUnit 5 6%,
-  against 14%.
-- Jellyfin takes 47% longer, against 42% through sshfs (medians of 3, footnote 5).
-- Apache Maven fails the same license check through sshfs and acola PoC (footnote 1).
-
-### WAN, output dirs on the host
-
-- Every build completes through acola PoC, 14–559% longer than Local: 14–58% for acola itself,
-  Protocol Buffers, pydantic-core, both TypeScript builds, Linux `allmodconfig` and FreeBSD
-  `kernel-toolchain` and `buildworld`; 120–559% for curl, Nushell, Prometheus, Linux `defconfig`
-  and FreeBSD `buildkernel`.
-- It is faster than WAN reverse sshfs on all 8 rows that have a WAN sshfs time, by 1.4 to 14.5
-  times. The gap is widest for curl (76 s against 750 s) and Protocol Buffers (72 s against
-  1044 s).
-- The kernel/world rows have no WAN sshfs time.
-
-### WAN, no output dirs on the host
-
-- git takes 409.0 s with 3bcc827, 3198% longer than Local. Earlier builds failed to write its
-  `git` binary and its hard links back into the Mac's tree.
-- Apache Maven takes 430.0 s with 3bcc827, 1738% longer than Local, and passes the license
-  check that fails over the LAN (footnote 1).
-- JUnit 5 takes 287.0 s with 3bcc827, 133% longer than Local. Earlier builds failed its warm-up
-  writing Gradle's lock file back into the Mac's tree.
-- Jellyfin takes 493.0 s with 3bcc827, 1600% longer than Local; dotnet's own timing covers
-  108.6 s of it (footnote 5).
-- These rows have no WAN sshfs time.
-
 ## Benchmark results
 
 - **Mac**: the tree on the WAN client (Mac), built there directly, for comparison.
