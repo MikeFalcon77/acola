@@ -137,6 +137,10 @@ const EINVAL: u32 = 22;
 const EISDIR: u32 = 21;
 const ESTALE: u32 = 116;
 const EAGAIN: u32 = 11;
+const EEXIST: u32 = 17;
+const ENOTDIR: u32 = 20;
+const ENOTEMPTY: u32 = 39;
+const EOPNOTSUPP: u32 = 95;
 
 fn write(p: &Path, s: &str) {
     fs::write(p, s).unwrap();
@@ -2000,6 +2004,220 @@ fn a_file_replaced_while_it_is_opened_keeps_its_mode() {
         a.data(1, 0, b"new");
         replacements_left_alone(&mut a, p, theirs);
     }
+}
+
+/// The only failure so far: its Linux errno and detail.
+fn only_failure(a: &Applier) -> (u32, String) {
+    let f = a.failures();
+    assert_eq!(f.len(), 1, "{f:?}");
+    (f[0].errno, f[0].detail.clone())
+}
+
+fn rename_with(seq: u64, parent: NodeRef, name: &str, new_name: &str, flags: u32) -> Op {
+    let mut op = rename(seq, parent, name, parent, new_name);
+    if let OpKind::Rename { flags: f, .. } = &mut op.kind {
+        *f = flags;
+    }
+    op
+}
+
+/// RENAME_NOREPLACE onto a file here: refused, by the applier for a file still uploading and
+/// by the system for one on disk; nothing changes.
+#[test]
+fn a_rename_noreplace_onto_an_existing_file_is_refused() {
+    use acola_proto::rename_flags::NOREPLACE;
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("t"), "mine");
+    write(&p.join("s"), "src");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    node(&tree, root, "t");
+    a.journal(create(1, root, "x", 1));
+    a.journal(rename_with(2, root, "x", "t", NOREPLACE));
+    assert_eq!(only_failure(&a), (EEXIST, "t: exists".into()));
+    a.journal(close(3, NodeRef(R | 1), 1, 3));
+    a.data(1, 0, b"new");
+    a.journal(rename_with(4, root, "s", "t", NOREPLACE));
+    let failures = a.finish().to_vec();
+    assert_eq!(failures.len(), 2, "{failures:?}");
+    assert_eq!(failures[1].errno, EEXIST, "{failures:?}");
+    assert!(failures[1].detail.starts_with("t: "), "{failures:?}");
+    assert_eq!(fs::read(p.join("t")).unwrap(), b"mine");
+    assert_eq!(fs::read(p.join("s")).unwrap(), b"src");
+    assert_eq!(fs::read(p.join("x")).unwrap(), b"new");
+    assert_eq!(names(p), ["s", "t", "x"]);
+}
+
+/// RENAME_EXCHANGE with a file still uploading is refused; two files on disk swap.
+#[test]
+fn a_rename_exchange_swaps_files_on_disk_only() {
+    use acola_proto::rename_flags::EXCHANGE;
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("a"), "A");
+    write(&p.join("b"), "B");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    node(&tree, root, "a");
+    a.journal(create(1, root, "up", 1));
+    a.journal(rename_with(2, root, "up", "a", EXCHANGE));
+    let (errno, detail) = only_failure(&a);
+    assert_eq!(errno, EOPNOTSUPP);
+    assert!(detail.contains("still uploading"), "{detail}");
+    a.journal(rename_with(3, root, "a", "b", EXCHANGE));
+    a.journal(close(4, NodeRef(R | 1), 1, 2));
+    a.data(1, 0, b"up");
+    assert_eq!(a.finish().len(), 1, "{:?}", a.failures());
+    assert_eq!(fs::read(p.join("a")).unwrap(), b"B");
+    assert_eq!(fs::read(p.join("b")).unwrap(), b"A");
+    assert_eq!(names(p), ["a", "b", "up"]);
+}
+
+/// A RENAME with flags this protocol does not define, from a newer agent, is refused with
+/// EINVAL, not passed to the system.
+#[test]
+fn unknown_rename_flags_are_refused() {
+    use acola_proto::rename_flags::NOREPLACE;
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("a"), "A");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    node(&tree, root, "a");
+    // RENAME_WHITEOUT, then an undefined bit with a defined one.
+    a.journal(rename_with(1, root, "a", "b", 4));
+    a.journal(rename_with(2, root, "a", "b", NOREPLACE | 8));
+    let failures = a.finish().to_vec();
+    let got: Vec<(u32, &str)> = failures.iter().map(|f| (f.errno, &f.detail[..])).collect();
+    assert_eq!(
+        got,
+        [
+            (EINVAL, "b: unknown rename flags 0x4"),
+            (EINVAL, "b: unknown rename flags 0x8")
+        ]
+    );
+    assert_eq!(names(p), ["a"]);
+}
+
+/// A new file whose name was taken here before its content arrived: refused, the user's file
+/// stays, and no temporary file is left.
+#[test]
+fn a_new_file_does_not_replace_one_made_here() {
+    let t = TempDir::new();
+    let p = t.path();
+    let (tree, mut a) = applier(&t);
+    a.journal(create(1, tree.root(), "out", 1));
+    a.journal(close(2, NodeRef(R | 1), 1, 3));
+    write(&p.join("out"), "mine");
+    a.data(1, 0, b"new");
+    let (errno, detail) = only_failure(&a);
+    assert_eq!(errno, EEXIST);
+    assert!(detail.starts_with("out: "), "{detail}");
+    a.finish();
+    assert_eq!(fs::read(p.join("out")).unwrap(), b"mine");
+    assert_eq!(names(p), ["out"]);
+}
+
+/// SETATTR failures: a size on a directory (EISDIR, and its mode is not applied), and a time on
+/// a file replaced here (ESTALE, the replacement's mtime unchanged).
+#[test]
+fn set_attr_failures_change_nothing() {
+    let t = TempDir::new();
+    let p = t.path();
+    fs::create_dir(p.join("d")).unwrap();
+    set_mode(&p.join("d"), 0o755);
+    write(&p.join("f"), "old");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let (d, f) = (node(&tree, root, "d"), node(&tree, root, "f"));
+    a.journal(Op {
+        seq: 1,
+        kind: OpKind::SetAttr {
+            object: d,
+            mode: Some(0o700),
+            size: Some(0),
+            atime: None,
+            mtime: None,
+        },
+    });
+    let (errno, detail) = only_failure(&a);
+    assert_eq!(errno, EISDIR);
+    assert!(detail.starts_with("d: "), "{detail}");
+    assert_eq!(mode_of(&p.join("d")), 0o755);
+    write(&p.join("f.new"), "mine");
+    fs::rename(p.join("f.new"), p.join("f")).unwrap();
+    let before = fs::metadata(p.join("f")).unwrap().modified().unwrap();
+    a.journal(set_mtime(2, f));
+    let failures = a.finish().to_vec();
+    assert_eq!(failures.len(), 2, "{failures:?}");
+    assert_eq!(failures[1].errno, ESTALE, "{failures:?}");
+    assert!(failures[1].detail.starts_with("f: "), "{failures:?}");
+    assert_eq!(
+        fs::metadata(p.join("f")).unwrap().modified().unwrap(),
+        before
+    );
+    assert_eq!(fs::read(p.join("f")).unwrap(), b"mine");
+}
+
+/// Removals that meet what the user did here: RMDIR of a directory they filled (ENOTEMPTY),
+/// UNLINK of a name that is now a directory (EISDIR; EPERM on macOS), RMDIR of a name that is
+/// now a file (ENOTDIR). Each leaves the user's object.
+#[test]
+fn removals_of_objects_changed_here_fail() {
+    let t = TempDir::new();
+    let p = t.path();
+    fs::create_dir(p.join("full")).unwrap();
+    write(&p.join("was_file"), "x");
+    fs::create_dir(p.join("was_dir")).unwrap();
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    for n in ["full", "was_file", "was_dir"] {
+        node(&tree, root, n);
+    }
+    write(&p.join("full/mine"), "mine");
+    fs::remove_file(p.join("was_file")).unwrap();
+    fs::create_dir(p.join("was_file")).unwrap();
+    fs::remove_dir(p.join("was_dir")).unwrap();
+    write(&p.join("was_dir"), "mine");
+    a.journal(Op {
+        seq: 1,
+        kind: OpKind::Rmdir {
+            parent: root,
+            name: b"full".to_vec(),
+        },
+    });
+    a.journal(unlink(2, root, "was_file"));
+    a.journal(Op {
+        seq: 3,
+        kind: OpKind::Rmdir {
+            parent: root,
+            name: b"was_dir".to_vec(),
+        },
+    });
+    let unlink_dir = if cfg!(target_os = "macos") { 1 } else { EISDIR };
+    let failures = a.finish().to_vec();
+    let got: Vec<(u64, u32, String)> = failures
+        .iter()
+        .map(|f| {
+            (
+                f.seq,
+                f.errno,
+                f.detail.split(':').next().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (1, ENOTEMPTY, "full".into()),
+            (2, unlink_dir, "was_file".into()),
+            (3, ENOTDIR, "was_dir".into())
+        ]
+    );
+    assert_eq!(fs::read(p.join("full/mine")).unwrap(), b"mine");
+    assert!(p.join("was_file").is_dir());
+    assert_eq!(fs::read(p.join("was_dir")).unwrap(), b"mine");
 }
 
 #[test]

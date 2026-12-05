@@ -776,6 +776,16 @@ Scheduling:
     and an operation on a file the build removed before its content arrived has nothing to do.
     Test: SETATTR on a file deleted outside acola names its path; a chmod through the descriptor
     of a removed file is not a failure (`acola-local` tests).
+  - [v] Fixed 2026-12-06: RENAME passed flag bits this protocol does not define, from a newer
+    agent, to `renameat2`, where RENAME_WHITEOUT gives EPERM and others may act; macOS refused
+    them with EINVAL. The applier now refuses any undefined bit with EINVAL on both systems.
+    Tests of the applier's error paths, with Linux errno values on both systems: RENAME_NOREPLACE
+    onto a file here, for a file still uploading and one on disk (EEXIST); RENAME_EXCHANGE with a
+    file still uploading (EOPNOTSUPP) and of two files on disk; a new file whose name was taken
+    here (EEXIST, no temporary file left); SETATTR of a size on a directory (EISDIR, mode not
+    applied) and of a time on a file replaced here (ESTALE); RMDIR of a directory filled here
+    (ENOTEMPTY), UNLINK of a name now a directory (EISDIR; EPERM on macOS) and RMDIR of a name
+    now a file (ENOTDIR) (`acola-local` tests).
   - [v] Fixed 2026-12-06: a rewrite in place that found another file at the name when it opened
     it, one saved there by the user, failed with ESTALE but set that file's mode to the mode of
     the file it replaced; for a read-only file, it first made the user's file writable by name.

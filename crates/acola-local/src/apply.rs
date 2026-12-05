@@ -1025,6 +1025,14 @@ impl Applier {
         let (from, to): (Name, Name) = ((parent, name.into()), (new_parent, new_name.into()));
         let tree = self.tree.clone();
         let to_path = || tree.display_in(new_parent, new_name);
+        // Linux would take some of them (RENAME_WHITEOUT, which needs privilege), macOS none.
+        let unknown = rename_flags::unknown(flags);
+        if unknown != 0 {
+            return Err(Fail::Err(
+                err(libc::EINVAL),
+                format!("{}: unknown rename flags {unknown:#x}", to_path()),
+            ));
+        }
         let exchange = flags & rename_flags::EXCHANGE != 0;
         let source = self.by_name.get(&from).copied();
         if exchange && (source.is_some() || self.by_name.contains_key(&to)) {
