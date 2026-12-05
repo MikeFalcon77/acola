@@ -90,12 +90,6 @@ of your tree, served on demand from your machine over one connection.
   `virtctl ssh` or `kubectl exec` (done), and direct sessions through forwarded ports (M5).
 - ✅ **Observability**: `--stats` per build.
 
-🗓️ **Build environments** ([build-environments](openspec/changes/build-environments/proposal.md))
-
-- A project declares its base image, OS packages, toolchains and cross targets in `.acola`;
-  acola installs them on the host without root, as the agent's user, and reuses them.
-- Cross builds for Rust, Go, C/C++, the kernel and FreeBSD, with examples.
-
 ⏳ **Tool integration** ([tool-integration](openspec/changes/tool-integration/proposal.md))
 
 - ⏳ **Builds as they are**: Cargo, Go, Make, CMake, Maven, Gradle, npm, Bun, .NET (C#, F#) and
@@ -109,6 +103,12 @@ of your tree, served on demand from your machine over one connection.
   with their output, exit codes and reports unchanged; git hooks and CI scripts keep working.
 - ⏳ **Large trees**: the Linux kernel, FreeBSD's userland and kernel (on a FreeBSD host, or
   cross-built from Linux), with out-of-tree output directories on the host.
+
+🗓️ **Build environments** ([build-environments](openspec/changes/build-environments/proposal.md))
+
+- A project declares its base image, OS packages, toolchains and cross targets in `.acola`;
+  acola installs them on the host without root, as the agent's user, and reuses them.
+- Cross builds for Rust, Go, C/C++, the kernel and FreeBSD, with examples.
 
 🗓️ **Persistent mode** ([persistent-mode](openspec/changes/persistent-mode/proposal.md))
 
