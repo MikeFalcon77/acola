@@ -50,41 +50,6 @@ More in [docs/usage.md](docs/usage.md#output-directories).
 
 - **Design** ([DESIGN.md](docs/DESIGN.md)): how acola works as built: the agent's FUSE file system,
   the native protocol, and how results are copied back.
-- **acola.fuse**, the file system on the build host ([native-protocol's design](openspec/changes/native-protocol/design.md);
-  D-numbers are its decisions): on a LAN acola costs little more than a local disk.
-  - ✅ **Few round trips** (D1, D10): whole directory listings and small files move in one reply,
-    so open plus read of a small file costs at most one round trip, and the remote answers
-    lookups of missing names itself.
-  - ✅ **Parallel requests** (D9): a parallel build's requests are in flight together.
-  - ✅ **Results in the background** (D13): writes complete on the host's disk, are sent back
-    while the build runs, and are applied atomically at the end.
-  - ⏳ **Requests stay in the kernel** (D10, D28): long kernel cache timeouts for entries,
-    attributes and negative lookups (done), invalidated on local change (M2), so a known file's
-    system calls never reach acola.
-  - 🗓️ **Metadata cache** (D11, M2): listings and attributes kept on the host per tree, encrypted
-    with a key only your machine holds, and validated from the local change journal in the first
-    flight (FSEvents, USN journal, or a bulk check).
-  - 🗓️ **Kept outputs** (D25, M2): an incremental build reads last build's outputs from the host,
-    not back over the link.
-  - 🗓️ **Scale-out and kernel paths** (M6): more lanes and threads where measurements show a
-    gain; overlayfs, `LD_PRELOAD` and QUIC are measured before they are ruled out.
-- **Performance**, the link to the build host ([native-protocol's design](openspec/changes/native-protocol/design.md)):
-  a build over a WAN link waits on the network as little as possible.
-  - ✅ **Priority classes** (D7): demand traffic always preempts pushes and uploads, in both
-    directions; within a class the shortest job goes first, round-robin across files.
-  - ✅ **Pacing** (D8): bulk is paced at the bandwidth-delay product from the measured RTT and
-    rate, so it fills the link without queueing ahead of demand.
-  - ✅ **Compression only where it pays** (D6): per frame, zstd on slow links and LZ4 on fast
-    ones, only when it shortens delivery.
-  - ✅ **Cheapest cipher** (D20): ranked per crypto library and CPU class, from measurements.
-  - ⏳ **Link setup** (D4, D16): ssh master reuse (done), optional extra channels for bulk, direct
-    sockets (M5).
-  - 🗓️ **Predictive push** (D12, M3–M4): changed files first, then previous runs' access traces,
-    references in the sources and directory structure, filling bandwidth the build does not use.
-  - 🗓️ **LAN profile** (D18, M5): no thread hand-offs on the reply path, larger transfer units,
-    in-memory listings, when the round trip is under 2 ms.
-  - 🗓️ **Persistent sessions** ([persistent-mode](openspec/changes/persistent-mode/proposal.md)):
-    no per-build ssh setup, agent start or cold cache; file contents stay in RAM between builds.
 - **Specs and plan** ([openspec/](openspec/)): the design decisions, specs and tasks of each
   change, and the order of work across them in the
   [execution plan](openspec/reference/project/execution-plan.md).
@@ -106,22 +71,50 @@ far it is. The milestones are in the
 done, ⏳ what is in progress, 🗓️ what is planned; in a group that is in progress, each feature has
 its own mark.
 
-⏳ **Native protocol** ([native-protocol](openspec/changes/native-protocol/proposal.md), M1–M6)
+⏳ **acola.fuse**: the file system on the build host, part of native-protocol
+([design](openspec/changes/native-protocol/design.md); D-numbers are its decisions). On a LAN
+acola costs little more than a local disk.
+
+- ✅ **Few round trips** (D1, D10): whole directory listings and small files move in one reply,
+  so open plus read of a small file costs at most one round trip, and the remote answers
+  lookups of missing names itself.
+- ✅ **Parallel requests** (D9): a parallel build's requests are in flight together.
+- ✅ **Results in the background** (D13): writes complete on the host's disk, are sent back
+  while the build runs, and are applied atomically at the end.
+- ⏳ **Requests stay in the kernel** (D10, D28): long kernel cache timeouts for entries,
+  attributes and negative lookups (done), invalidated on local change (M2), so a known file's
+  system calls never reach acola.
+- 🗓️ **Metadata cache** (D11, M2): listings and attributes kept on the host per tree, encrypted
+  with a key only your machine holds, and validated from the local change journal in the first
+  flight (FSEvents, USN journal, or a bulk check).
+- 🗓️ **Kept outputs** (D25, M2): an incremental build reads last build's outputs from the host,
+  not back over the link.
+- 🗓️ **Scale-out and kernel paths** (M6): more lanes and threads where measurements show a
+  gain; overlayfs, `LD_PRELOAD` and QUIC are measured before they are ruled out.
+
+⏳ **Native protocol** ([native-protocol](openspec/changes/native-protocol/proposal.md), M1–M6): a
+build over a WAN link waits on the network as little as possible.
 
 - ✅ **Fast start**: the build starts right after the handshake; nothing is copied first.
 - ✅ **Commands as they are**: the command, stdout and stderr as separate streams, and Ctrl-C
   over every transport; output is complete before the exit code.
-- ✅ **Results**: outputs are written on the host at disk speed, sent back in the background, and
-  applied whole before `acola` exits.
-- ✅ **ssh**: your own ssh configuration, the cheapest cipher for your machine and a reused
+- ✅ **ssh** (D4, D20): your own ssh configuration, the cheapest cipher for your machine and a reused
   master connection; any way in through a custom ssh command or a connect command such as
   `virtctl ssh` or `kubectl exec`.
 - ✅ **Observability**: `--stats` per build.
+- ✅ **Priority classes** (D7): demand traffic always preempts pushes and uploads, in both
+  directions; within a class the shortest job goes first, round-robin across files.
+- ✅ **Pacing** (D8): bulk is paced at the bandwidth-delay product from the measured RTT and
+  rate, so it fills the link without queueing ahead of demand.
+- ✅ **Compression only where it pays** (D6): per frame, zstd on slow links and LZ4 on fast
+  ones, only when it shortens delivery.
 - ⏳ **Incremental builds**: a tree keeps its mount path and persistent output directories (done),
   an encrypted metadata cache and its kept outputs (M2) on the host between sessions, identified
   by a local id, not its path.
 - 🗓️ **Direct sockets** (M5): TLS sockets without ssh (keys added once on both sides), an
   explicit trusted mode, a LAN profile, and direct sessions through forwarded ports.
+- 🗓️ **Predictive push** (D12, M3–M4): changed files first, then previous runs' access traces,
+  references in the sources and directory structure, filling bandwidth the build does not use.
 
 ⏳ **Tool integration** ([tool-integration](openspec/changes/tool-integration/proposal.md))
 
