@@ -445,18 +445,33 @@ fn print_stats(o: &session::Outcome, launcher: &Launcher) {
 }
 
 /// The agent binary for a Linux x86-64 host: this one on such a client, else
-/// `acola-linux-x86_64` beside it or in `dist/` (scripts/build-linux.sh).
+/// `acola-linux-x86_64` beside it, or `linux-x86_64/acola` in `dist/` (scripts/build.sh) next to
+/// a client in `dist/<os>-<arch>/` or in `target/release/`.
 fn linux_agent() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let exe = std::env::current_exe()?;
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Ok(exe);
     }
-    let name = "acola-linux-x86_64";
     let dir = exe.parent().ok_or("no directory")?;
-    [dir.join(name), dir.join("../../dist").join(name)]
+    agent_candidates(dir)
         .into_iter()
         .find(|p| p.is_file())
-        .ok_or_else(|| format!("no {name} beside {}: name the agent binary", exe.display()).into())
+        .ok_or_else(|| {
+            format!(
+                "no acola-linux-x86_64 beside {} and no dist/linux-x86_64/acola: name the agent binary",
+                exe.display()
+            )
+            .into()
+        })
+}
+
+/// Where a Linux x86-64 agent may sit, relative to the client's directory.
+fn agent_candidates(dir: &std::path::Path) -> [PathBuf; 3] {
+    [
+        dir.join("acola-linux-x86_64"),
+        dir.join("../linux-x86_64/acola"),
+        dir.join("../../dist/linux-x86_64/acola"),
+    ]
 }
 
 /// `acola --install HOST [FILE]`: copies the agent (this binary by default) to the host.
@@ -640,5 +655,25 @@ fn main() -> ExitCode {
         Some("--install") => rest().map_or_else(usage, |a| install(&a)),
         Some("--forget") => rest().map_or_else(usage, |a| forget(&a)),
         _ => run(&os[1..]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::agent_candidates;
+    use std::path::Path;
+
+    #[test]
+    fn the_agent_is_found_beside_dist_and_target_clients() {
+        let c = agent_candidates(Path::new("/r/dist/macos-x86_64"));
+        assert_eq!(c[0], Path::new("/r/dist/macos-x86_64/acola-linux-x86_64"));
+        assert_eq!(
+            c[1].components().collect::<Vec<_>>(),
+            Path::new("/r/dist/macos-x86_64/../linux-x86_64/acola")
+                .components()
+                .collect::<Vec<_>>()
+        );
+        let t = agent_candidates(Path::new("/r/native/target/release"));
+        assert!(t[2].ends_with("../../dist/linux-x86_64/acola"));
     }
 }

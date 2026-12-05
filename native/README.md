@@ -19,7 +19,7 @@ acola builds itself: with an `acola` client on PATH and a Linux build host set u
 both binaries are built on that host, the macOS one cross-built:
 
 ```sh
-scripts/build.sh buildhost       # dist/acola-linux-x86_64, dist/acola-macos-x86_64
+scripts/build.sh buildhost       # dist/linux-x86_64/acola, dist/macos-x86_64/acola
 scripts/build.sh buildhost macos-aarch64
 ```
 
@@ -28,11 +28,12 @@ container (Docker or a compatible engine), a static musl binary:
 
 ```sh
 cargo build --release
-scripts/build-linux.sh           # dist/acola-linux-x86_64
+scripts/build-linux.sh           # dist/linux-x86_64/acola
 ```
 
 Copy the agent to the build host's `~/.acola/bin/acola-agent`. Without a file named, a client on
-Linux x86-64 copies itself, and another client copies `dist/acola-linux-x86_64`:
+Linux x86-64 copies itself, and another client copies `acola-linux-x86_64` beside it or
+`dist/linux-x86_64/acola`:
 
 ```sh
 target/release/acola --install buildhost

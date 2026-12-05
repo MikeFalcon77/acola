@@ -18,5 +18,5 @@ exec docker run --rm --platform "$platform" \
   rust:1-alpine sh -c '
     apk add musl-dev cmake make perl clang >/dev/null &&
     cargo build --release --locked "$@" &&
-    mkdir -p dist && cp /target/release/acola "dist/acola-linux-'"$arch"'" &&
-    chown "$owner" dist "dist/acola-linux-'"$arch"'"' sh "$@"
+    mkdir -p "dist/linux-'"$arch"'" && cp /target/release/acola "dist/linux-'"$arch"'/acola" &&
+    chown -R "$owner" dist' sh "$@"
