@@ -1198,7 +1198,9 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   Bun's cache is emptied too, since its row measures Bun's install. The table's Build cache
   column says "warm download", "cold download" for Bun, or "—" for a row with neither cache.
   Every timed corpus build is a clean build: "cold" and "warm" in the tasks name the state of
-  acola's own caches (metadata cache, kept content, traces), never the build's.
+  acola's own caches (metadata cache, kept content, traces), never the build's. The one
+  exception is an incremental build after an edit (tasks 6.7 and 10.3, persistent-mode task 5.2),
+  which reuses its own previous build's output by design.
 
 ### D28. Keeping requests in the kernel
 
