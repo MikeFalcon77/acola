@@ -183,8 +183,8 @@ LAN acola costs little more than a local disk.
 
 ## Platforms
 
-- Build hosts: Unix with FUSE. Linux first; FreeBSD and macOS later. No root on the host for
-  one-shot and persistent modes.
+- Build hosts: Unix with FUSE. Linux (x86_64 and arm64) first; FreeBSD and macOS later. No root
+  on the host for one-shot and persistent modes.
 - Older machines, like a 2020 Intel MacBook, are supported, and acola is never slower on them than
   the prototype.
 
