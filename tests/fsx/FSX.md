@@ -4,7 +4,7 @@ From the correctness run of 2026-12-05 (acola 8f64023); details, repros and coun
 [fs-correctness-2026-12-05.md](fs-correctness-2026-12-05.md) (§ = its issue number). Issues
 fixed since are listed under "Fixed", with the commit. The suites were re-run on main 3bcc827
 (Mac client sha256 b70fa15d…, agent 3c48bd8c…; the report's "Re-run on main"): every fix holds,
-and nothing new was found. Release v2026.12.0-rc0 is later and contains every fix listed here. Issues from the benchmark builds of the same day are included (no §).
+and nothing new was found. Release v26.12.0-rc0 is later and contains every fix listed here. Issues from the benchmark builds of the same day are included (no §).
 
 The suites run as a harness: `run.sh ACOLA HOST TOOLS` (pjdfstest against a baseline run in
 the same kind of user namespace, fsx, fsstress and the write-back scenario), with the tools from
