@@ -234,7 +234,8 @@ background and in predicted order (D12).
   peer release within the support window, older or newer, in both directions (task 2.5).
   - Support window: a release accepts the protocol versions of every release from the 12 months
     before it, and at least the two versions before its own. Unbounded support is impossible, so
-    `MIN_PEER_VERSION` rises only past both; a unit test checks the second bound.
+    `MIN_PEER_VERSION` rises only past both; a compile-time assertion beside it checks the
+    second bound.
   - HELLO: both start with `HelloHead` (version, min_version, release, capabilities), which
     never changes. Peers are compatible when each version is at least the other's min_version;
     the session speaks the lower version, so the newer side speaks the older side's protocol and
@@ -252,7 +253,8 @@ background and in predicted order (D12).
     below). Both HELLOs carry `decodes`, a 256-bit set of the message codes their sender decodes
     (tag 2); a peer that sends none, like builds from before it, decodes protocol 1's frozen set.
     A side sends a message only if the peer decodes its code, and otherwise the older message,
-    which retires once no release in the window needs it.
+    which retires once no release in the window needs it. Every code today is in protocol 1's
+    set, so the senders check the peer's set from the first message outside it on (task 2.6).
     A decoder skips tags it does not know and reads a missing one as the old default. Tags remove
     the position ambiguity of trailing fields: with fields added under two capabilities, a peer
     that agreed only the later one could not tell where it starts. HELLO's tagged fields go out
@@ -1447,7 +1449,7 @@ Local → remote:
 
 | Frame | Class | Body |
 |---|---|---|
-| HELLO | C0 | version, capabilities, session token, tree id, cache key, root NodeRef and attributes, journal token |
+| HELLO | C0 | version, capabilities, session token, tree id, cache key, root NodeRef and attributes, journal token; tagged: the message codes it decodes (D5) |
 | RUN | C0 | argv, working directory, environment variables (D21) |
 | SIGNAL | C0 | INT, TERM or HUP (D21) |
 | CONNECT | C0 | first frame on a direct socket: a new session, or a lane number and the lane token; with `tcp-plain` also the client's key and a nonce (D17) |
@@ -1468,7 +1470,7 @@ Remote → local:
 
 | Frame | Class | Body |
 |---|---|---|
-| HELLO | U0 | version, capabilities, system and architecture (D23), CPU crypto features (D20), cache token or none, staging free space, lane token on a direct socket |
+| HELLO | U0 | version, capabilities, system and architecture (D23), CPU crypto features (D20), cache token or none, staging free space, lane token on a direct socket; tagged: the message codes it decodes (D5) |
 | AUTH | U0 | `tcp-plain` only: the listener's nonce and signature (D17) |
 | IO | U1 | stream (stdout or stderr), bytes (D21) |
 | GETDIR | U1 | req, dir, cached version if any, wanted name |
