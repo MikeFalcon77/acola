@@ -250,7 +250,7 @@ fn session(h: &Handle, s: &Arc<Shared>, opts: &Options) -> Result<()> {
         agent: opts.agent.clone(),
         work: s.work.get().unwrap().clone(),
         cwd,
-        argv: run.argv,
+        argv: platform::with_profile(run.argv, &opts.home),
         env: run.env,
     };
     let mut build = platform::launch(&launch)?;

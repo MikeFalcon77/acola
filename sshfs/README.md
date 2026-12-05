@@ -48,16 +48,14 @@ Build host (Linux):
 acola --install buildhost        # copies acola-agent to ~/.acola/bin/
 ```
 
-Optional `~/.acola/env` on the build host is sourced before the build, for
-toolchains outside the default `PATH`:
+On the build host `~/.acola/env` is normally the toolchain directory
+([hosts/README.md](../hosts/README.md)): its `bin` goes first in `PATH`, and its `profile`, if
+readable, is sourced before the build. It may instead be a file, sourced before the build:
 
 ```sh
 PATH=$HOME/.acola/toolchains/jdk/bin:$HOME/.acola/toolchains/maven/bin:$PATH
 export PATH
 ```
-
-`~/.acola/env` may instead be a directory: its `bin` goes first in `PATH`, and its
-`profile`, if any, is sourced.
 
 ## Per-project config
 

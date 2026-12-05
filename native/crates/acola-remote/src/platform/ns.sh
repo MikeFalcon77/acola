@@ -6,7 +6,6 @@
 set -eu
 agent=$1 work=$2 cwd=$3
 shift 3
-base=${work%/work/*}
 src=$work/src
 run=$work/run
 mount -t tmpfs acola-run "$run"
@@ -31,10 +30,6 @@ if [ -f "$src/.acola-scratch" ]; then
 		mount --bind "$work/scratch/$p" "$src/$p"
 	done <"$src/.acola-scratch"
 fi
-
-# Optional toolchain setup on this host (PATH, JAVA_HOME, CARGO_HOME…).
-# shellcheck disable=SC1091
-[ ! -f "$base/env" ] || . "$base/env"
 
 cd "$src/$cwd"
 rc=0
