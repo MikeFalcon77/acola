@@ -73,6 +73,8 @@ pub struct Outcome {
     pub rate: Option<f64>,
     /// The session ended without waiting for the agent: the caller stops ssh.
     pub gave_up: bool,
+    /// The first error writing the build's output, other than a closed pipe.
+    pub output_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,12 +96,12 @@ struct Counts {
 
 impl Outcome {
     /// acola's exit status (D13, D21): 255 for a lost connection, 70 when results failed to
-    /// apply, else the build's status, 128 + N for signal N; 255 for a status outside 0–255
-    /// or none.
+    /// apply or the build's output could not be written, else the build's status, 128 + N for
+    /// signal N; 255 for a status outside 0–255 or none.
     pub fn code(&self) -> u8 {
         match self.end {
             End::Lost(_) => 255,
-            _ if !self.failures.is_empty() => 70,
+            _ if !self.failures.is_empty() || self.output_error.is_some() => 70,
             End::Exit {
                 code: Some(c),
                 signal: _,
@@ -192,20 +194,50 @@ impl Drop for CloseOutput {
 /// empty. One thread for both streams keeps the order across them (D21); the lane's reader
 /// never writes to a terminal itself, so a stdout that blocks holds up neither signals nor the
 /// session's lock.
+///
+/// A stream that fails takes no more output and the build goes on. A closed pipe (`| head`) is
+/// how a reader says it has seen enough, so it is not an error; any other failure is, and the
+/// first one is returned.
 fn write_output(
     q: &Bounded<(Stream, Vec<u8>)>,
     mut stdout: Box<dyn Write + Send>,
     mut stderr: Box<dyn Write + Send>,
-) {
+) -> Option<String> {
+    let mut open = [true, true];
+    let mut error = None;
     while let Some((stream, bytes)) = q.pop() {
-        let w = match stream {
-            Stream::Stdout => &mut stdout,
-            Stream::Stderr => &mut stderr,
+        let (i, w, name) = match stream {
+            Stream::Stdout => (0, &mut stdout, "stdout"),
+            Stream::Stderr => (1, &mut stderr, "stderr"),
         };
-        // Output nobody reads (a closed pipe) is dropped; the build goes on.
-        let _ = w.write_all(&bytes);
-        let _ = w.flush();
+        if !open[i] {
+            continue;
+        }
+        if let Err(e) = write_fully(w, &bytes).and_then(|()| w.flush()) {
+            open[i] = false;
+            if e.kind() != io::ErrorKind::BrokenPipe {
+                error.get_or_insert_with(|| format!("writing the build's {name}: {e}"));
+            }
+        }
     }
+    error
+}
+
+/// `write_all` that also waits out a descriptor left non-blocking by another process sharing
+/// it (D21): `write_all` fails on EAGAIN without saying how much it wrote.
+fn write_fully(w: &mut dyn Write, mut buf: &[u8]) -> io::Result<()> {
+    while !buf.is_empty() {
+        match w.write(buf) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => buf = &buf[n..],
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 /// Runs a session over `reader` and `writer` (the agent's stdout and stdin). `signal` is polled
@@ -234,8 +266,9 @@ pub fn run(
     let output = std::thread::Builder::new()
         .name("acola-output".into())
         .spawn(move || {
-            write_output(&s.output, stdout, stderr);
+            let error = write_output(&s.output, stdout, stderr);
             drop(done);
+            error
         })?;
     // An early return below still ends the output thread.
     let _close = CloseOutput(shared.clone());
@@ -349,12 +382,15 @@ pub fn run(
             }
         }
     }
-    if gave_up {
+    let output_error = if gave_up {
         // The thread may be stuck in a write; it is left behind.
         shared.output.abandon();
+        None
     } else {
-        let _ = output.join();
-    }
+        output
+            .join()
+            .unwrap_or_else(|_| Some("writing the build's output: the thread panicked".into()))
+    };
     let failures = lock(&shared.state).applier.finish().to_vec();
     // Answers still queued (readahead the build never used) are of no use now: the pool stops
     // and they go.
@@ -406,6 +442,7 @@ pub fn run(
         rtt,
         rate,
         gave_up,
+        output_error,
     })
 }
 
@@ -1070,6 +1107,79 @@ mod tests {
         }
     }
 
+    /// A stream that fails every write with `errno`.
+    struct Failing(i32);
+
+    impl Write for Failing {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from_raw_os_error(self.0))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Sends `frames` of output, then EXIT with `code`, and ends the session.
+    fn output_then_exit(
+        stdout: Box<dyn Write + Send>,
+        stderr: Box<dyn Write + Send>,
+        frames: &[(Stream, &[u8])],
+        code: i32,
+    ) -> Outcome {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let a = start(params(t.path(), false), stdout, stderr, || None);
+        for &(stream, bytes) in frames {
+            a.send(RemoteMsg::Io(Io { stream, bytes }));
+        }
+        a.exit(Some(code), None, vec![]);
+        next(&a.rx, "BYE");
+        a.end()
+    }
+
+    /// `| head`: stdout closes early. The rest of stdout goes, stderr is still written, and the
+    /// build's status stands.
+    #[test]
+    fn a_closed_stdout_keeps_the_build_status() {
+        let stderr = Sink::default();
+        let outcome = output_then_exit(
+            Box::new(Failing(libc::EPIPE)),
+            Box::new(stderr.clone()),
+            &[
+                (Stream::Stdout, b"a"),
+                (Stream::Stderr, b"b"),
+                (Stream::Stdout, b"c"),
+                (Stream::Stderr, b"d"),
+            ],
+            3,
+        );
+        assert_eq!(outcome.output_error, None);
+        assert_eq!(outcome.code(), 3);
+        assert_eq!(stderr.bytes(), b"bd");
+    }
+
+    /// Any other error writing the output (here EIO) is reported and exits 70; the other
+    /// stream is still written.
+    #[test]
+    fn an_output_error_exits_70() {
+        let stderr = Sink::default();
+        let outcome = output_then_exit(
+            Box::new(Failing(libc::EIO)),
+            Box::new(stderr.clone()),
+            &[
+                (Stream::Stdout, b"a"),
+                (Stream::Stderr, b"b"),
+                (Stream::Stdout, b"c"),
+                (Stream::Stderr, b"d"),
+            ],
+            0,
+        );
+        let e = outcome.output_error.as_deref().unwrap();
+        assert!(e.starts_with("writing the build's stdout: "), "{e}");
+        assert_eq!(outcome.code(), 70);
+        assert_eq!(stderr.bytes(), b"bd");
+    }
+
     #[test]
     fn exit_codes() {
         let o = |end, failures: Vec<Failure>| Outcome {
@@ -1080,6 +1190,7 @@ mod tests {
             rtt: None,
             rate: None,
             gave_up: false,
+            output_error: None,
         };
         let exit = |code, signal| End::Exit { code, signal };
         assert_eq!(o(exit(Some(2), None), vec![]).code(), 2);
@@ -1103,5 +1214,62 @@ mod tests {
         assert_eq!(o(exit(None, Some(200)), vec![]).code(), 255);
         assert_eq!(o(End::Lost("x".into()), vec![f.clone()]).code(), 255);
         assert_eq!(o(exit(None, Some(9)), vec![f]).code(), 70);
+        // Output that could not be written counts as a result that could not be applied.
+        let unwritten = |end| Outcome {
+            output_error: Some("writing the build's stdout: x".into()),
+            ..o(end, vec![])
+        };
+        assert_eq!(unwritten(exit(Some(0), None)).code(), 70);
+        assert_eq!(unwritten(exit(Some(3), None)).code(), 70);
+        assert_eq!(unwritten(exit(None, Some(9))).code(), 70);
+        assert_eq!(unwritten(End::Lost("x".into())).code(), 255);
+    }
+
+    /// A writer that takes at most 3 bytes a call, and fails with EINTR and EAGAIN in between.
+    struct Fussy {
+        calls: usize,
+        got: Vec<u8>,
+    }
+
+    impl Write for Fussy {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.calls += 1;
+            match self.calls % 3 {
+                1 => Err(io::ErrorKind::Interrupted.into()),
+                2 => Err(io::ErrorKind::WouldBlock.into()),
+                _ => {
+                    let n = b.len().min(3);
+                    self.got.extend_from_slice(&b[..n]);
+                    Ok(n)
+                }
+            }
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn write_fully_retries_and_keeps_the_count() {
+        let mut w = Fussy {
+            calls: 0,
+            got: Vec::new(),
+        };
+        write_fully(&mut w, b"0123456789").unwrap();
+        assert_eq!(w.got, b"0123456789");
+        let e = write_fully(&mut Sink0, b"x").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::WriteZero);
+    }
+
+    /// A writer that takes nothing.
+    struct Sink0;
+
+    impl Write for Sink0 {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Ok(0)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
     }
 }

@@ -677,7 +677,8 @@ Scheduling:
   EXIT (code, statistics, cache token). The local side applies everything and sends BYE, and acola exits with
   the build's code.
   - A result that cannot be applied makes acola exit 70 with the list, even if the build succeeded
-    (for example two names that differ only in case, on a case-insensitive Mac).
+    (for example two names that differ only in case, on a case-insensitive Mac). Output that
+    cannot be written does the same (D21).
   - A lost connection exits 255; files already applied are whole.
   - A build ended by signal N exits 128 + N, or 255 for a signal of 127 or more. A code in EXIT
     outside 0–255, or neither a code nor a signal, exits 255.
@@ -1040,6 +1041,16 @@ older Intel Mac client.
     session with stdout still blocked, also after EXIT (255); 4 MiB of interleaved stdout and
     stderr to a slow stdout arrive whole and in order before the session returns (`acola`
     tests).
+- An output stream that fails takes no more output, and the build goes on. A closed pipe (EPIPE,
+  as in `acola … | head`) is how a reader says it has seen enough: not an error, and the
+  build's status stands. Any other error is reported with the stream it hit, and acola exits 70,
+  as for a result that cannot be applied (D13). Writes are retried on EINTR, and on EAGAIN after
+  1 ms for a descriptor another process made non-blocking.
+  - [v] Fixed 2026-12-06: errors writing the output were ignored, so output lost to a full disk
+    (`> build.log`) or an I/O error still exited with the build's status, often 0; and
+    `write_all` gave up on EAGAIN without saying how much it had written. Test: a closed stdout
+    keeps the build's status and stderr is still written; EIO on stdout exits 70 naming the
+    stream; short writes with EINTR and EAGAIN between them arrive whole (`acola` tests).
 - The build starts through `acola agent --exec` (the subcommand form, so the agent binary's name
   does not matter), which resets SIGHUP, SIGINT, SIGQUIT, SIGTERM and SIGPIPE to their defaults
   and unblocks all signals: util-linux `unshare --fork` on the many-core host (RHEL 9) left SIGINT

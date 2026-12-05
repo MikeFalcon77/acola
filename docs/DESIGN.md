@@ -165,10 +165,12 @@ configuration sends (`SendEnv`) and the umask (D21). IO frames carry stdout and 
 streams in class U1, in the order the agent read them; acola writes them to its own stdout and
 stderr, on a thread of its own with up to 1 MiB queued. The agent stops reading the build's pipes
 while 1 MiB of output waits, as a slow terminal would, and a stdout that blocks stops the reading
-of further output, so the agent waits too; Ctrl-C still reaches the build. EXIT, with the exit
+of further output, so the agent waits too; Ctrl-C still reaches the build. A stream that fails
+takes no more output and the build goes on; a closed pipe is not a failure. EXIT, with the exit
 code and the statistics, leaves only after the last output frame and the last result. acola's
-exit code is the build's, 128 + N for signal N, 70 when a result could not be applied, 255 when
-the connection was lost or EXIT carries a code outside 0–255 (or none).
+exit code is the build's, 128 + N for signal N, 70 when a result could not be applied or the
+output could not be written, 255 when the connection was lost or EXIT carries a code outside
+0–255 (or none).
 
 ## Results: copying back
 

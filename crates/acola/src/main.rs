@@ -413,11 +413,17 @@ fn run_build(
     }
     let _ = child.child.wait();
     ssh::stderr_done(child.stderr);
+    // Not eprintln!, which panics when stderr is a closed pipe (`2>&1 | head`) or the stream
+    // that failed.
+    let mut err = std::io::stderr();
     for f in &outcome.failures {
-        eprintln!("acola: not applied: {}", f.detail);
+        let _ = writeln!(err, "acola: not applied: {}", f.detail);
+    }
+    if let Some(e) = &outcome.output_error {
+        let _ = writeln!(err, "acola: {e}");
     }
     if let session::End::Lost(why) = &outcome.end {
-        eprintln!("acola: connection lost: {why}");
+        let _ = writeln!(err, "acola: connection lost: {why}");
     }
     if stats {
         print_stats(&outcome, &launcher);
