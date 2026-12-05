@@ -58,7 +58,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | **Kernel/world** |  |  |  |  |  |  |  |  |
 | Linux (v7.3.7) | `defconfig` | — | — | 105.2 s | 169.8 s (+61%) | … | … | … |
 | Linux (v7.3.7) | `allmodconfig` | — | — | 1299.5 s | … | … | … | … |
-| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | — | 354.6 s | ❌ failed³ | … | … | … |
+| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | — | 354.6 s | 365.6 s (+3%) | … | … | … |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | — | 96.6 s | ❌ failed³ | … | … | … |
 | FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildworld` through `make.py`, objdir `obj-world` | — | — | 1419.5 s | … | … | … | … |
 
@@ -73,8 +73,7 @@ builder's disk: `node_modules/` and `built/` for TypeScript.
    then read corrupt metadata; `target/` was on the mount, not in `.acola-scratch`.
 2. apache-rat found 4 unapproved files in `maven-settings`, probably `.fuse_hidden*` files that
    sshfs keeps for deleted files still open (the prototype mounts without `hard_remove`).
-3. `make.py`'s bmake bootstrap failed its own unit tests `cmd-interrupt` and `deptgt-interrupt`:
-   their SIGINT had no effect ("exit status 0" instead of 130). The prototype's agent starts the
-   build as a background job of a non-interactive `sh` (`sshfs/acola-agent`), which sets SIGINT
-   to ignored for it and everything it runs. Not a file system failure; `buildkernel` failed in
-   the same bootstrap.
+3. clang could not open headers in the tree over sshfs ("Operation not permitted", e.g.
+   `sys/vm/uma_align_mask.h`, `sys/sys/_task.h`) under the 32-job build, after 20.4 s. The first
+   attempt failed earlier, in `make.py`'s bmake bootstrap, because the prototype ran builds with
+   SIGINT ignored (fixed in e3f25a3).
