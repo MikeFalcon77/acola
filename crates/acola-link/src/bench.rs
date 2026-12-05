@@ -325,6 +325,41 @@ struct AgentShared {
     data: Window,
 }
 
+/// The longest time any bench argument may name: a day. Longer values would overflow `Duration`.
+pub const MAX_SECS: f64 = 86_400.0;
+
+/// A bench duration from the command line: finite, above zero, at most `MAX_SECS`.
+pub fn secs_arg(s: &str) -> Option<f64> {
+    s.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.0 && *v <= MAX_SECS)
+}
+
+/// A `Duration` of `s` seconds, clamped to `0..=MAX_SECS` plus a minute (room for the wait
+/// that follows the longest phase); NaN is zero.
+fn dur(s: f64) -> Duration {
+    Duration::try_from_secs_f64(s.clamp(0.0, MAX_SECS + 60.0)).unwrap_or(Duration::ZERO)
+}
+
+/// The arguments of the RUN that starts a bench phase: name, seconds, warm-up seconds, request
+/// interval. A peer that sends a value above `MAX_SECS`, NaN or a negative number gets an error.
+fn run_args(run: &Run) -> Result<(String, f64, f64, Duration)> {
+    let word = |i: usize| {
+        run.argv
+            .get(i)
+            .map(|w| String::from_utf8_lossy(w).into_owned())
+            .ok_or_else(|| Error::Peer(format!("RUN without argument {i}")))
+    };
+    let num = |i: usize| {
+        let w = word(i)?;
+        w.parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && (0.0..=MAX_SECS).contains(v))
+            .ok_or_else(|| Error::Peer(format!("RUN argument {i}: `{w}`")))
+    };
+    Ok((word(0)?, num(1)?, num(2)?, dur(num(3)?.max(0.001))))
+}
+
 /// `acola-agent --bench-link`: the host's end, on stdin and stdout.
 pub fn agent<R: Read + Send + 'static, W: Write + Send + 'static>(r: R, w: W) -> Result<()> {
     let shared = Arc::new(AgentShared::default());
@@ -390,21 +425,8 @@ fn agent_frame(
             })));
         }
         LocalMsg::Run(run) => {
-            let word = |i: usize| {
-                run.argv
-                    .get(i)
-                    .map(|w| String::from_utf8_lossy(w).into_owned())
-                    .ok_or_else(|| Error::Peer(format!("RUN without argument {i}")))
-            };
-            let num = |i: usize| {
-                let w = word(i)?;
-                w.parse::<f64>()
-                    .ok()
-                    .filter(|v| v.is_finite() && *v >= 0.0)
-                    .ok_or_else(|| Error::Peer(format!("RUN argument {i}: `{w}`")))
-            };
-            let every = Duration::from_secs_f64(num(3)?.max(0.001));
-            let _ = tx.send(AgentEvent::Run(word(0)?, num(1)?, num(2)?, every));
+            let (phase, secs, warm, every) = run_args(&run)?;
+            let _ = tx.send(AgentEvent::Run(phase, secs, warm, every));
         }
         LocalMsg::Attr(a) => {
             if let Some(t) = s.sent.lock().unwrap().remove(&a.req) {
@@ -430,8 +452,8 @@ fn agent_phase(
     random: &[u8],
 ) -> Vec<(&'static str, u64)> {
     let start = Instant::now();
-    let end = start + Duration::from_secs_f64(secs);
-    let from = start + Duration::from_secs_f64(warm);
+    let end = start + dur(secs);
+    let from = start + dur(warm);
     s.rtts.lock().unwrap().clear();
     s.data.open(from);
     let upload = phase == "up";
@@ -528,7 +550,7 @@ pub fn sink(r: impl Read, mut w: impl Write) -> std::io::Result<()> {
 /// `acola-agent --bench-source SECS`: writes random bytes for SECS seconds.
 pub fn source(secs: f64, mut w: impl Write) -> std::io::Result<()> {
     let block = random(256 << 10, 0xb10c);
-    let end = Instant::now() + Duration::from_secs_f64(secs);
+    let end = Instant::now() + dur(secs);
     while Instant::now() < end {
         w.write_all(&block)?;
     }
@@ -575,7 +597,7 @@ fn local_frame(h: &Handle, s: &LocalShared, ty: u8, body: &[u8]) -> Result<()> {
 }
 
 fn wait<T>(rx: &Receiver<T>, link: &Link, what: &str, secs: f64) -> Result<T> {
-    rx.recv_timeout(Duration::from_secs_f64(secs)).map_err(|_| {
+    rx.recv_timeout(dur(secs)).map_err(|_| {
         Error::Peer(match link.error() {
             Some(e) => format!("waiting for {what}: {e}"),
             None => format!("{what} did not come within {secs} s"),
@@ -680,7 +702,7 @@ pub fn drive<R: Read + Send + 'static, W: Write + Send + 'static>(
         let (name, secs) = (*name, *secs);
         let run_at = Instant::now();
         let warm = opt.warm.min(secs / 2.0);
-        shared.wdata.open(run_at + Duration::from_secs_f64(warm));
+        shared.wdata.open(run_at + dur(warm));
         let pusher = (name == "down").then(|| Pusher::start(&h, &random));
         let argv: Vec<String> = vec![
             name.into(),
@@ -783,7 +805,7 @@ pub fn run(launcher: &Launcher, agent: &str, opt: &Options) -> Result<Report> {
 fn ssh_down(launcher: &Launcher, agent: &str, secs: f64) -> Result<f64> {
     let mut s = launcher.spawn(&format!("{agent} --bench-sink"), Terminal::Shared)?;
     let block = random(CHUNK, 0x51);
-    let end = Instant::now() + Duration::from_secs_f64(secs);
+    let end = Instant::now() + dur(secs);
     while Instant::now() < end {
         s.stdin.write_all(&block)?;
     }
@@ -853,6 +875,39 @@ mod tests {
         let mut out = Vec::new();
         source(0.01, &mut out).unwrap();
         assert!(!out.is_empty());
+    }
+
+    #[test]
+    fn run_args_reject_what_overflows() {
+        fn run_of<'a>(a: &[&'a str; 4]) -> Run<'a> {
+            Run {
+                argv: a.iter().map(|w| w.as_bytes()).collect(),
+                cwd: NodeRef(1),
+                env: vec![],
+                umask: None,
+            }
+        }
+        let run = |a: [&str; 4]| run_args(&run_of(&a));
+        let ok = run(["down", "1", "0.5", "0.1"]).unwrap();
+        assert_eq!(ok, ("down".into(), 1.0, 0.5, Duration::from_millis(100)));
+        for bad in ["NaN", "-1", "inf", "1e20"] {
+            assert!(run(["down", bad, "0", "1"]).is_err(), "{bad}");
+            assert!(run(["down", "1", bad, "1"]).is_err(), "{bad}");
+            assert!(run(["down", "1", "0", bad]).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn secs_arg_and_dur_are_bounded() {
+        assert_eq!(secs_arg("2.5"), Some(2.5));
+        for bad in ["1e20", "NaN", "inf", "-1", "0", "x"] {
+            assert_eq!(secs_arg(bad), None, "{bad}");
+        }
+        assert_eq!(dur(1e20), Duration::from_secs(86_460));
+        // A phase of MAX_SECS is waited for MAX_SECS + 30 s: not cut short.
+        assert_eq!(dur(MAX_SECS + 30.0), Duration::from_secs(86_430));
+        assert_eq!(dur(f64::NAN), Duration::ZERO);
+        assert_eq!(dur(-3.0), Duration::ZERO);
     }
 
     #[test]

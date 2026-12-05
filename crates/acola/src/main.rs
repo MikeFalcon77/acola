@@ -76,11 +76,11 @@ fn agent(args: &[String]) -> ExitCode {
             ["--bench-sink"] => {
                 bench::sink(std::io::stdin().lock(), std::io::stdout().lock()).map_err(Into::into)
             }
-            ["--bench-source", secs] => match secs.parse() {
-                Ok(s) => raw_stdout()
+            ["--bench-source", secs] => match bench::secs_arg(secs) {
+                Some(s) => raw_stdout()
                     .and_then(|out| bench::source(s, out))
                     .map_err(Into::into),
-                Err(_) => return usage(),
+                None => return usage(),
             },
             ["--version"] => version()
                 .map(|line| println!("{line}"))
@@ -662,9 +662,9 @@ fn bench_link(args: &[String]) -> ExitCode {
                 } else {
                     &mut opt.idle_secs
                 };
-                match it.next().and_then(|v| v.parse::<f64>().ok()) {
-                    Some(v) if v.is_finite() && v > 0.0 => *slot = v,
-                    _ => return usage(),
+                match it.next().map(String::as_str).and_then(bench::secs_arg) {
+                    Some(v) => *slot = v,
+                    None => return usage(),
                 }
             }
             h if !h.starts_with('-') && host.is_none() => host = Some(h.to_string()),
