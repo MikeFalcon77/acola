@@ -3,8 +3,8 @@
 How acola works as built (milestone M1): the agent's FUSE file system on the build host, the
 native protocol between the client and the agent, and how results come back. The decisions,
 the alternatives rejected and the measurements behind them are in
-[native-protocol's design.md](openspec/changes/native-protocol/design.md) (D-numbers below are
-its decisions); every message and field is in [docs/protocol.md](docs/protocol.md), generated
+[native-protocol's design.md](../openspec/changes/native-protocol/design.md) (D-numbers below are
+its decisions); every message and field is in [protocol.md](protocol.md), generated
 from the code.
 
 ## Overview
@@ -109,7 +109,7 @@ len varint | type u8 | flags u8 | body
 
 - Bodies are a message's fields in a fixed order, as varints and length-prefixed bytes, encoded
   by code generated from one message table in `acola-proto`; the same table generates the
-  property tests, the fuzzed decoder and [docs/protocol.md](docs/protocol.md). Malformed input is
+  property tests, the fuzzed decoder and [protocol.md](protocol.md). Malformed input is
   an error, never a panic.
 - Paths never travel. Objects are NodeRefs: the local file id (the inode number), or a remote id
   with the top bit set for objects the build created and the client has not applied yet. The
@@ -227,7 +227,7 @@ What does not come back: output directories, which stay on the host's disk, and 
 
 ## Not built yet
 
-The design covers more than M1; the [execution plan](openspec/reference/project/execution-plan.md)
+The design covers more than M1; the [execution plan](../openspec/reference/project/execution-plan.md)
 orders it:
 
 - **M2**: an encrypted metadata cache per tree on the host, validated from the local change

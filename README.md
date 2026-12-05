@@ -34,7 +34,7 @@ it is in [docs/usage.md](docs/usage.md). The first release, a prerelease, is
 (.deb, .rpm, .tar.gz) and macOS (.zip, with the Linux agent). The benchmarks and the
 correctness run below were measured on earlier commits, all contained in it.
 
-- **Design** ([DESIGN.md](DESIGN.md)): how acola works as built: the agent's FUSE file system,
+- **Design** ([DESIGN.md](docs/DESIGN.md)): how acola works as built: the agent's FUSE file system,
   the native protocol, and how results are copied back.
 - **Specs and plan** ([openspec/](openspec/)): the design decisions, specs and tasks of each
   change, and the order of work across them in the
@@ -215,14 +215,13 @@ LAN acola costs little more than a local disk.
 | Path | What |
 |---|---|
 | `crates/` | the Cargo workspace's crates: `acola` (the binary), `acola-proto`, `acola-link`, `acola-local`, `acola-remote`, `acola-tools` |
-| `docs/` | [usage](docs/usage.md) (install, use, limits, tests) and the generated [protocol](docs/protocol.md) |
+| `docs/` | [usage](docs/usage.md) (install, use, limits, tests), [design](docs/DESIGN.md) (how acola works) and the generated [protocol](docs/protocol.md) |
 | `tests/smoke/` | the smoke suite: `smoke.sh` and its Cargo workspace |
 | `tests/fsx/` | file-system correctness: [FSX.md](tests/fsx/FSX.md), the issues by severity, and the run reports |
 | `tests/bench/` | the benchmark corpus and scripts; results in [BENCHMARKS.md](tests/bench/BENCHMARKS.md) |
 | `examples/` | example projects per build tool, also integration tests |
 | `checks/`, `fuzz/`, `scripts/` | platform checks, the decoder fuzz target, build scripts |
 | `sshfs/` | the naïve proof of concept ("the prototype"), its examples and smoke tests |
-| `DESIGN.md` | how acola works: the agent's FUSE file system, the native protocol, copying back |
 | `hosts/` | build host and VM setup, toolchain layout |
 | `openspec/changes/` | the changes in progress: native-protocol, build-environments, tool-integration, persistent-mode, server-mode, cluster-mode, container-hosts, windows-client, project-requirements |
 | `openspec/reference/project/` | the project requirements, the comparison and the execution plan |
