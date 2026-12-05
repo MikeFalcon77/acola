@@ -508,6 +508,7 @@ fn print_stats(o: &session::Outcome, launcher: &Launcher) {
         o.failures.len(),
         stat("errors")
     ));
+    lines.extend(fuse_line(&o.stats));
     for c in &o.classes {
         lines.push(format!(
             "{:?}: sent {} msgs {} B, received {} msgs {} B",
@@ -518,6 +519,16 @@ fn print_stats(o: &session::Outcome, launcher: &Launcher) {
     for l in lines {
         let _ = writeln!(e, "  {l}");
     }
+}
+
+/// The `--stats` line for the FUSE options the agent's kernel did not grant, if any: the agent
+/// sends one `fuse_skipped <option>` entry per option.
+fn fuse_line(stats: &[(String, u64)]) -> Option<String> {
+    let items: Vec<&str> = stats
+        .iter()
+        .filter_map(|(n, _)| n.strip_prefix("fuse_skipped "))
+        .collect();
+    (!items.is_empty()).then(|| format!("fuse options skipped: {}", items.join(", ")))
 }
 
 /// The architecture of a Linux host from its `uname -sm`, as release binaries name it.
@@ -756,7 +767,7 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Instant, agent_candidates, exit_or_kill, install_command};
+    use super::{Duration, Instant, agent_candidates, exit_or_kill, fuse_line, install_command};
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -800,6 +811,21 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&agent).unwrap(),
             "#!/bin/sh\necho new\n"
+        );
+    }
+
+    #[test]
+    fn fuse_line_lists_skipped_options() {
+        let s = |n: &str, v| (n.to_string(), v);
+        assert_eq!(fuse_line(&[s("reads", 3)]), None);
+        assert_eq!(
+            fuse_line(&[
+                s("reads", 3),
+                s("fuse_skipped FUSE_MAX_PAGES", 1),
+                s("fuse_skipped max_write (kernel limit 65536)", 1),
+            ])
+            .as_deref(),
+            Some("fuse options skipped: FUSE_MAX_PAGES, max_write (kernel limit 65536)")
         );
     }
 

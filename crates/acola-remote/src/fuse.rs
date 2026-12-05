@@ -98,6 +98,21 @@ fn time_or_now(t: Option<TimeOrNow>) -> Option<i64> {
     })
 }
 
+/// What `init` asked for and did not get: the options of `wanted` missing from `granted`, and
+/// each limit the kernel capped, as `(name, the kernel's limit)`.
+fn skipped(wanted: InitFlags, granted: InitFlags, limits: &[(&str, Option<u32>)]) -> Vec<String> {
+    let mut out: Vec<String> = (wanted - granted)
+        .iter_names()
+        .map(|(n, _)| n.to_string())
+        .collect();
+    for (name, limit) in limits {
+        if let Some(got) = limit {
+            out.push(format!("{name} (kernel limit {got})"));
+        }
+    }
+    out
+}
+
 impl Filesystem for Fuse {
     fn init(&mut self, _req: &Request, cfg: &mut KernelConfig) -> std::io::Result<()> {
         let offered = cfg.capabilities();
@@ -106,20 +121,12 @@ impl Filesystem for Fuse {
             ask -= refused;
             let _ = cfg.add_capabilities(ask);
         }
-        let mut skipped: Vec<String> = (OPTIONS - ask)
-            .iter_names()
-            .map(|(n, _)| n.to_string())
-            .collect();
-        for (name, r) in [
+        let limits = [
             ("max_write", cfg.set_max_write(1 << 20).err()),
             ("max_readahead", cfg.set_max_readahead(1 << 20).err()),
-        ] {
-            if let Some(got) = r {
-                skipped.push(format!("{name} (kernel limit {got})"));
-            }
-        }
+        ];
         let _ = cfg.set_max_background(64);
-        *self.skipped.lock().unwrap() = skipped;
+        *self.skipped.lock().unwrap() = skipped(OPTIONS, ask, &limits);
         Ok(())
     }
 
@@ -526,4 +533,27 @@ fn empty(reply: ReplyEmpty) -> crate::fs::Done<()> {
         Ok(()) => reply.ok(),
         Err(e) => reply.error(errno(e)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skipped_lists_refused_options_and_capped_limits() {
+        let granted = OPTIONS - InitFlags::FUSE_MAX_PAGES - InitFlags::FUSE_ASYNC_DIO;
+        assert_eq!(
+            skipped(
+                OPTIONS,
+                granted,
+                &[("max_write", None), ("max_readahead", Some(131072))]
+            ),
+            [
+                "FUSE_ASYNC_DIO",
+                "FUSE_MAX_PAGES",
+                "max_readahead (kernel limit 131072)"
+            ]
+        );
+        assert!(skipped(OPTIONS, OPTIONS, &[("max_write", None)]).is_empty());
+    }
 }

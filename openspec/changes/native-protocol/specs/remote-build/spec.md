@@ -125,7 +125,8 @@ With `--stats`, acola SHALL print at exit:
 - the messages and bytes per priority class and channel;
 - push precision and timeliness;
 - the cache hits;
-- the round-trip time and rate.
+- the round-trip time and rate;
+- the FUSE options the agent's kernel did not grant, if any.
 
 #### Scenario: Statistics after a build
 - **WHEN** `acola --stats HOST -- make` finishes

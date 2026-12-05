@@ -262,8 +262,10 @@ fn session(h: &Handle, s: &Arc<Shared>, opts: &Options) -> Result<()> {
         umask: run.umask,
     };
     let mut build = platform::launch(&launch)?;
+    let fuse_fs = crate::fuse::Fuse::new(fs.clone());
+    let fuse_skipped = fuse_fs.skipped.clone();
     let session = fuser::Session::from_fd(
-        crate::fuse::Fuse::new(fs.clone()),
+        fuse_fs,
         build.fuse.try_clone()?,
         fuser::SessionACL::All,
         fuser::Config::default(),
@@ -342,6 +344,13 @@ fn session(h: &Handle, s: &Arc<Shared>, opts: &Options) -> Result<()> {
     let _ = uploader.join();
     let stats = fs.stats();
     let list: Vec<(&str, u64)> = stats.list();
+    // One entry per FUSE option the kernel did not grant; an older client ignores them.
+    let skipped: Vec<String> = fuse_skipped
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| format!("fuse_skipped {s}"))
+        .collect();
     h.send(Job::message(&RemoteMsg::Exit(Exit {
         code: status.code(),
         signal: status.signal().map(|s| s as u32),
@@ -351,6 +360,10 @@ fn session(h: &Handle, s: &Arc<Shared>, opts: &Options) -> Result<()> {
                 name: name.as_bytes(),
                 value,
             })
+            .chain(skipped.iter().map(|name| Stat {
+                name: name.as_bytes(),
+                value: 1,
+            }))
             .collect(),
         cache: None,
     })));

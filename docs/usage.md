@@ -149,7 +149,8 @@ acola --forget buildhost
 
 `--stats` prints after the build's output: transport and cipher, round-trip time and rate, the
 time the build waited on the network (metadata and data), requests and misses, content-store
-hits, results sent and skipped, and messages and bytes per priority class each way.
+hits, results sent and skipped, the FUSE options the build host's kernel did not grant (a line
+only when there are some), and messages and bytes per priority class each way.
 `--trace-out FILE` writes a line per message: time, direction, type, name and body length.
 
 ## Limits
