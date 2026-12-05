@@ -11,10 +11,11 @@
 use acola_proto::system_time;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, FileTimes, Permissions};
-use std::io::{self, Seek, Write};
+use std::io::{self, Read, Seek, Write};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use acola_proto::{Applied, AppliedOutput, ApplyError, HashAnswer, LocalMsg, NodeRef, RemoteMsg};
 
@@ -315,6 +316,11 @@ pub struct Applier {
     outputs: Vec<AppliedOutput>,
     /// Answers to hashed CLOSE_WRITEs not reported yet.
     hashed: Vec<HashAnswer>,
+    /// Set by [`Applier::finish`], or by another thread through [`Applier::stopper`].
+    stopped: Arc<AtomicBool>,
+    /// Called before each piece of a file is hashed.
+    #[cfg(test)]
+    pub(crate) on_hash: Option<Box<dyn FnMut() + Send>>,
 }
 
 impl Applier {
@@ -337,16 +343,33 @@ impl Applier {
             reported: 0,
             outputs: Vec::new(),
             hashed: Vec::new(),
+            stopped: Arc::default(),
+            #[cfg(test)]
+            on_hash: None,
         }
+    }
+
+    /// A flag that stops the applier when set, from any thread: journal operations and WDATA
+    /// are ignored from then on, and a file being hashed stops being hashed (it counts as not
+    /// the same). An operation in progress otherwise completes, so a file rewritten in place is
+    /// not left partial. [`Applier::finish`] sets it too.
+    pub fn stopper(&self) -> Arc<AtomicBool> {
+        self.stopped.clone()
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Relaxed)
     }
 
     /// Takes a journal operation; operations apply in sequence order.
     pub fn journal(&mut self, op: Op) {
-        if op.seq < self.next_seq {
+        if self.is_stopped() || op.seq < self.next_seq {
             return;
         }
         self.queued.insert(op.seq, op);
-        while let Some(op) = self.queued.remove(&self.next_seq) {
+        while !self.is_stopped()
+            && let Some(op) = self.queued.remove(&self.next_seq)
+        {
             self.next_seq += 1;
             let seq = op.seq;
             let result = self.apply(op);
@@ -356,7 +379,7 @@ impl Applier {
 
     /// Takes WDATA: `bytes` at `offset` of content `content`.
     pub fn data(&mut self, content: u64, offset: u64, bytes: &[u8]) {
-        if self.dropped.contains(&content) {
+        if self.is_stopped() || self.dropped.contains(&content) {
             return;
         }
         let owner = self.owners.get(&content).copied();
@@ -442,7 +465,9 @@ impl Applier {
     }
 
     /// Ends the session: a file still waiting for its content is a failure; temporary files go.
+    /// Nothing is applied after it.
     pub fn finish(&mut self) -> &[Failure] {
+        self.stopped.store(true, Ordering::Relaxed);
         let waiting: Vec<NodeRef> = self.pending.keys().copied().collect();
         for obj in waiting {
             let detail = format!("{}: content never arrived", self.pending_path(obj));
@@ -1029,9 +1054,10 @@ impl Applier {
             if st.kind != acola_proto::Kind::File || st.size != c.size {
                 return Ok(None);
             }
-            let mut h = blake3::Hasher::new();
-            h.update_reader(&file)?;
-            Ok((h.finalize().as_bytes() == hash).then_some((dir, st)))
+            Ok(self
+                .hash_unless_stopped(&file)?
+                .is_some_and(|h| h.as_bytes() == hash)
+                .then_some((dir, st)))
         });
         let Ok(Some((dir, st))) = same else {
             return false;
@@ -1064,6 +1090,30 @@ impl Applier {
                 .insert(obj, node.map_or(Object::Failed, Object::Local));
         }
         true
+    }
+
+    /// The BLAKE3 of `file`, read 1 MiB at a time; `None` once the applier is stopped, so a
+    /// second Ctrl-C does not wait for a large file.
+    fn hash_unless_stopped(&mut self, mut file: &File) -> io::Result<Option<blake3::Hash>> {
+        let mut h = blake3::Hasher::new();
+        let mut buf = vec![0; 1 << 20];
+        loop {
+            #[cfg(test)]
+            if let Some(f) = &mut self.on_hash {
+                f();
+            }
+            if self.is_stopped() {
+                return Ok(None);
+            }
+            match file.read(&mut buf) {
+                Ok(0) => return Ok(Some(h.finalize())),
+                Ok(n) => {
+                    h.update(&buf[..n]);
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     /// Puts a pending file in place once all its content is there.

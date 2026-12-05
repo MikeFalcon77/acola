@@ -1038,6 +1038,16 @@ older Intel Mac client.
   of a 1.3 MB output [v]. ssh starts with SIGINT and SIGQUIT ignored, which OpenSSH keeps, so
   Ctrl-C reaches acola only and goes to the build as SIGNAL; a second Ctrl-C ends the session
   without waiting (exit 255).
+- A second Ctrl-C also stops applying results (D13), also while the client waits for the
+  results before EXIT: what is queued is dropped, a file being hashed stops being hashed, and
+  later WDATA is ignored; files still waiting for content are listed and their temporary files
+  removed. A file being rewritten in place is finished first, so it is not left partial.
+  - [v] Fixed 2026-12-06: after a second Ctrl-C the client still applied the queued results,
+    hashes of large outputs included, before it exited. Test: nothing is written after the
+    applier finishes; a stop ends a hash after the piece in progress (`acola-local` tests); a
+    second Ctrl-C ends the session with 255 and no BYE; one with the applier held, before EXIT
+    and after it, stops the applier at once; one Ctrl-C after EXIT keeps the build's status
+    (`acola` tests).
 - The client writes the output on one thread of its own, in the order the frames arrived, from a
   queue of at most 1 MiB. When the queue is full the lane's reader waits for it, holding no lock:
   the agent gets no ACKs for what is not read, stops sending, and then stops reading the build's

@@ -194,9 +194,16 @@ enum Work {
 /// rewriting a file in place happens here, not on the lane's reader, so the build's requests
 /// and output are not held up behind it. Returns the applier once the queue is closed and
 /// empty.
-fn apply_results(q: &Bounded<Work>, mut applier: Applier, out: &Out) -> Applier {
+#[cfg_attr(not(test), allow(unused_variables))]
+fn apply_results(q: &Bounded<Work>, mut applier: Applier, out: &Out, hooks: &Hooks) -> Applier {
     let _guard = q.abandon_on_panic();
+    #[cfg(test)]
+    let stop = applier.stopper();
     while let Some(w) = q.pop() {
+        #[cfg(test)]
+        if let Some(h) = &hooks.before_apply {
+            h(&stop);
+        }
         match w {
             Work::Op(op) => applier.journal(op),
             Work::Data {
@@ -211,6 +218,18 @@ fn apply_results(q: &Bounded<Work>, mut applier: Applier, out: &Out) -> Applier 
     }
     applier
 }
+
+/// Places for tests to hold the session's threads.
+#[derive(Default)]
+struct Hooks {
+    /// Called on the applier thread before each result, with the applier's stop flag: it can
+    /// hold the applier as a long hash would.
+    #[cfg(test)]
+    before_apply: Option<Box<StopHook>>,
+}
+
+#[cfg(test)]
+type StopHook = dyn Fn(&std::sync::atomic::AtomicBool) + Send + Sync;
 
 /// Locks `m` even if a thread panicked while holding it: the session still ends, as lost, and
 /// reports what was not applied.
@@ -289,6 +308,18 @@ pub fn run(
     stderr: Box<dyn Write + Send>,
     signal: impl Fn() -> Option<SigNum>,
 ) -> Result<Outcome> {
+    run_with(p, reader, writer, stdout, stderr, signal, Hooks::default())
+}
+
+fn run_with(
+    p: Params,
+    reader: impl Read + Send + 'static,
+    writer: impl Write + Send + 'static,
+    stdout: Box<dyn Write + Send>,
+    stderr: Box<dyn Write + Send>,
+    signal: impl Fn() -> Option<SigNum>,
+    hooks: Hooks,
+) -> Result<Outcome> {
     let shared = Arc::new(Shared {
         state: Mutex::new(State {
             exit: None,
@@ -345,9 +376,16 @@ pub fn run(
         Pool::default_threads(),
     )?);
     let (s, o, applier) = (shared.clone(), out.clone(), Applier::new(p.tree.clone()));
+    let stop_applying = applier.stopper();
+    // Ends when the queue is closed and applied; `applied` disconnects then.
+    let (done, applied) = channel::<()>();
     let applying = std::thread::Builder::new()
         .name("acola-apply".into())
-        .spawn(move || apply_results(&s.apply, applier, &o))?;
+        .spawn(move || {
+            let applier = apply_results(&s.apply, applier, &o, &hooks);
+            drop(done);
+            applier
+        })?;
 
     let mut session_token = [0u8; 32];
     acola_local::platform::random_bytes(&mut session_token)?;
@@ -434,8 +472,27 @@ pub fn run(
             .join()
             .unwrap_or_else(|_| Some("writing the build's output: the thread panicked".into()))
     };
-    // Every result before EXIT is queued: it is applied before the session goes on.
-    shared.apply.close();
+    // Every result before EXIT is queued: it is applied before the session goes on. A second
+    // signal, before or during that wait, stops applying: the queue is dropped and a hash in
+    // progress stops, so the wait is for at most one short step; temporary files then go with
+    // finish(), and the session ends as interrupted.
+    if !gave_up {
+        shared.apply.close();
+        while let Err(RecvTimeoutError::Timeout) = applied.recv_timeout(Duration::from_millis(20)) {
+            if signal().is_some() {
+                if forwarded {
+                    gave_up = true;
+                    end = End::Lost("interrupted twice".into());
+                    break;
+                }
+                forwarded = true;
+            }
+        }
+    }
+    if gave_up {
+        stop_applying.store(true, Ordering::Relaxed);
+        shared.apply.abandon();
+    }
     let mut applier = applying.join().ok();
     let failures = match &mut applier {
         Some(a) => a.finish().to_vec(),
@@ -581,7 +638,7 @@ mod tests {
     use acola_proto::{
         CloseWrite, Exit, Io, NewNode, NodeRef, Read as ReadReq, RemoteHello, WData,
     };
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::AtomicU32;
     use std::sync::mpsc;
 
@@ -797,11 +854,21 @@ mod tests {
         stderr: Box<dyn Write + Send>,
         signal: impl Fn() -> Option<SigNum> + Send + 'static,
     ) -> Harness {
+        start_with(params, stdout, stderr, signal, Hooks::default())
+    }
+
+    fn start_with(
+        params: Params,
+        stdout: Box<dyn Write + Send>,
+        stderr: Box<dyn Write + Send>,
+        signal: impl Fn() -> Option<SigNum> + Send + 'static,
+        hooks: Hooks,
+    ) -> Harness {
         let (from_agent, to_client) = io::pipe().unwrap();
         let (from_client, to_agent) = io::pipe().unwrap();
         let (h, rx, link) = agent(from_client, to_client);
         let client = std::thread::spawn(move || {
-            run(params, from_agent, to_agent, stdout, stderr, signal).unwrap()
+            run_with(params, from_agent, to_agent, stdout, stderr, signal, hooks).unwrap()
         });
 
         // RUN may overtake HELLO (both C0); what comes first is kept.
@@ -1305,6 +1372,200 @@ mod tests {
             std::fs::metadata(t.path().join("sub/big")).unwrap().len(),
             SIZE as u64
         );
+    }
+
+    /// Parameters as [`params`] gives, with a trace file: it shows what the client has read.
+    fn traced(tree: &Path, traces: &Path) -> (Params, PathBuf) {
+        let trace = traces.join("trace");
+        let mut p = params(tree, false);
+        p.trace = Some(File::create(&trace).unwrap());
+        (p, trace)
+    }
+
+    /// Waits until the client has read a message named `name`.
+    fn wait_read(trace: &Path, name: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !std::fs::read_to_string(trace)
+            .unwrap()
+            .contains(&format!("< 0x{:02x} {name} ", remote_code(name)))
+        {
+            assert!(Instant::now() < deadline, "the client did not read {name}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn remote_code(name: &str) -> u8 {
+        RemoteMsg::MESSAGES
+            .iter()
+            .find(|m| m.name == name)
+            .unwrap()
+            .code
+    }
+
+    /// Two Ctrl-Cs: the first goes to the build as SIGNAL, the second ends the session without
+    /// waiting for the agent (no BYE), as interrupted.
+    #[test]
+    fn a_second_ctrl_c_ends_the_session() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let signals = Arc::new(AtomicU32::new(0));
+        let a = start(
+            params(t.path(), false),
+            Box::new(Sink::default()),
+            Box::new(Sink::default()),
+            ctrl_c(&signals),
+        );
+        signals.store(2, Ordering::SeqCst);
+        let outcome = a.client.join().unwrap();
+        assert!(outcome.gave_up);
+        assert_eq!(outcome.end, End::Lost("interrupted twice".into()));
+        assert_eq!(outcome.code(), 255);
+        let sent: Vec<_> =
+            a.rx.try_iter()
+                .map(|(ty, body)| LocalMsg::decode(ty, &body).unwrap().name())
+                .collect();
+        assert!(sent.contains(&"SIGNAL"), "{sent:?}");
+        assert!(!sent.contains(&"BYE"), "{sent:?}");
+        a.h.close();
+        let _ = a.link.join();
+    }
+
+    /// One Ctrl-C after EXIT, while the output is still being written, is not forwarded (the
+    /// build is gone) and keeps the build's status.
+    #[test]
+    fn a_ctrl_c_after_exit_keeps_the_build_status() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let traces = tempfile::tempdir().unwrap();
+        let (p, trace) = traced(t.path(), traces.path());
+        let stdout = Blocking::default();
+        let signals = Arc::new(AtomicU32::new(0));
+        let a = start(
+            p,
+            Box::new(stdout.clone()),
+            Box::new(Sink::default()),
+            ctrl_c(&signals),
+        );
+        a.send(RemoteMsg::Io(Io {
+            stream: Stream::Stdout,
+            bytes: b"out\n",
+        }));
+        stdout.wait_entered();
+        a.exit(Some(3), None, vec![]);
+        wait_read(&trace, "EXIT");
+        signals.store(1, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while signals.load(Ordering::SeqCst) > 0 {
+            assert!(Instant::now() < deadline, "the signal was not polled");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        stdout.release();
+        next(&a.rx, "BYE");
+        let outcome = a.end();
+        assert!(!outcome.gave_up);
+        assert_eq!(outcome.code(), 3);
+        assert_eq!(stdout.bytes(), b"out\n");
+    }
+
+    /// Hooks that hold the applier on its first result, as a long hash would, until it is
+    /// stopped (at most 10 s). `released` tells whether the stop let it go.
+    fn hold_the_applier(released: &Arc<std::sync::atomic::AtomicBool>) -> Hooks {
+        let released = released.clone();
+        let held = std::sync::atomic::AtomicBool::new(false);
+        Hooks {
+            before_apply: Some(Box::new(move |stop| {
+                if held.swap(true, Ordering::SeqCst) {
+                    return;
+                }
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !stop.load(Ordering::SeqCst) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                released.store(stop.load(Ordering::SeqCst), Ordering::SeqCst);
+            })),
+        }
+    }
+
+    fn create_new(a: &Harness) {
+        a.send(RemoteMsg::Create(NewNode {
+            seq: 1,
+            parent: a.dirs[0].1[0],
+            name: b"new",
+            object: NodeRef(NodeRef::REMOTE | 1),
+            mode: 0o644,
+        }));
+    }
+
+    /// A second Ctrl-C while the applier is busy stops it and does not wait for it.
+    #[test]
+    fn a_second_ctrl_c_does_not_wait_for_the_applier() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let traces = tempfile::tempdir().unwrap();
+        let (p, trace) = traced(t.path(), traces.path());
+        let signals = Arc::new(AtomicU32::new(0));
+        let released = Arc::default();
+        let a = start_with(
+            p,
+            Box::new(Sink::default()),
+            Box::new(Sink::default()),
+            ctrl_c(&signals),
+            hold_the_applier(&released),
+        );
+        create_new(&a);
+        wait_read(&trace, "CREATE");
+        signals.store(2, Ordering::SeqCst);
+        let outcome = a.client.join().unwrap();
+        assert!(
+            released.load(Ordering::SeqCst),
+            "the applier was not stopped"
+        );
+        assert!(outcome.gave_up);
+        assert_eq!(outcome.code(), 255);
+        assert!(!t.path().join("sub/new").exists());
+        a.h.close();
+        let _ = a.link.join();
+    }
+
+    /// The same once EXIT has come: Ctrl-C before it, a second one while the results before it
+    /// are still being applied.
+    #[test]
+    fn a_second_ctrl_c_after_exit_does_not_wait_for_the_applier() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let traces = tempfile::tempdir().unwrap();
+        let (p, trace) = traced(t.path(), traces.path());
+        let signals = Arc::new(AtomicU32::new(0));
+        let released = Arc::default();
+        let a = start_with(
+            p,
+            Box::new(Sink::default()),
+            Box::new(Sink::default()),
+            ctrl_c(&signals),
+            hold_the_applier(&released),
+        );
+        signals.store(1, Ordering::SeqCst);
+        next(&a.rx, "SIGNAL");
+        create_new(&a);
+        a.exit(None, Some(2), vec![]);
+        wait_read(&trace, "EXIT");
+        signals.store(1, Ordering::SeqCst);
+        let outcome = a.client.join().unwrap();
+        assert!(
+            released.load(Ordering::SeqCst),
+            "the applier was not stopped"
+        );
+        assert!(outcome.gave_up);
+        assert_eq!(outcome.end, End::Lost("interrupted twice".into()));
+        assert_eq!(outcome.code(), 255);
+        let sent: Vec<_> =
+            a.rx.try_iter()
+                .map(|(ty, body)| LocalMsg::decode(ty, &body).unwrap().name())
+                .collect();
+        assert!(!sent.contains(&"BYE"), "{sent:?}");
+        assert!(!t.path().join("sub/new").exists());
+        a.h.close();
+        let _ = a.link.join();
     }
 
     #[test]

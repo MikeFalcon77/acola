@@ -61,7 +61,7 @@ The agent starts the build in its own user, mount and PID namespaces (`unshare -
   `~/.acola/work/<tree id>/output/`: on the host's disk, kept between builds, never sent back.
 - The PID namespace ends every process of the build when the session ends. Ctrl-C, SIGTERM and
   SIGHUP go to the build's process group as SIGNAL; whatever still runs 1 s later is killed
-  (D21).
+  (D21). A second one ends the session at once and stops applying results.
 - If `~/.acola/env/profile` is readable, the build runs as `sh -c` that sources it, then execs
   the command in the working directory below the mount, with standard input from `/dev/null`.
   The client's umask is applied, so new files get the modes a local run would give.

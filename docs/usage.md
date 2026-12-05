@@ -77,6 +77,8 @@ acola [--stats] [--trace-out FILE] [-R] [--ssh CMD | --connect CMD] [--agent PAT
   precedence; then 70, which replaces the build's status even when the build failed. A command
   that does not exist on the host gives 127.
 - Ctrl-C, SIGTERM and SIGHUP go to the build's processes; whatever runs on 1 s later is killed.
+  A second one ends acola at once (255): files still waiting for content are listed; queued
+  results are dropped.
 - `-R` serves the tree read-only: writes fail with EROFS, and nothing changes locally; acola
   refuses any result the agent sends and exits 255.
 - The build sees the tree at `~/.acola/work/<tree id>/src`, the same path on every run of the

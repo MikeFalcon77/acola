@@ -1001,6 +1001,66 @@ fn rewrite_with_the_same_content_keeps_the_file() {
     assert!(a.finish().is_empty());
 }
 
+#[test]
+fn nothing_is_written_after_finish() {
+    let t = TempDir::new();
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    a.journal(create(1, root, "out", 1));
+    a.journal(close(2, NodeRef(R | 1), 9, 10));
+    let failures = a.finish().to_vec();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].detail.contains("content never arrived"));
+    // Late results, as after a second Ctrl-C: no temporary file, no new name.
+    a.data(9, 0, b"0123456789");
+    a.data(10, 0, b"unknown content");
+    a.journal(Op {
+        seq: 3,
+        kind: OpKind::Mkdir {
+            parent: root,
+            name: b"late".to_vec(),
+            object: NodeRef(R | 2),
+            mode: 0o755,
+        },
+    });
+    assert!(names(t.path()).is_empty());
+    assert_eq!(a.failures().len(), 1);
+}
+
+/// Stopping the applier from another thread ends a hash in progress: the file counts as not
+/// the same, and the rest of it is not read.
+#[test]
+fn a_stop_ends_a_hash_in_progress() {
+    let t = TempDir::new();
+    let text = vec![b'x'; 4 << 20];
+    fs::write(t.path().join("big"), &text).unwrap();
+    let (tree, mut a) = applier(&t);
+    let stop = a.stopper();
+    let pieces = Arc::new(AtomicUsize::new(0));
+    let p = pieces.clone();
+    a.on_hash = Some(Box::new(move || {
+        // A second Ctrl-C arrives once the first piece is hashed.
+        if p.fetch_add(1, Ordering::SeqCst) == 1 {
+            stop.store(true, Ordering::SeqCst);
+        }
+    }));
+    let mut op = close(1, node(&tree, tree.root(), "big"), 1, text.len() as u64);
+    if let OpKind::CloseWrite { hash, .. } = &mut op.kind {
+        *hash = Some(*blake3::hash(&text).as_bytes());
+    }
+    a.journal(op);
+    let have: Vec<_> = a
+        .report()
+        .hashed
+        .iter()
+        .map(|h| (h.content, h.have))
+        .collect();
+    assert_eq!(have, [(1, false)]);
+    assert_eq!(pieces.load(Ordering::SeqCst), 2, "read on after the stop");
+    a.finish();
+    assert_eq!(fs::read(t.path().join("big")).unwrap(), text);
+}
+
 fn link(seq: u64, parent: NodeRef, name: &str, obj: NodeRef) -> Op {
     Op {
         seq,
