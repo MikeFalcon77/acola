@@ -250,7 +250,7 @@ impl Report {
     }
 }
 
-fn random(n: usize, seed: u64) -> Vec<u8> {
+pub(crate) fn random(n: usize, seed: u64) -> Vec<u8> {
     let mut x = seed | 1;
     let mut v = Vec::with_capacity(n + 8);
     while v.len() < n {
