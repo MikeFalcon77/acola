@@ -50,6 +50,41 @@ More in [docs/usage.md](docs/usage.md#output-directories).
 
 - **Design** ([DESIGN.md](docs/DESIGN.md)): how acola works as built: the agent's FUSE file system,
   the native protocol, and how results are copied back.
+- **acola.fuse**, the file system on the build host ([native-protocol's design](openspec/changes/native-protocol/design.md);
+  D-numbers are its decisions): on a LAN acola costs little more than a local disk.
+  - ✅ **Few round trips** (D1, D10): whole directory listings and small files move in one reply,
+    so open plus read of a small file costs at most one round trip, and the remote answers
+    lookups of missing names itself.
+  - ✅ **Parallel requests** (D9): a parallel build's requests are in flight together.
+  - ✅ **Results in the background** (D13): writes complete on the host's disk, are sent back
+    while the build runs, and are applied atomically at the end.
+  - ⏳ **Requests stay in the kernel** (D10, D28): long kernel cache timeouts for entries,
+    attributes and negative lookups (done), invalidated on local change (M2), so a known file's
+    system calls never reach acola.
+  - 🗓️ **Metadata cache** (D11, M2): listings and attributes kept on the host per tree, encrypted
+    with a key only your machine holds, and validated from the local change journal in the first
+    flight (FSEvents, USN journal, or a bulk check).
+  - 🗓️ **Kept outputs** (D25, M2): an incremental build reads last build's outputs from the host,
+    not back over the link.
+  - 🗓️ **Scale-out and kernel paths** (M6): more lanes and threads where measurements show a
+    gain; overlayfs, `LD_PRELOAD` and QUIC are measured before they are ruled out.
+- **Performance**, the link to the build host ([native-protocol's design](openspec/changes/native-protocol/design.md)):
+  a build over a WAN link waits on the network as little as possible.
+  - ✅ **Priority classes** (D7): demand traffic always preempts pushes and uploads, in both
+    directions; within a class the shortest job goes first, round-robin across files.
+  - ✅ **Pacing** (D8): bulk is paced at the bandwidth-delay product from the measured RTT and
+    rate, so it fills the link without queueing ahead of demand.
+  - ✅ **Compression only where it pays** (D6): per frame, zstd on slow links and LZ4 on fast
+    ones, only when it shortens delivery.
+  - ✅ **Cheapest cipher** (D20): ranked per crypto library and CPU class, from measurements.
+  - ⏳ **Link setup** (D4, D16): ssh master reuse (done), optional extra channels for bulk, direct
+    sockets (M5).
+  - 🗓️ **Predictive push** (D12, M3–M4): changed files first, then previous runs' access traces,
+    references in the sources and directory structure, filling bandwidth the build does not use.
+  - 🗓️ **LAN profile** (D18, M5): no thread hand-offs on the reply path, larger transfer units,
+    in-memory listings, when the round trip is under 2 ms.
+  - 🗓️ **Persistent sessions** ([persistent-mode](openspec/changes/persistent-mode/proposal.md)):
+    no per-build ssh setup, agent start or cold cache; file contents stay in RAM between builds.
 - **Specs and plan** ([openspec/](openspec/)): the design decisions, specs and tasks of each
   change, and the order of work across them in the
   [execution plan](openspec/reference/project/execution-plan.md).
@@ -143,43 +178,6 @@ its own mark.
 
 - A native client on Windows 10/11 (x86-64 and arm64), trees on NTFS and ReFS, Windows' own
   OpenSSH; Linux build hosts.
-
-## Optimizations
-
-Planned in [native-protocol's design](openspec/changes/native-protocol/design.md); D-numbers are its
-decisions. The aim: a build over a WAN link waits on the network as little as possible, and on a
-LAN acola costs little more than a local disk.
-
-- **Few round trips** (D1, D10): whole directory listings and small files move in one reply, so
-  open plus read of a small file costs at most one round trip, and the remote answers lookups of
-  missing names itself.
-- **Requests stay in the kernel** (D10, D28): long kernel cache timeouts for entries, attributes
-  and negative lookups, invalidated on local change, so a known file's system calls never reach
-  acola.
-- **Priority classes** (D7): demand traffic always preempts pushes and uploads, in both
-  directions; within a class the shortest job goes first, round-robin across files.
-- **Pacing** (D8): bulk is paced at the bandwidth-delay product from the measured RTT and rate, so
-  it fills the link without queueing ahead of demand.
-- **Compression only where it pays** (D6): per frame, zstd on slow links and LZ4 on fast ones,
-  only when it shortens delivery.
-- **Parallel requests** (D9): a parallel build's requests are in flight together.
-- **Predictive push** (D12): changed files first, then previous runs' access traces, references
-  in the sources and directory structure, filling bandwidth the build does not use.
-- **Metadata cache** (D11): listings and attributes kept on the host per tree, encrypted with a
-  key only your machine holds, and validated from the local change journal in the first flight
-  (FSEvents, USN journal, or a bulk check).
-- **Results in the background** (D13): writes complete on the host's disk, are sent back while
-  the build runs, and are applied atomically at the end.
-- **Kept outputs** (D25): an incremental build reads last build's outputs from the host, not back
-  over the link.
-- **Cheapest cipher** (D20): ranked per crypto library and CPU class, from measurements.
-- **Link setup** (D4, D16): ssh master reuse, optional extra channels for bulk, direct sockets.
-- **LAN profile** (D18): no thread hand-offs on the reply path, larger transfer units, in-memory
-  listings, when the round trip is under 2 ms.
-- **Scale-out and kernel paths** (M6): more lanes and threads where measurements show a gain;
-  overlayfs, `LD_PRELOAD` and QUIC are measured before they are ruled out.
-- **Persistent sessions** ([persistent-mode](openspec/changes/persistent-mode/proposal.md)): no per-build ssh
-  setup, agent start or cold cache; file contents stay in RAM between builds.
 
 ## Platforms
 
