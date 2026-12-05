@@ -280,6 +280,9 @@ enum Object {
 enum Fail {
     Skip,
     Err(io::Error, String),
+    /// A file changed here during the build, kept as it is (ESTALE): its object fails, so
+    /// later operations leave it alone.
+    Kept(String),
 }
 
 type Step = Result<(), Fail>;
@@ -557,13 +560,86 @@ impl Applier {
     }
 
     fn report_fail(&mut self, seq: u64, result: Step) {
-        if let Err(Fail::Err(e, detail)) = result {
-            self.failures.push(Failure {
-                seq,
-                errno: platform::linux_errno(&e),
-                detail,
+        let (errno, detail) = match result {
+            Err(Fail::Err(e, detail)) => (platform::linux_errno(&e), detail),
+            Err(Fail::Kept(detail)) => (platform::linux_errno(&err(libc::ESTALE)), detail),
+            Ok(()) | Err(Fail::Skip) => return,
+        };
+        self.failures.push(Failure { seq, errno, detail });
+    }
+
+    /// Whether `st`, a file about to be replaced, removed or truncated, is not the file the build
+    /// saw: changed here during the build, or put there (D13).
+    fn changed_here(&self, st: &Stat) -> bool {
+        st.kind == Kind::File && !self.tree.unchanged(st)
+    }
+
+    /// The failure for a file changed here, kept as it is; `build` says where the build's file
+    /// stays, if anywhere.
+    fn kept_here(&self, parent: NodeRef, name: &[u8], build: Option<String>) -> Fail {
+        let path = self.tree.display_in(parent, name);
+        Fail::Kept(match build {
+            Some(b) => format!(
+                "{path}: changed here during the build; kept; the build's file stays at {b}"
+            ),
+            None => format!("{path}: changed here during the build; kept"),
+        })
+    }
+
+    /// Puts the build's version of `name` in `dir` beside the file changed here, as
+    /// `<name>.acola-build-<content id>`: the upload, with `mode` and the pending times, or an
+    /// empty file. Returns the failure to report.
+    fn set_aside(
+        &self,
+        p: &Pending,
+        up: Option<&Upload>,
+        mode: Option<u32>,
+        dir: BorrowedFd,
+        parent: NodeRef,
+        name: &[u8],
+    ) -> Fail {
+        let content = p.content.map_or(0, |c| c.id);
+        let put_at = |aside: &[u8]| match up {
+            Some(up) => set_attrs(&up.file, p.truncate, mode, p.atime, p.mtime).and_then(|()| {
+                platform::rename_at(
+                    up.dir.as_fd(),
+                    &up.name,
+                    dir,
+                    aside,
+                    rename_flags::NOREPLACE,
+                )
+            }),
+            None => platform::create_excl_at(dir, aside, 0o600)
+                .and_then(|f| set_attrs(&f, p.truncate, mode, p.atime, p.mtime)),
+        };
+        // Content ids start again each session: a name an earlier run set aside gets a random
+        // part.
+        let mut aside = name.to_vec();
+        aside.extend_from_slice(format!(".acola-build-{content:x}").as_bytes());
+        let mut put = put_at(&aside);
+        while put
+            .as_ref()
+            .is_err_and(|e| e.raw_os_error() == Some(libc::EEXIST))
+        {
+            let mut r = [0u8; 6];
+            put = platform::random_bytes(&mut r).and_then(|()| {
+                aside = name.to_vec();
+                aside.extend_from_slice(
+                    format!(".acola-build-{content:x}-{}", acola_proto::hex(&r)).as_bytes(),
+                );
+                put_at(&aside)
             });
         }
+        let path = self.tree.display_in(parent, name);
+        Fail::Kept(match put {
+            Ok(()) => format!(
+                "{path}: changed here during the build; kept; the build's version is in {}",
+                self.tree.display_in(parent, &aside)
+            ),
+            Err(e) => format!(
+                "{path}: changed here during the build; kept; the build's version is lost: {e}"
+            ),
+        })
     }
 
     /// A temporary file in directory `parent`.
@@ -635,19 +711,34 @@ impl Applier {
         platform::stat_at(dir, name).at(|| self.tree.display_in(parent, name))
     }
 
-    /// Records `name` in `parent` (open as `dir`) in the node table.
+    /// Records `name` in `parent` (open as `dir`) in the node table: an object the applier made.
     fn learn_at(&self, parent: NodeRef, dir: BorrowedFd, name: &[u8]) -> Result<NodeRef, Fail> {
-        let stat = self.stat_in(dir, parent, name)?;
+        let e = self.entry_at(parent, dir, name)?;
         self.tree
-            .learn(
-                parent,
-                &RawEntry {
-                    name: name.to_vec(),
-                    stat,
-                    mount_point: false,
-                },
-            )
+            .learn(parent, &e)
             .at(|| self.tree.display_in(parent, name))
+    }
+
+    /// Records `name` in `parent` (open as `dir`), a name the applier gave an object by a rename
+    /// or a link: a change made here to the object before is still seen.
+    fn learn_name_at(
+        &self,
+        parent: NodeRef,
+        dir: BorrowedFd,
+        name: &[u8],
+    ) -> Result<NodeRef, Fail> {
+        let e = self.entry_at(parent, dir, name)?;
+        self.tree
+            .learn_name(parent, &e)
+            .at(|| self.tree.display_in(parent, name))
+    }
+
+    fn entry_at(&self, parent: NodeRef, dir: BorrowedFd, name: &[u8]) -> Result<RawEntry, Fail> {
+        Ok(RawEntry {
+            name: name.to_vec(),
+            stat: self.stat_in(dir, parent, name)?,
+            mount_point: false,
+        })
     }
 
     fn apply(&mut self, Op { seq, kind }: Op) -> Step {
@@ -845,7 +936,7 @@ impl Applier {
         let dir = self.dir(parent)?;
         platform::link_at(l.dir.as_fd(), &l.name, dir.as_fd(), &key.1)
             .map_err(|e| self.exists_error(e, parent, dir.as_fd(), &key.1))?;
-        self.learn_at(parent, dir.as_fd(), &key.1).map(drop)
+        self.learn_name_at(parent, dir.as_fd(), &key.1).map(drop)
     }
 
     /// Removes one name from a pending file; without names it is gone, content and all. Returns
@@ -883,6 +974,9 @@ impl Applier {
         }
         let dir = self.dir(parent)?;
         let stat = self.stat_in(dir.as_fd(), parent, name)?;
+        if !is_dir && self.changed_here(&stat) {
+            return Err(self.kept_here(parent, name, None));
+        }
         platform::unlink_at(dir.as_fd(), name, is_dir).at(|| self.tree.display_in(parent, name))?;
         self.unlearn(stat.ino, parent, name);
         self.unlinked(&stat);
@@ -957,14 +1051,24 @@ impl Applier {
                 self.tree.display_in(new_parent, &other),
             ));
         }
+        // A pending source is checked against the target when it is put in place.
+        if !exchange
+            && source_ino.is_some()
+            && let Some(t) = &target
+            && Some(t.ino) != source_ino
+            && self.changed_here(t)
+        {
+            let from = self.tree.display_in(parent, name);
+            return Err(self.kept_here(new_parent, new_name, Some(from)));
+        }
         if let Some(ino) = source_ino {
             platform::rename_at(from_dir.as_fd(), name, to_dir.as_fd(), new_name, flags)
                 .at(to_path)?;
             self.unlearn(ino, parent, name);
-            let _ = self.learn_at(new_parent, to_dir.as_fd(), new_name);
+            let _ = self.learn_name_at(new_parent, to_dir.as_fd(), new_name);
             if exchange && let Some(t) = &target {
                 self.unlearn(t.ino, new_parent, new_name);
-                let _ = self.learn_at(parent, from_dir.as_fd(), name);
+                let _ = self.learn_name_at(parent, from_dir.as_fd(), name);
             }
         }
         // The target's name goes: now, or when the pending source is put in place.
@@ -1049,6 +1153,12 @@ impl Applier {
         let l = self.locate(obj)?;
         let tree = self.tree.clone();
         let path = || tree.display(obj);
+        // A size or a time would land on the user's content; a mode alone does not.
+        let touches = size.is_some() || atime.is_some() || mtime.is_some();
+        if touches && self.changed_here(&l.stat) {
+            self.objects.insert(object, Object::Failed);
+            return Err(self.kept_here(l.parent, &l.name, None));
+        }
         if let Some(size) = size {
             platform::open_write_at(l.dir.as_fd(), &l.name)
                 .and_then(|f| f.set_len(size))
@@ -1073,10 +1183,13 @@ impl Applier {
         }
         if atime.is_some() || mtime.is_some() {
             platform::set_times_at(l.dir.as_fd(), &l.name, atime, mtime).at(path)?;
+        }
+        if size.is_some() || atime.is_some() || mtime.is_some() {
             // macOS moves the birth time back to an earlier mtime: the same object still (D3).
             let st = self.stat_in(l.dir.as_fd(), l.parent, &l.name)?;
             if st.ino == obj.0 {
                 self.tree.set_birth(obj, st.birth);
+                self.tree.saw(obj, &st);
             }
         }
         Ok(())
@@ -1256,7 +1369,12 @@ impl Applier {
                 self.objects.insert(obj, Object::Local(node));
             }
             Err(f) => {
-                self.mark_failed(obj);
+                if let Fail::Kept(_) = f {
+                    // Also a file on disk: a later SETATTR must not touch the file kept here.
+                    self.objects.insert(obj, Object::Failed);
+                } else {
+                    self.mark_failed(obj);
+                }
                 self.report_fail(c.seq, Err(f));
             }
         }
@@ -1295,6 +1413,13 @@ impl Applier {
         let node = node.at(|| self.tree.display_in(parent, &name))?;
         for n @ (lp, ln) in &p.names[1..] {
             let linked = self.dir(*lp).and_then(|ldir| {
+                if p.replaced.contains(n)
+                    && let Ok(st) = platform::stat_at(ldir.as_fd(), ln)
+                    && self.changed_here(&st)
+                {
+                    let first = self.tree.display_in(parent, &name);
+                    return Err(self.kept_here(*lp, ln, Some(first)));
+                }
                 if p.replaced.contains(n) {
                     link_over(dir.as_fd(), &name, ldir.as_fd(), ln, c.id)
                         .at(|| self.tree.display_in(*lp, ln))?;
@@ -1302,7 +1427,7 @@ impl Applier {
                     platform::link_at(dir.as_fd(), &name, ldir.as_fd(), ln)
                         .map_err(|e| self.exists_error(e, *lp, ldir.as_fd(), ln))?;
                 }
-                self.learn_at(*lp, ldir.as_fd(), ln)
+                self.learn_name_at(*lp, ldir.as_fd(), ln)
             });
             self.report_fail(c.seq, linked.map(drop));
         }
@@ -1317,6 +1442,7 @@ impl Applier {
         let stat = written?;
         // macOS moves the birth time back to an earlier mtime: the same object still (D3).
         self.tree.set_birth(inode, stat.birth);
+        self.tree.saw(inode, &stat);
         self.outputs.push(AppliedOutput {
             content: c.id,
             node: inode,
@@ -1340,9 +1466,14 @@ impl Applier {
             r => r,
         }
         .at(path)?;
-        let mut truncated = false;
+        let (mut truncated, mut changed) = (false, false);
         let written = (|| {
-            if platform::fstat(f.as_fd())?.ino != inode.0 {
+            let st = platform::fstat(f.as_fd())?;
+            if st.ino != inode.0 {
+                return Err(err(libc::ESTALE));
+            }
+            if self.changed_here(&st) {
+                changed = true;
                 return Err(err(libc::ESTALE));
             }
             // Root's writes keep set-id bits: they go before the build's content comes in.
@@ -1367,9 +1498,15 @@ impl Applier {
         // too, unless kept: its content is the build's now. A failure before the content changed
         // puts the file's own mode back.
         let mode = self.allowed(p.mode.unwrap_or(l.stat.mode), Kind::File);
-        written.at(path).inspect_err(|_| {
+        written.at(path).map_err(|e| {
             let back = if truncated { mode } else { l.stat.mode };
             drop(f.set_permissions(Permissions::from_mode(back)));
+            if changed {
+                let dir = l.dir.as_fd();
+                self.set_aside(p, up, Some(mode), dir, l.parent, &l.name)
+            } else {
+                e
+            }
         })?;
         set_attrs(&f, p.truncate, Some(mode), p.atime, p.mtime).at(path)?;
         platform::fstat(f.as_fd()).at(path)
@@ -1389,11 +1526,14 @@ impl Applier {
         let mode = p.mode.map(|m| self.allowed(m, Kind::File));
         set_attrs(f, p.truncate, mode, p.atime, p.mtime).at(path)?;
         let dir = self.dir(parent)?;
-        let flags = if p.replaced.contains(&(parent, name.into())) {
-            0
-        } else {
-            rename_flags::NOREPLACE
-        };
+        let replaces = p.replaced.contains(&(parent, name.into()));
+        if replaces
+            && let Ok(st) = platform::stat_at(dir.as_fd(), name)
+            && self.changed_here(&st)
+        {
+            return Err(self.set_aside(p, Some(up), mode, dir.as_fd(), parent, name));
+        }
+        let flags = if replaces { 0 } else { rename_flags::NOREPLACE };
         platform::rename_at(up.dir.as_fd(), &up.name, dir.as_fd(), name, flags)
             .map_err(|e| self.exists_error(e, parent, dir.as_fd(), name))?;
         let stat = platform::fstat(f.as_fd()).at(path)?;

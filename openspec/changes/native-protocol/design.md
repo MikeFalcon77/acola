@@ -854,6 +854,40 @@ Scheduling:
     `RLIMIT_NOFILE` of 1024, every create failed with EMFILE: `git checkout .` of Jellyfin could
     not recreate 1,639 files, and git, Maven and JUnit 5 builds failed. Test: 320 files written
     and read back through the file system keep at most 8 open (`acola-remote` tests).
+- A file changed here during the build is kept, with no change to the protocol: the client records
+  each regular file's (mtime, size) when it first shows it to the agent (DIR, ENTRY, ATTR, DATA),
+  and whenever the applier writes its content or changes a file that had not changed. A later
+  showing only refreshes the ctime of a record with the same mtime and size: a file edited here
+  keeps its first record even when the agent looks at it again, and a stat taken before the
+  applier's change and stored after it changes nothing. So the build's content for a file edited
+  here is refused (exit 70) even when the build read the edited version; that errs on the side of
+  the user's file. A name the applier gives an object by a RENAME or LINK keeps the object's
+  record, and so does a new birth time under a known file id (a reused id, or a birth moved back by
+  an earlier mtime on macOS): only the applier's own object replaces a record. Before the applier
+  destroys content or touches it (placing a file over a name, a rewrite in place, an UNLINK, a
+  RENAME over a name, a SETATTR with a size or times), the file at the name must be the same object
+  (file id and birth time, D3) with the recorded mtime and size; ctime is not compared, as the
+  applier's own renames and links change it. A file the agent was never shown counts as changed:
+  the build reaches a file only through a listing or a lookup, while an editor that saves to a new
+  file and renames it leaves one. This relies on the agent listing every directory it serves in the
+  session; the M2 metadata cache (`GetDir.cached`) must revisit it. A changed file stays; the
+  operation fails with ESTALE (exit 70). A refused truncation or time change also fails the object,
+  so the build's later SETATTR does not put its mtime on the user's file; a refused UNLINK does
+  not, as it carries no object id. Content of a CLOSE_WRITE that meets the changed file goes beside
+  it as `<name>.acola-build-<content id>`, a visible name (with a random part if an earlier run
+  left that name); after a refused truncation or time change the object has failed and its later
+  content is skipped, with nothing set aside; after a refused UNLINK it is set aside as well. A
+  refused RENAME leaves the build's file at its old name, and the detail says so. The check and the
+  change are separate calls: an edit between the two is not seen.
+  - [v] Fixed 2026-12-06: the applier replaced, truncated or removed a file whatever happened to
+    it locally during the build, so an edit saved while the build ran was lost when the build
+    wrote the same file. Test: a file edited in place and one saved by rename while their
+    content was on the way, a rename over and an unlink and a truncation of edited files, an
+    in-place rewrite of an edited hard-linked file, `touch f` then a rewrite, `mv a b; rm b` and
+    `ln a b; rm a; rm b` of edited files, a listing older than the applier's own change, a
+    set-aside name left by an earlier run, an edited file shown again (GETATTR, a listing) before
+    the build's content arrived, a file edited with an earlier mtime then renamed and removed,
+    and the record's rules from stats alone (`acola-local` tests).
 - An output of 1 MiB or more carries its BLAKE3 in CLOSE_WRITE. The applier keeps the file it
   would replace when size and hash match (setting the mode if it differs) and answers in APPLIED's
   `hashed` list, a field added for this; the remote sends WDATA only after `have = false`. A file

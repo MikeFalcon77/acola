@@ -35,6 +35,56 @@ struct Node {
     birth: Option<i64>,
     /// Set for a mount point: the attributes it shows.
     mount: Option<Stat>,
+    /// A regular file's attributes as last shown to the remote or left by the applier: the file
+    /// the build saw. Others differ when the file was changed here during the build.
+    seen: Option<Seen>,
+}
+
+/// What [`Node::seen`] records of a regular file: the mtime and size compared, and the ctime
+/// that orders the records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Seen {
+    mtime: i64,
+    size: u64,
+    ctime: i64,
+}
+
+fn seen_of(st: &Stat) -> Option<Seen> {
+    (st.kind == Kind::File).then_some(Seen {
+        mtime: st.mtime,
+        size: st.size,
+        ctime: st.ctime,
+    })
+}
+
+/// How a record of an object changes [`Node::seen`].
+#[derive(Clone, Copy)]
+enum Record {
+    /// The applier's own content or change: always recorded.
+    Applied,
+    /// Shown to the remote by a request thread: recorded only where nothing is, or to refresh the
+    /// ctime of a record with the same mtime and size. A file changed here keeps its old record,
+    /// so it counts as changed even when the remote looked at it after the change; a stat taken
+    /// before the applier's change and stored after it changes nothing either.
+    Shown,
+    /// A new name of an object the applier renamed or linked: the record stays as it is, so a
+    /// change made here before is still seen.
+    Moved,
+}
+
+impl Record {
+    fn update(self, seen: &mut Option<Seen>, st: &Stat) {
+        let new = seen_of(st);
+        match (self, *seen, new) {
+            (Record::Applied, _, _) | (Record::Shown, None, _) => *seen = new,
+            (Record::Shown, Some(old), Some(new))
+                if (new.mtime, new.size) == (old.mtime, old.size) && new.ctime >= old.ctime =>
+            {
+                *seen = Some(new);
+            }
+            (Record::Shown | Record::Moved, _, _) => {}
+        }
+    }
 }
 
 #[derive(Default)]
@@ -100,22 +150,40 @@ impl Tree {
         self.root.as_fd()
     }
 
-    /// Records the entries of directory `parent` and returns their NodeRefs, in order. One entry
-    /// whose inode cannot be a local id (bit 62 or 63 set) fails the whole listing with EOVERFLOW.
+    /// Records the entries of directory `parent`, as shown to the remote, and returns their
+    /// NodeRefs, in order. One entry whose inode cannot be a local id (bit 62 or 63 set) fails the
+    /// whole listing with EOVERFLOW.
     pub fn learn_all(&self, parent: NodeRef, entries: &[RawEntry]) -> io::Result<Vec<NodeRef>> {
         let mut nodes = self.nodes.write().unwrap();
         entries
             .iter()
-            .map(|e| self.learn_one(&mut nodes, parent, e))
+            .map(|e| self.learn_one(&mut nodes, parent, e, Record::Shown))
             .collect()
     }
 
-    /// Records one entry of directory `parent` and returns its NodeRef.
-    pub fn learn(&self, parent: NodeRef, e: &RawEntry) -> io::Result<NodeRef> {
-        self.learn_one(&mut self.nodes.write().unwrap(), parent, e)
+    /// Records one entry of directory `parent`, shown to the remote, and returns its NodeRef.
+    pub fn learn_shown(&self, parent: NodeRef, e: &RawEntry) -> io::Result<NodeRef> {
+        self.learn_one(&mut self.nodes.write().unwrap(), parent, e, Record::Shown)
     }
 
-    fn learn_one(&self, nodes: &mut Nodes, parent: NodeRef, e: &RawEntry) -> io::Result<NodeRef> {
+    /// Records one entry of directory `parent` that the applier made or wrote.
+    pub fn learn(&self, parent: NodeRef, e: &RawEntry) -> io::Result<NodeRef> {
+        self.learn_one(&mut self.nodes.write().unwrap(), parent, e, Record::Applied)
+    }
+
+    /// Records a name the applier gave an object by a rename or a link; what the build saw of the
+    /// object stays as it was.
+    pub fn learn_name(&self, parent: NodeRef, e: &RawEntry) -> io::Result<NodeRef> {
+        self.learn_one(&mut self.nodes.write().unwrap(), parent, e, Record::Moved)
+    }
+
+    fn learn_one(
+        &self,
+        nodes: &mut Nodes,
+        parent: NodeRef,
+        e: &RawEntry,
+        record: Record,
+    ) -> io::Result<NodeRef> {
         if e.mount_point {
             let link = Link {
                 parent,
@@ -137,6 +205,7 @@ impl Tree {
                             former: None,
                             birth: None,
                             mount: Some(stat),
+                            seen: None,
                         },
                     );
                 }
@@ -152,7 +221,12 @@ impl Tree {
             former: None,
             birth: e.stat.birth,
             mount: None,
+            seen: None,
         });
+        // A new birth time under the same file id (a reused id, or a birth moved back by an
+        // earlier mtime on macOS) is recorded the same way: only the applier's own object
+        // replaces the record, so a file replaced or changed here counts as changed.
+        record.update(&mut node.seen, &e.stat);
         let first = node.links.first();
         if node.birth == e.stat.birth
             && first.is_some_and(|l| l.parent == parent && *l.name == *e.name)
@@ -186,6 +260,42 @@ impl Tree {
         if let Some(n) = self.nodes.write().unwrap().map.get_mut(&node) {
             n.birth = birth;
         }
+    }
+
+    /// Records the attributes the applier left `node` with, after changing a file the build saw.
+    pub fn saw(&self, node: NodeRef, st: &Stat) {
+        self.record(node, st, Record::Applied);
+    }
+
+    /// Records the attributes `node` was shown to the remote with.
+    pub fn shown(&self, node: NodeRef, st: &Stat) {
+        self.record(node, st, Record::Shown);
+    }
+
+    fn record(&self, node: NodeRef, st: &Stat, record: Record) {
+        if st.ino == node.0
+            && let Some(n) = self.nodes.write().unwrap().map.get_mut(&node)
+        {
+            record.update(&mut n.seen, st);
+        }
+    }
+
+    /// Whether the regular file `st` is as last recorded by a listing, a lookup or
+    /// [`Tree::saw`]: the same object (file id and birth time, D3) with the same mtime and size.
+    /// False for an object never recorded: the build cannot have seen it.
+    pub fn unchanged(&self, st: &Stat) -> bool {
+        let nodes = self.nodes.read().unwrap();
+        nodes.map.get(&NodeRef(st.ino)).is_some_and(|n| {
+            let same_birth = match (n.birth, st.birth) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            };
+            let now = seen_of(st);
+            same_birth
+                && n.seen
+                    .zip(now)
+                    .is_some_and(|(a, b)| (a.mtime, a.size) == (b.mtime, b.size))
+        })
     }
 
     /// Forgets that `name` in `parent` names `node`, after an unlink or a rename.

@@ -1514,6 +1514,389 @@ fn a_link_renamed_over_an_existing_file_and_then_removed() {
     assert_eq!(names(t.path()), ["a"]);
 }
 
+fn set_mtime(seq: u64, obj: NodeRef) -> Op {
+    Op {
+        seq,
+        kind: OpKind::SetAttr {
+            object: obj,
+            mode: None,
+            size: None,
+            atime: None,
+            mtime: Some(MTIME),
+        },
+    }
+}
+
+/// The one failure of `a`: a file changed here, with its detail.
+fn kept_failure(a: &Applier) -> String {
+    let f = a.failures();
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].errno, ESTALE);
+    assert!(
+        f[0].detail.contains("changed here during the build; kept"),
+        "{}",
+        f[0].detail
+    );
+    f[0].detail.clone()
+}
+
+/// Edited here, then `touch f` and a rewrite by the build: the touch is refused, and the rewrite
+/// is skipped, so neither the build's mtime nor its content lands on the edit.
+#[test]
+fn a_touch_of_a_file_changed_here_is_refused() {
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("f"), "old");
+    let (tree, mut a) = applier(&t);
+    let f = node(&tree, tree.root(), "f");
+    write(&p.join("f"), "mine");
+    let before = fs::metadata(p.join("f")).unwrap().modified().unwrap();
+    a.journal(set_mtime(1, f));
+    assert_eq!(kept_failure(&a), "f: changed here during the build; kept");
+    a.journal(close(2, f, 1, 3));
+    a.data(1, 0, b"new");
+    assert_eq!(a.finish().len(), 1, "{:?}", a.failures());
+    assert_eq!(fs::read(p.join("f")).unwrap(), b"mine");
+    assert_eq!(
+        fs::metadata(p.join("f")).unwrap().modified().unwrap(),
+        before
+    );
+    assert_eq!(names(p), ["f"]);
+}
+
+/// Edited here, then `mv a b; rm b` by the build: the rename carries the edit to b, and the
+/// unlink of b is refused.
+#[test]
+fn a_file_changed_here_and_renamed_is_not_removed() {
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("a"), "old");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    node(&tree, root, "a");
+    write(&p.join("a"), "mine");
+    a.journal(rename(1, root, "a", root, "b"));
+    a.journal(unlink(2, root, "b"));
+    assert_eq!(kept_failure(&a), "b: changed here during the build; kept");
+    a.finish();
+    assert_eq!(fs::read(p.join("b")).unwrap(), b"mine");
+    assert_eq!(names(p), ["b"]);
+}
+
+/// Edited here and given an earlier mtime (`touch -t`, `cp -p`), which on macOS moves the birth
+/// time back, then `mv a b; rm b` by the build: the new birth time does not make the edit look
+/// seen, and the unlink of b is refused.
+#[test]
+fn a_file_edited_with_an_old_mtime_and_renamed_is_not_removed() {
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("a"), "old");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    node(&tree, root, "a");
+    let before = platform::stat_at(tree.root_fd(), b"a").unwrap();
+    write(&p.join("a"), "mine");
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    fs::File::options()
+        .write(true)
+        .open(p.join("a"))
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let after = platform::stat_at(tree.root_fd(), b"a").unwrap();
+    if cfg!(target_os = "macos") {
+        assert_ne!(before.birth, after.birth, "the birth time moved back");
+    }
+    a.journal(rename(1, root, "a", root, "b"));
+    a.journal(unlink(2, root, "b"));
+    assert_eq!(kept_failure(&a), "b: changed here during the build; kept");
+    a.finish();
+    assert_eq!(fs::read(p.join("b")).unwrap(), b"mine");
+    assert_eq!(names(p), ["b"]);
+}
+
+/// The build read f, f was edited here, then the remote looked at f again (a GETATTR, a
+/// listing) before the build's content for f arrived: the edit is still a change made here.
+#[test]
+fn a_file_shown_again_after_it_was_changed_here_is_kept() {
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("f"), "old");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let f = node(&tree, root, "f");
+    write(&p.join("f"), "mine");
+    ask(&tree, Request::GetAttr { req: 1, node: f });
+    node(&tree, root, "f");
+    a.journal(close(1, f, 1, 3));
+    a.data(1, 0, b"new");
+    assert_eq!(
+        kept_failure(&a),
+        "f: changed here during the build; kept; the build's version is in f.acola-build-1"
+    );
+    a.finish();
+    assert_eq!(fs::read(p.join("f")).unwrap(), b"mine");
+    assert_eq!(fs::read(p.join("f.acola-build-1")).unwrap(), b"new");
+}
+
+/// What the node table keeps of a file, from stats alone: a record shown to the remote is set
+/// where none is, and only refreshed while mtime and size stay; a new birth time under the same
+/// file id is no exception; only the applier's own object replaces the record.
+#[test]
+fn the_record_keeps_what_the_build_saw() {
+    let t = TempDir::new();
+    let (tree, _a) = applier(&t);
+    let root = tree.root();
+    let st = |mtime: i64, size: u64, ctime: i64, birth: i64| platform::Stat {
+        ino: 0x1234,
+        mount: 1,
+        kind: Kind::File,
+        mode: 0o644,
+        size,
+        mtime,
+        ctime,
+        nlink: 1,
+        birth: Some(birth),
+    };
+    let entry = |st: platform::Stat| platform::RawEntry {
+        name: b"f".to_vec(),
+        stat: st,
+        mount_point: false,
+    };
+    let seen = st(10, 3, 10, 1);
+    tree.learn_shown(root, &entry(seen.clone())).unwrap();
+    assert!(tree.unchanged(&seen));
+    // Same mtime and size, a later ctime (a chmod): still what the build saw.
+    let chmod = st(10, 3, 11, 1);
+    tree.learn_shown(root, &entry(chmod.clone())).unwrap();
+    assert!(tree.unchanged(&chmod));
+    // Edited here, then shown again: the record stays.
+    let edited = st(20, 4, 20, 1);
+    tree.learn_shown(root, &entry(edited.clone())).unwrap();
+    tree.shown(NodeRef(0x1234), &edited);
+    assert!(!tree.unchanged(&edited));
+    // Edited here with an earlier mtime, which moved the birth time back, then renamed by the
+    // applier, then shown: still changed.
+    let back = st(5, 4, 21, 0);
+    tree.learn_name(root, &entry(back.clone())).unwrap();
+    tree.learn_shown(root, &entry(back.clone())).unwrap();
+    assert!(!tree.unchanged(&back));
+    // The applier's own object is recorded whatever was there.
+    let ours = st(30, 5, 30, 0);
+    tree.learn(root, &entry(ours.clone())).unwrap();
+    assert!(tree.unchanged(&ours));
+}
+
+/// Edited here, then `ln a b; rm a; rm b` by the build: both unlinks are refused.
+#[test]
+fn a_file_changed_here_and_linked_is_not_removed() {
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("a"), "old");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let f = node(&tree, root, "a");
+    write(&p.join("a"), "mine");
+    a.journal(link(1, root, "b", f));
+    a.journal(unlink(2, root, "a"));
+    a.journal(unlink(3, root, "b"));
+    let failures = a.finish().to_vec();
+    let seqs: Vec<(u64, u32)> = failures.iter().map(|f| (f.seq, f.errno)).collect();
+    assert_eq!(seqs, [(2, ESTALE), (3, ESTALE)], "{failures:?}");
+    for n in ["a", "b"] {
+        assert_eq!(fs::read(p.join(n)).unwrap(), b"mine", "{n}");
+    }
+}
+
+/// A listing taken before the applier rewrote a file in place, and recorded after it (a request
+/// thread racing the applier), does not make the file look changed here.
+#[test]
+fn a_listing_older_than_the_applier_change_is_not_recorded() {
+    let t = TempDir::new();
+    let p = t.path();
+    fs::create_dir(p.join("d")).unwrap();
+    write(&p.join("a"), "old");
+    fs::hard_link(p.join("a"), p.join("d/b")).unwrap();
+    let (tree, mut a) = applier(&t);
+    let f = node(&tree, tree.root(), "a");
+    let d = node(&tree, tree.root(), "d");
+    let dir = tree.dir_fd(d).unwrap();
+    let mount = platform::fstat(dir.as_fd()).unwrap().mount;
+    let stale = platform::list(dir.as_fd(), mount).unwrap();
+    // Past the coarsest ctime tick, so the rewrite's ctime is later.
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    a.journal(close(1, f, 1, 3));
+    a.data(1, 0, b"one");
+    tree.learn_all(d, &stale).unwrap();
+    a.journal(close(2, f, 2, 3));
+    a.data(2, 0, b"two");
+    assert!(a.finish().is_empty(), "{:?}", a.failures());
+    assert_eq!(fs::read(p.join("d/b")).unwrap(), b"two");
+}
+
+/// A name an earlier run set aside, `f.acola-build-1`, stays; this run's goes beside it.
+#[test]
+fn a_file_set_aside_before_is_not_replaced() {
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("f"), "old");
+    write(&p.join("f.acola-build-1"), "earlier");
+    let (tree, mut a) = applier(&t);
+    let f = node(&tree, tree.root(), "f");
+    a.journal(close(1, f, 1, 3));
+    write(&p.join("f"), "mine");
+    a.data(1, 0, b"new");
+    let detail = kept_failure(&a);
+    a.finish();
+    let all = names(p);
+    assert_eq!(all.len(), 3, "{all:?}");
+    let aside = all
+        .iter()
+        .find(|n| n.starts_with("f.acola-build-1-"))
+        .expect("set aside under another name");
+    assert!(
+        detail.ends_with(&format!("the build's version is in {aside}")),
+        "{detail}"
+    );
+    assert_eq!(fs::read(p.join(aside)).unwrap(), b"new");
+    assert_eq!(fs::read(p.join("f.acola-build-1")).unwrap(), b"earlier");
+    assert_eq!(fs::read(p.join("f")).unwrap(), b"mine");
+}
+
+/// A file the build rewrites, edited here while its content is on the way (f, in place; g,
+/// saved as a new file renamed over it): the user's file stays, the build's version goes
+/// beside it, and a later SETATTR leaves the user's file alone.
+#[test]
+fn a_file_changed_here_during_the_build_is_kept() {
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("f"), "old");
+    write(&p.join("g"), "old");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let (f, g) = (node(&tree, root, "f"), node(&tree, root, "g"));
+    a.journal(close(1, f, 1, 3));
+    a.journal(close(2, g, 2, 3));
+    write(&p.join("f"), "mine");
+    write(&p.join("g.new"), "mine too");
+    fs::rename(p.join("g.new"), p.join("g")).unwrap();
+    let mtime = |n: &str| fs::metadata(p.join(n)).unwrap().modified().unwrap();
+    let (f_time, g_time) = (mtime("f"), mtime("g"));
+    a.data(1, 0, b"new");
+    let detail = kept_failure(&a);
+    assert_eq!(
+        detail,
+        "f: changed here during the build; kept; the build's version is in f.acola-build-1"
+    );
+    a.data(2, 0, b"two");
+    a.journal(set_mtime(3, f));
+    a.journal(set_mtime(4, g));
+    let failures = a.finish().to_vec();
+    assert_eq!(failures.len(), 2, "{failures:?}");
+    assert!(
+        failures[1].detail.starts_with("g: changed here"),
+        "{failures:?}"
+    );
+    assert_eq!(fs::read(p.join("f")).unwrap(), b"mine");
+    assert_eq!(fs::read(p.join("g")).unwrap(), b"mine too");
+    assert_eq!(fs::read(p.join("f.acola-build-1")).unwrap(), b"new");
+    assert_eq!(fs::read(p.join("g.acola-build-2")).unwrap(), b"two");
+    assert_eq!((mtime("f"), mtime("g")), (f_time, g_time));
+    assert_eq!(names(p), ["f", "f.acola-build-1", "g", "g.acola-build-2"]);
+}
+
+/// `mv a t` over a file t edited here: refused, both stay.
+#[test]
+fn a_rename_over_a_file_changed_here_is_refused() {
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("a"), "a");
+    write(&p.join("t"), "old");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    node(&tree, root, "a");
+    write(&p.join("t"), "mine");
+    a.journal(rename(1, root, "a", root, "t"));
+    assert_eq!(
+        kept_failure(&a),
+        "t: changed here during the build; kept; the build's file stays at a"
+    );
+    a.finish();
+    assert_eq!(fs::read(p.join("a")).unwrap(), b"a");
+    assert_eq!(fs::read(p.join("t")).unwrap(), b"mine");
+}
+
+/// `rm f` and `truncate -s 0 g` of files edited here: refused; a later SETATTR of g is skipped.
+#[test]
+fn an_unlink_of_a_file_changed_here_is_refused() {
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("f"), "old");
+    write(&p.join("g"), "old");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let g = node(&tree, root, "g");
+    write(&p.join("f"), "mine");
+    write(&p.join("g"), "mine");
+    a.journal(unlink(1, root, "f"));
+    assert_eq!(kept_failure(&a), "f: changed here during the build; kept");
+    a.journal(Op {
+        seq: 2,
+        kind: OpKind::SetAttr {
+            object: g,
+            mode: None,
+            size: Some(0),
+            atime: None,
+            mtime: None,
+        },
+    });
+    a.journal(set_mtime(3, g));
+    let failures = a.finish().to_vec();
+    assert_eq!(failures.len(), 2, "{failures:?}");
+    assert_eq!(failures[1].detail, "g: changed here during the build; kept");
+    assert_eq!(fs::read(p.join("f")).unwrap(), b"mine");
+    assert_eq!(fs::read(p.join("g")).unwrap(), b"mine");
+    let st = platform::stat_at(platform::open_root(p).unwrap().as_fd(), b"g").unwrap();
+    assert_ne!(st.mtime, MTIME);
+}
+
+/// A rewrite in place of a hard-linked file edited here: refused before anything is written;
+/// the build's version goes beside it.
+#[test]
+fn an_in_place_rewrite_of_a_changed_linked_file_is_refused() {
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("a"), "old");
+    fs::hard_link(p.join("a"), p.join("b")).unwrap();
+    fs::set_permissions(p.join("a"), fs::Permissions::from_mode(0o444)).unwrap();
+    let (tree, mut a) = applier(&t);
+    let f = node(&tree, tree.root(), "a");
+    a.journal(close(1, f, 1, 3));
+    fs::set_permissions(p.join("a"), fs::Permissions::from_mode(0o644)).unwrap();
+    write(&p.join("a"), "mine");
+    fs::set_permissions(p.join("a"), fs::Permissions::from_mode(0o444)).unwrap();
+    a.data(1, 0, b"new");
+    // Named by either of its names.
+    let detail = kept_failure(&a);
+    let n = &detail[..1];
+    assert_eq!(
+        detail,
+        format!(
+            "{n}: changed here during the build; kept; the build's version is in {n}.acola-build-1"
+        )
+    );
+    a.finish();
+    for n in ["a", "b"] {
+        assert_eq!(fs::read(p.join(n)).unwrap(), b"mine", "{n}");
+    }
+    assert_eq!(mode_of(&p.join("a")), 0o444);
+    let aside = format!("{n}.acola-build-1");
+    assert_eq!(fs::read(p.join(&aside)).unwrap(), b"new");
+    let mut want = vec!["a".to_string(), "b".to_string(), aside];
+    want.sort();
+    assert_eq!(names(p), want);
+}
+
 #[test]
 fn a_rewrite_of_a_linked_file_reaches_the_name_written() {
     let t = TempDir::new();
@@ -1851,6 +2234,8 @@ fn namespace_operations_apply_in_order() {
     fs::create_dir(t.path().join("olddir")).unwrap();
     let (tree, mut a) = applier(&t);
     let root = tree.root();
+    // Listed, as the remote does before it can remove it.
+    node(&tree, root, "gone");
     let ops = vec![
         Op {
             seq: 1,

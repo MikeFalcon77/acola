@@ -308,7 +308,7 @@ fn lookup(
         Opened::Dir(fd, st) => match platform::entry_at(fd.as_fd(), name, st.mount)? {
             None => None,
             Some(e) => {
-                let node = tree.learn(dir, &e)?;
+                let node = tree.learn_shown(dir, &e)?;
                 let target = platform::target_of(fd.as_fd(), name, e.stat.kind)?;
                 let stat = if e.mount_point {
                     mount_shown(e.stat)
@@ -339,6 +339,7 @@ fn get_attr(tree: &Tree, out: &dyn Transport, req: u64, node: NodeRef) -> Result
         Resolved::Root(st) | Resolved::MountPoint(st) => (st, Vec::new()),
         Resolved::Object(l) => {
             let target = platform::target_of(l.dir.as_fd(), &l.name, l.stat.kind)?;
+            tree.shown(node, &l.stat);
             (l.stat, target)
         }
     };
@@ -407,6 +408,7 @@ fn read(
             file.read_exact_at(&mut buf, from)?;
             Ok((from, end, limit))
         })?;
+        tree.shown(node, &st);
         let read_at = (st.version(), st.size);
         if whole && let Some(f) = first {
             match whole_next(f, read_at) {
