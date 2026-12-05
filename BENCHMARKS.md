@@ -1,8 +1,9 @@
 # Benchmarks
 
-Measured build times. Every row is a clean, cold build using every CPU of the builder. npm and
-Bun builds start with an empty package cache; the other dependency caches (cargo, Go, Maven,
-Gradle, NuGet) stay warm. The method and the corpus are in
+Measured build times. Every row is a clean build from a fresh checkout using every CPU of the builder.
+Download caches (registries, modules, ~/.m2, npm, NuGet) are warm, except Bun's, which every
+Bun run empties; build caches (Go's build cache, Gradle's compiled caches) start empty. The
+Build cache column says which caches each row had. The method and the corpus are in
 [native-protocol design.md D27](openspec/changes/native-protocol/design.md#d27-benchmark-corpus-and-smoke-suite);
 the project pins are in [native/bench/corpus.toml](native/bench/corpus.toml). "…" is queued, "—" is not
 run. Percentages compare with the Local column, the baseline (for a range, its midpoint). ✅ marks an acola PoC time faster than reverse sshfs over the same link, or a pass where sshfs failed; ❓ marks a slower one. Measurements from 2026-12-04.
@@ -38,29 +39,29 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | WAN sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.5p1 `sftp-server` |
 | acola PoC | @ 7cbc3a2, 2026-12-04 |
 
-| Project | Build | Mac | Local | LAN reverse sshfs | WAN reverse sshfs | LAN acola PoC | WAN acola PoC |
-|---|---|---|---|---|---|---|---|
-| acola PoC (`native/`) | `cargo build --release` | 96.8 s | 33.2 s | 34.1 s (+3%) | … | ✅ 33.3 s (+0%) | 38.0 s (+14%) |
-| curl (v8.23.0) | configure, make | — | 23.4 s | 31.5 s (+35%) | … | … | … |
-| Protocol Buffers (v36.2) | CMake | — | 56.0 s | 78.6 s (+40%) | … | … | … |
-| Nushell (v0.117.0) | Cargo | — | 183.4 s | ❌ failed¹ | … | … | … |
-| Prometheus (v3.16.0) | `go build` | — | 52.0 s | 55.3 s (+6%) | … | … | … |
-| pydantic-core (v2.41.5) | maturin wheel | — | 104.8 s | 115.7 s (+10%) | … | … | … |
-| TypeScript (v6.0.3) | npm, hereby | — | 21.7 s | 25.4 s (+17%) | … | … | … |
-| TypeScript (v6.0.3) | Bun, hereby | — | 15.4 s | … | … | … | … |
-| Mattermost webapp (v12.1.1) | Bun | — | ❌ failed⁴ | … | … | … | … |
-| Mattermost webapp (v12.1.1) | npm | — | 115.3 s | … | … | … | … |
-| **No local scratchdir** |  |  |  |  |  |  |  |
-| git (v2.56.1) | make | — | 12.4 s | 21.9 s (+77%) | … | … | … |
-| Apache Maven (v3.10.2) | Maven, `-T 1C` | — | 23.4 s | ❌ failed² | … | … | … |
-| JUnit 5 (v5.14.5) | Gradle, `--parallel` | — | 59.2 s | ⚠️ 74.4 s (+26%)³ | … | … | … |
-| Jellyfin (v12.4) | .NET SDK 11 | — | 9.1–9.8 s | 39.8 s (+321%) | … | … | … |
-| **Kernel/world** |  |  |  |  |  |  |  |
-| Linux (v7.3.7) | `defconfig` | — | 105.2 s | … | … | … | … |
-| Linux (v7.3.7) | `allmodconfig` | — | 1299.5 s | … | … | … | … |
-| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … | … |
-| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | … | … | … | … | … |
-| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildworld` through `make.py`, objdir `obj-world` | — | … | … | … | … | … |
+| Project | Build | Build cache | Mac | Local | LAN reverse sshfs | WAN reverse sshfs | LAN acola PoC | WAN acola PoC |
+|---|---|---|---|---|---|---|---|---|
+| acola PoC (`native/`) | `cargo build --release` | warm download + clean build | 96.8 s | 33.2 s | 34.1 s (+3%) | … | ✅ 33.3 s (+0%) | 38.0 s (+14%) |
+| curl (v8.23.0) | configure, make | — | — | 23.4 s | 31.5 s (+35%) | … | … | … |
+| Protocol Buffers (v36.2) | CMake | — | — | 56.0 s | 78.6 s (+40%) | … | … | … |
+| Nushell (v0.117.0) | Cargo | warm download + clean build | — | 183.4 s | ❌ failed¹ | … | … | … |
+| Prometheus (v3.16.0) | `go build` | warm download + clean build | — | 52.0 s | 55.3 s (+6%) | … | … | … |
+| pydantic-core (v2.41.5) | maturin wheel | warm download + clean build | — | 104.8 s | 115.7 s (+10%) | … | … | … |
+| TypeScript (v6.0.3) | npm, hereby | warm download + clean build | — | 21.7 s | 25.4 s (+17%) | … | … | … |
+| TypeScript (v6.0.3) | Bun, hereby | cold download + clean build | — | 15.4 s | … | … | … | … |
+| Mattermost webapp (v12.1.1) | Bun | cold download + clean build | — | ❌ failed⁴ | … | … | … | … |
+| Mattermost webapp (v12.1.1) | npm | warm download + clean build | — | 115.3 s | … | … | … | … |
+| **No local scratchdir** |  |  |  |  |  |  |  |  |
+| git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | … | … | … |
+| Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download + clean build | — | 23.4 s | ❌ failed² | … | … | … |
+| JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download + warm build | — | 59.2 s | ⚠️ 74.4 s (+26%)³ | … | … | … |
+| Jellyfin (v12.4) | .NET SDK 11 | warm download + clean build | — | 9.1–9.8 s | 39.8 s (+321%) | … | … | … |
+| **Kernel/world** |  |  |  |  |  |  |  |  |
+| Linux (v7.3.7) | `defconfig` | — | — | 105.2 s | … | … | … | … |
+| Linux (v7.3.7) | `allmodconfig` | — | — | 1299.5 s | … | … | … | … |
+| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `kernel-toolchain` through `make.py`, objdir `obj-GENERIC` | — | — | … | … | … | … | … |
+| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildkernel` GENERIC through `make.py`, objdir `obj-GENERIC` | — | — | … | … | … | … | … |
+| FreeBSD CURRENT (@ b82b4c2, 2026-12-04) | `buildworld` through `make.py`, objdir `obj-world` | — | — | … | … | … | … | … |
 
 `make.py` builds its own bmake in each objdir, so `buildworld` (in `obj-world`) and
 `kernel-toolchain` (in `obj-GENERIC`) each include that bootstrap; `buildkernel` reuses
