@@ -16,7 +16,7 @@ mod old {
             }
         }
         messages Msg("test") {
-            0x01 THING Thing(Thing<'a>) [C0];
+            0x01 THING Thing(Thing<'a>) [C0] required;
         }
     }
 }
@@ -33,7 +33,7 @@ mod middle {
             }
         }
         messages Msg("test") {
-            0x01 THING Thing(Thing<'a>) [C0];
+            0x01 THING Thing(Thing<'a>) [C0] required;
         }
     }
 }
@@ -54,8 +54,8 @@ mod new {
             }
         }
         messages Msg("test") {
-            0x01 THING Thing(Thing<'a>) [C0];
-            0x02 OTHER Other(Other) [C0];
+            0x01 THING Thing(Thing<'a>) [C0] required;
+            0x02 OTHER Other(Other) [C0] optional;
         }
     }
 }
@@ -213,4 +213,28 @@ fn tagged_fields_in_protocol_md() {
     assert!(out.contains("| `name` | bytes |"), "{out}");
     assert!(out.contains("Tagged fields:"), "{out}");
     assert!(out.contains("| 2 | `c` | list of bytes |"), "{out}");
+}
+
+impl<'a> crate::hello::Outgoing<'a> for new::Msg<'a> {
+    const PROTOCOL_1: crate::hello::Codes = crate::hello::Codes::of(&[0x01]);
+}
+
+/// A newer release's optional message: a peer that lacks it is accepted, and its list says so;
+/// a peer that lacks a required one is refused.
+#[test]
+fn optional_and_required_messages() {
+    use crate::HelloHead;
+    use crate::hello::{Codes, check_peer};
+    let head = HelloHead {
+        version: 1,
+        min_version: 1,
+        release: b"0.1.0",
+        capabilities: 0,
+    };
+    let old_peer = check_peer::<new::Msg>(&head, None).unwrap();
+    assert!(old_peer.has(0x01) && !old_peer.has(0x02));
+    let new_peer = check_peer::<new::Msg>(&head, Some(Codes::of(&[0x01, 0x02]).0)).unwrap();
+    assert!(new_peer.has(0x02));
+    let e = check_peer::<new::Msg>(&head, Some(Codes::of(&[0x02]).0)).unwrap_err();
+    assert!(e.to_string().contains("required messages THING"), "{e}");
 }

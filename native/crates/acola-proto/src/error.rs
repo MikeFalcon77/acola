@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::hello::VersionMismatch;
+use crate::hello::{MissingMessages, VersionMismatch};
 
 /// Why a frame or message was refused. Malformed input always ends here, never in a panic.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +31,8 @@ pub enum Error {
     TaggedLength(u64),
     /// The peers' protocol versions do not overlap.
     IncompatibleVersion(Box<VersionMismatch>),
+    /// The peer does not decode every required message.
+    MissingMessages(Box<MissingMessages>),
 }
 
 impl fmt::Display for Error {
@@ -56,6 +58,7 @@ impl fmt::Display for Error {
             Error::TagOrder { tag, after } => write!(f, "tagged field {tag} after {after}"),
             Error::TaggedLength(tag) => write!(f, "tagged field {tag} has bytes left over"),
             Error::IncompatibleVersion(m) => m.fmt(f),
+            Error::MissingMessages(m) => m.fmt(f),
         }
     }
 }

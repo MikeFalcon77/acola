@@ -256,13 +256,20 @@ background and in predicted order (D12).
     below). Both HELLOs carry `decodes`, a 256-bit set of the message codes their sender decodes
     (tag 2); a peer that sends none, like builds from before it, decodes protocol 1's frozen set.
     A side sends a message only if the peer decodes its code, and otherwise the older message,
-    which retires once no release in the window needs it. Every code today is in protocol 1's
-    set, so the senders check the peer's set from the first message outside it on (task 2.6).
+    which retires once no release in the window needs it.
     A decoder skips tags it does not know and reads a missing one as the old default. Tags remove
     the position ambiguity of trailing fields: with fields added under two capabilities, a peer
     that agreed only the later one could not tell where it starts. HELLO's tagged fields go out
     before anything is agreed, so they must be safe to ignore; on other messages a field that is
     unsafe to ignore is sent only under a capability.
+  - Message negotiation (task 2.6): each row of the message table says `required` (every peer
+    must decode it) or `optional` (a later message, or a `_V2` with its older form as fallback);
+    every message today is required. At HELLO each side checks that the peer's list holds every
+    required message it sends (`hello::settle`); otherwise the session ends naming the missing
+    messages and the peer's release, so nothing degrades silently. There is no send-side guard:
+    with every message required and checked at HELLO it could never fire, so the first optional
+    message brings keeping the peer's list (`check_peer`'s result) and a `supports(code)` lookup
+    at its call site. A message some release in the window lacks is optional (a test checks it).
   - Records inside other records or lists stay frozen: tagged fields run to the end of a body, so
     only message bodies have them, and they cost nothing per DIR entry. New data about list items
     goes in a tagged field of the message, such as a list parallel to theirs, or in a new message.
@@ -282,7 +289,7 @@ background and in predicted order (D12).
     decode; and from the Intel Mac client to the development host, a client and an agent built
     before the change each ran a build with the other side built after it, reading the tree and
     writing an output back).
-  - [?] Two real releases, both ways round, through the smoke suite (task 2.6).
+  - [?] Two real releases, both ways round, through the smoke suite (task 2.7).
 - Alternatives considered:
 
 | Format | For | Against |

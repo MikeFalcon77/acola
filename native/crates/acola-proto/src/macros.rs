@@ -3,6 +3,9 @@
 //! classes, `Arbitrary` for property tests and fuzzing, and the registries `protocol.md` is
 //! generated from.
 //!
+//! A message row ends with `required` (every peer must decode it, checked at HELLO) or
+//! `optional` (sent only to a peer that lists it).
+//!
 //! A record lists its fixed fields, then optionally `;` and its tagged fields as
 //! `TAG => name: Type`, each an `Option<Type>` in the struct. Tagged fields are encoded only at
 //! the end of a message body, so only message bodies have them.
@@ -18,6 +21,16 @@ macro_rules! class_of {
         } else {
             $crate::Class::$push
         }
+    };
+}
+
+/// A row's `required` or `optional`: whether every peer must decode the message (D5).
+macro_rules! need {
+    (required) => {
+        true
+    };
+    (optional) => {
+        false
     };
 }
 
@@ -70,7 +83,7 @@ macro_rules! protocol {
                 $(
                     $(#[doc = $md:literal])*
                     $code:literal $wire:ident $var:ident ($body:ident $(<$blt:lifetime>)?)
-                        [$cls:ident $(| $push:ident)?] ;
+                        [$cls:ident $(| $push:ident)?] $need:ident ;
                 )*
             }
         )*
@@ -258,6 +271,7 @@ macro_rules! protocol {
                         body_doc: $body::DOC,
                         fields: $body::doc_fields,
                         classes: &[$crate::Class::$cls $(, $crate::Class::$push)?],
+                        required: need!($need),
                         doc: concat!($($md, "\n"),*),
                     },
                 )*];

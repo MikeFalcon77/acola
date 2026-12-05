@@ -348,7 +348,7 @@ fn frame(out: &Out, s: &Shared, pool: &Mutex<Option<Pool>>, ty: u8, body: &[u8])
     }
     match msg {
         RemoteMsg::Hello(hello) => {
-            acola_proto::negotiate(&HelloHead::ours(OFFER), &hello.head)?;
+            acola_proto::hello::settle::<LocalMsg>(&hello.head, hello.decodes)?;
         }
         RemoteMsg::Io(io) => {
             let w = match io.stream {

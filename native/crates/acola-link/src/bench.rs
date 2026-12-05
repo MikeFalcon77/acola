@@ -373,7 +373,7 @@ fn agent_frame(
 ) -> Result<()> {
     match LocalMsg::decode(ty, body)? {
         LocalMsg::Hello(hello) => {
-            acola_proto::negotiate(&HelloHead::ours(OFFER), &hello.head)?;
+            acola_proto::hello::settle::<RemoteMsg>(&hello.head, hello.decodes)?;
             h.send(Job::message(&RemoteMsg::Hello(RemoteHello {
                 head: HelloHead::ours(OFFER),
                 system: std::env::consts::OS.as_bytes(),
@@ -550,7 +550,7 @@ struct LocalShared {
 fn local_frame(h: &Handle, s: &LocalShared, ty: u8, body: &[u8]) -> Result<()> {
     match RemoteMsg::decode(ty, body)? {
         RemoteMsg::Hello(hello) => {
-            acola_proto::negotiate(&HelloHead::ours(OFFER), &hello.head)?;
+            acola_proto::hello::settle::<LocalMsg>(&hello.head, hello.decodes)?;
             let _ = s.tx.send(LocalEvent::Hello {
                 aes: hello.cpu & cpu::AES != 0,
             });

@@ -58,7 +58,7 @@ specs are read, not documents. So the order lives here, in `openspec/reference/`
 |---|---|---|---|---|---|---|
 | S0 | Prototype | `sshfs/` | — | its 14 smoke checks pass on a 2-CPU build host [v] | — | — |
 | S1 | Groundwork: workspace and Linux build, FUSE checks, Nagle, FSEvents and `notify`, corpus, cipher costs, smoke suite | native-protocol 1.1–1.7 | — | the [?] facts of D3, D4, D10, D11, D14 and D20 checked; the smoke suite passes with `sshfs/acola` (1.7) | corpus chosen and its baseline table recorded (1.5) | approval of the corpus (1.5) |
-| S2 | Wire format | native-protocol 2.1–2.6 | S1's task 1.1; 2.6 a later release | property tests; 10 minutes of fuzzing without a crash; compatibility tests both ways | — | — |
+| S2 | Wire format | native-protocol 2.1–2.7 | S1's task 1.1; 2.7 a later release | property tests; 10 minutes of fuzzing without a crash; compatibility tests both ways | — | — |
 | S3 | Link: scheduler, compression, pacing, ssh launcher | native-protocol 3.1–3.6 | S2 | unit tests and the link simulator; 3.5's `bench-link` over a WAN link (minutes) | — | — |
 | S4 | Local tree server, local platform layer, tree identity | native-protocol 4.1–4.5 | S2 | tests on case-insensitive APFS, on a case-sensitive volume and on a Linux build host; tree identity in tests (its scenarios end to end: 5.7) | — | — |
 | S5 | Remote file system behind the remote platform layer (Linux); command, output and signals (M1) | native-protocol 5.1–5.9 | S3, S4 | the smoke suite with native acola (5.7) | 5.9: faster than `sshfs/` on every corpus project | — |

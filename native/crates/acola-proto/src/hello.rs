@@ -1,4 +1,4 @@
-//! Version and capability negotiation in HELLO (D5, tasks 2.3 and 2.5).
+//! Version, capability and message negotiation in HELLO (D5, tasks 2.3, 2.5 and 2.6).
 //!
 //! Both HELLOs start with a [`HelloHead`], whose layout never changes, and the rest of a HELLO
 //! only gains tagged fields, so every peer's HELLO decodes far enough to negotiate.
@@ -10,7 +10,7 @@ use std::fmt;
 use crate::docs::MessageInfo;
 use crate::error::{Error, Result};
 use crate::message::Message;
-use crate::messages::HelloHead;
+use crate::messages::{HelloHead, LocalMsg, RemoteMsg};
 use crate::wire::{Reader, Wire};
 
 /// Protocol version spoken by this build.
@@ -133,6 +133,78 @@ pub const PROTOCOL_1_REMOTE: Codes = Codes::of(&[
     0x22, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x40,
 ]);
 
+/// How to fix a release this build refuses: the client's, or an agent matching it.
+const UPDATE: &str = "update it (the agent with acola --install HOST)";
+
+/// The messages one side sends, and what a peer that lists none decodes of them.
+pub trait Outgoing<'a>: Message<'a> {
+    const PROTOCOL_1: Codes;
+}
+
+impl<'a> Outgoing<'a> for LocalMsg<'a> {
+    const PROTOCOL_1: Codes = PROTOCOL_1_LOCAL;
+}
+
+impl<'a> Outgoing<'a> for RemoteMsg<'a> {
+    const PROTOCOL_1: Codes = PROTOCOL_1_REMOTE;
+}
+
+/// What the peer of `head` and `decodes` (its HELLO) decodes of the messages `M` this side sends,
+/// once it lists every required one (D5). Codes it lists that this build does not know are kept:
+/// they belong to a newer release.
+pub fn check_peer<'a, M: Outgoing<'a>>(
+    head: &HelloHead<'_>,
+    decodes: Option<[u8; 32]>,
+) -> Result<Codes> {
+    let peer = Codes::peer(decodes, M::PROTOCOL_1);
+    let missing: Vec<&'static str> = M::MESSAGES
+        .iter()
+        .filter(|m| m.required && !peer.has(m.code))
+        .map(|m| m.name)
+        .collect();
+    if missing.is_empty() {
+        Ok(peer)
+    } else {
+        Err(Error::MissingMessages(Box::new(MissingMessages {
+            peer: head.into(),
+            missing,
+        })))
+    }
+}
+
+/// Settles the session from the peer's HELLO, `head` and `decodes`: the version and capabilities
+/// ([`negotiate`]), and that the peer decodes every required message `M` this side sends
+/// ([`check_peer`]).
+pub fn settle<'a, M: Outgoing<'a>>(
+    head: &HelloHead<'_>,
+    decodes: Option<[u8; 32]>,
+) -> Result<Agreed> {
+    let agreed = negotiate(&HelloHead::ours(OFFER), head)?;
+    check_peer::<M>(head, decodes)?;
+    Ok(agreed)
+}
+
+/// The required messages a peer does not decode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingMessages {
+    pub peer: Side,
+    pub missing: Vec<&'static str>,
+}
+
+impl fmt::Display for MissingMessages {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Named by release, not "the peer": the agent's error reaches the user through the client.
+        // Either side may be the one to update: an older peer, or a newer one that retired them.
+        write!(
+            f,
+            "acola {RELEASE} needs required messages {} that acola {} does not decode: update the \
+             older one (the agent with acola --install HOST)",
+            self.missing.join(", "),
+            self.peer.release
+        )
+    }
+}
+
 /// What a session uses once both HELLOs are in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Agreed {
@@ -196,7 +268,7 @@ impl fmt::Display for VersionMismatch {
         write!(
             f,
             "incompatible protocol versions: local {}, remote {}; acola {} is older than acola {} \
-             supports: update it (the agent with acola --install HOST)",
+             supports: {UPDATE}",
             self.local, self.remote, older.release, newer.release
         )
     }
@@ -325,6 +397,72 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("acola --install HOST"), "{text}");
+    }
+
+    /// A peer that lacks a required message is refused at HELLO, naming the messages and
+    /// its release; a newer peer's codes this build does not know are accepted and kept.
+    #[test]
+    fn peer_must_decode_required_messages() {
+        let older = head(PROTOCOL_VERSION, 1, b"0.0.9", 0);
+        let lacks = codes(PROTOCOL_1_LOCAL, &[0x10, 0x18], &[]);
+        let e = check_peer::<LocalMsg>(&older, Some(lacks.0)).unwrap_err();
+        let text = e.to_string();
+        assert!(
+            text.contains(&format!("acola {RELEASE} needs required messages DIR, DATA that acola 0.0.9 does not decode: update the older one (the agent with acola --install HOST)")),
+            "{text}"
+        );
+
+        let newer = codes(PROTOCOL_1_REMOTE, &[], &[0xfe]);
+        let peer =
+            check_peer::<RemoteMsg>(&head(PROTOCOL_VERSION + 1, 1, b"9.0.0", 0), Some(newer.0))
+                .unwrap();
+        assert!(peer.has(0xfe));
+    }
+
+    /// Every peer in the support window decodes the required messages: while protocol 1 is in
+    /// it, a message it lacks must be optional, and a peer that sends no list is accepted.
+    #[test]
+    fn old_peers_decode_every_required_message() {
+        // Raising the minimum needs the frozen sets of each protocol in the window here.
+        assert_eq!(MIN_PEER_VERSION, 1);
+        for (v1, table) in [
+            (PROTOCOL_1_LOCAL, LocalMsg::MESSAGES),
+            (PROTOCOL_1_REMOTE, RemoteMsg::MESSAGES),
+        ] {
+            for m in table.iter().filter(|m| m.required) {
+                assert!(
+                    v1.has(m.code),
+                    "{} is required but not in protocol 1",
+                    m.name
+                );
+            }
+        }
+        let older = head(1, 1, b"0.0.9", 0);
+        assert!(check_peer::<LocalMsg>(&older, None).is_ok());
+        assert!(check_peer::<RemoteMsg>(&older, None).is_ok());
+    }
+
+    /// The version is settled first; then the messages.
+    #[test]
+    fn settle_checks_version_then_messages() {
+        let ok = head(PROTOCOL_VERSION, MIN_PEER_VERSION, b"0.0.9", OFFER);
+        let agreed = settle::<LocalMsg>(&ok, None).unwrap();
+        assert_eq!(agreed.version, PROTOCOL_VERSION);
+        let few = Some(Codes::of(&[0x01]).0);
+        let e = settle::<LocalMsg>(&ok, few).unwrap_err();
+        assert!(matches!(e, Error::MissingMessages(_)), "{e}");
+        let old = head(0, 0, b"0.0.1", 0);
+        let e = settle::<LocalMsg>(&old, few).unwrap_err();
+        assert!(matches!(e, Error::IncompatibleVersion(_)), "{e}");
+    }
+
+    /// `set` without the codes `drop`, plus `add`.
+    fn codes(set: Codes, drop: &[u8], add: &[u8]) -> Codes {
+        let mut list: Vec<u8> = (0..=255)
+            .filter(|&c| set.has(c) && !drop.contains(&c))
+            .collect();
+        list.extend(add);
+        Codes::of(&list)
     }
 
     #[test]

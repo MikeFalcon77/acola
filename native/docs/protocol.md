@@ -62,8 +62,12 @@ format changes only in these ways:
   only to a peer that decodes it; to other peers the newer side keeps sending the old message,
   which retires only once no release in the support window needs it.
 - Both HELLOs list the message codes their sender decodes (`decodes`, tag 2); a peer that sends
-  no list decodes protocol 1's codes. A side sends a message only if its code is in the peer's
-  list.
+  no list decodes protocol 1's codes. Each message is required or optional (the tables'
+  Required column). At HELLO each side checks that the peer's list holds every required message
+  it sends, and ends the session naming the missing ones and the peer's release otherwise. A
+  message some release in the support window lacks is optional (a test checks it). A side
+  never sends a code the peer's list lacks (before the peer's HELLO, protocol 1's): an optional
+  message, or a `_V2`, goes only to a peer that lists it.
 - Records inside other records or lists never change; a message carries new data about them in
   a tagged field, such as a list parallel to theirs.
 - A new frame flag or enum value is sent only under a capability both HELLOs offered, or a
@@ -113,27 +117,27 @@ Strictly ordered within a direction. Within a class: shortest remaining first, t
 
 ## Messages, local → remote
 
-| Code | Message | Class | Body |
-|---|---|---|---|
-| `0x01` | HELLO | C0 | `LocalHello` |
-| `0x02` | ACK | C0 | `Ack` |
-| `0x03` | PING | C0 | `Ping` |
-| `0x04` | PONG | C0 | `Pong` |
-| `0x05` | BYE | C0 | `Bye` |
-| `0x06` | CONNECT | C0 | `Connect` |
-| `0x07` | AUTH | C0 | `LocalAuth` |
-| `0x08` | RUN | C0 | `Run` |
-| `0x09` | SIGNAL | C0 | `Signal` |
-| `0x0a` | CACHE_DELTA | C0 | `CacheDelta` |
-| `0x0b` | INVAL | C0 | `Inval` |
-| `0x0c` | APPLIED | C0 | `Applied` |
-| `0x10` | DIR | C1 or C3 | `Dir` |
-| `0x11` | ENTRY | C1 | `EntryReply` |
-| `0x12` | ATTR | C1 | `AttrReply` |
-| `0x13` | VALID | C1 | `Valid` |
-| `0x14` | ERR | C1 | `ErrReply` |
-| `0x18` | DATA | C2 or C4 | `Data` |
-| `0x20` | PLAN | C3 | `Plan` |
+| Code | Message | Class | Body | Required |
+|---|---|---|---|---|
+| `0x01` | HELLO | C0 | `LocalHello` | yes |
+| `0x02` | ACK | C0 | `Ack` | yes |
+| `0x03` | PING | C0 | `Ping` | yes |
+| `0x04` | PONG | C0 | `Pong` | yes |
+| `0x05` | BYE | C0 | `Bye` | yes |
+| `0x06` | CONNECT | C0 | `Connect` | yes |
+| `0x07` | AUTH | C0 | `LocalAuth` | yes |
+| `0x08` | RUN | C0 | `Run` | yes |
+| `0x09` | SIGNAL | C0 | `Signal` | yes |
+| `0x0a` | CACHE_DELTA | C0 | `CacheDelta` | yes |
+| `0x0b` | INVAL | C0 | `Inval` | yes |
+| `0x0c` | APPLIED | C0 | `Applied` | yes |
+| `0x10` | DIR | C1 or C3 | `Dir` | yes |
+| `0x11` | ENTRY | C1 | `EntryReply` | yes |
+| `0x12` | ATTR | C1 | `AttrReply` | yes |
+| `0x13` | VALID | C1 | `Valid` | yes |
+| `0x14` | ERR | C1 | `ErrReply` | yes |
+| `0x18` | DATA | C2 or C4 | `Data` | yes |
+| `0x20` | PLAN | C3 | `Plan` | yes |
 
 ### 0x01 HELLO
 
@@ -359,35 +363,35 @@ Class C3, body `Plan`.
 
 ## Messages, remote → local
 
-| Code | Message | Class | Body |
-|---|---|---|---|
-| `0x01` | HELLO | U0 | `RemoteHello` |
-| `0x02` | ACK | U0 | `Ack` |
-| `0x03` | PING | U0 | `Ping` |
-| `0x04` | PONG | U0 | `Pong` |
-| `0x05` | BYE | U0 | `Bye` |
-| `0x07` | AUTH | U0 | `RemoteAuth` |
-| `0x08` | EXIT | U0 | `Exit` |
-| `0x10` | IO | U1 | `Io` |
-| `0x11` | GETDIR | U1 | `GetDir` |
-| `0x12` | LOOKUP | U1 | `Lookup` |
-| `0x13` | GETATTR | U1 | `GetAttr` |
-| `0x14` | READ | U1 | `Read` |
-| `0x15` | PROMOTE | U1 | `PlanRefs` |
-| `0x16` | VALIDATE | U1 | `Validate` |
-| `0x20` | TOUCH | U2 | `Touch` |
-| `0x21` | HAVE | U2 | `PlanRefs` |
-| `0x22` | DECLINE | U2 | `PlanRefs` |
-| `0x30` | CREATE | U3 | `NewNode` |
-| `0x31` | MKDIR | U3 | `NewNode` |
-| `0x32` | SYMLINK | U3 | `NewSymlink` |
-| `0x33` | LINK | U3 | `NewLink` |
-| `0x34` | UNLINK | U3 | `Remove` |
-| `0x35` | RMDIR | U3 | `Remove` |
-| `0x36` | RENAME | U3 | `Rename` |
-| `0x37` | SETATTR | U3 | `SetAttr` |
-| `0x38` | CLOSE_WRITE | U3 | `CloseWrite` |
-| `0x40` | WDATA | U4 | `WData` |
+| Code | Message | Class | Body | Required |
+|---|---|---|---|---|
+| `0x01` | HELLO | U0 | `RemoteHello` | yes |
+| `0x02` | ACK | U0 | `Ack` | yes |
+| `0x03` | PING | U0 | `Ping` | yes |
+| `0x04` | PONG | U0 | `Pong` | yes |
+| `0x05` | BYE | U0 | `Bye` | yes |
+| `0x07` | AUTH | U0 | `RemoteAuth` | yes |
+| `0x08` | EXIT | U0 | `Exit` | yes |
+| `0x10` | IO | U1 | `Io` | yes |
+| `0x11` | GETDIR | U1 | `GetDir` | yes |
+| `0x12` | LOOKUP | U1 | `Lookup` | yes |
+| `0x13` | GETATTR | U1 | `GetAttr` | yes |
+| `0x14` | READ | U1 | `Read` | yes |
+| `0x15` | PROMOTE | U1 | `PlanRefs` | yes |
+| `0x16` | VALIDATE | U1 | `Validate` | yes |
+| `0x20` | TOUCH | U2 | `Touch` | yes |
+| `0x21` | HAVE | U2 | `PlanRefs` | yes |
+| `0x22` | DECLINE | U2 | `PlanRefs` | yes |
+| `0x30` | CREATE | U3 | `NewNode` | yes |
+| `0x31` | MKDIR | U3 | `NewNode` | yes |
+| `0x32` | SYMLINK | U3 | `NewSymlink` | yes |
+| `0x33` | LINK | U3 | `NewLink` | yes |
+| `0x34` | UNLINK | U3 | `Remove` | yes |
+| `0x35` | RMDIR | U3 | `Remove` | yes |
+| `0x36` | RENAME | U3 | `Rename` | yes |
+| `0x37` | SETATTR | U3 | `SetAttr` | yes |
+| `0x38` | CLOSE_WRITE | U3 | `CloseWrite` | yes |
+| `0x40` | WDATA | U4 | `WData` | yes |
 
 ### 0x01 HELLO
 

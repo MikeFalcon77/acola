@@ -130,7 +130,11 @@ pub fn run(
     h.close();
     match &result {
         Ok(()) => {
-            let _ = link.join();
+            let joined = link.join();
+            // No session started, e.g. HELLO refused (D5): the lane's error says why.
+            if shared.fs.get().is_none() {
+                return joined;
+            }
         }
         // The client waits for EXIT, so its end of the stream never comes: exiting (the
         // caller reports the error) ends the ssh channel, and with it the client's session.
@@ -148,7 +152,7 @@ fn frame(h: &Handle, s: &Shared, opts: &Options, ty: u8, body: &[u8]) -> Result<
     let msg = LocalMsg::decode(ty, body)?;
     match &msg {
         LocalMsg::Hello(hello) => {
-            acola_proto::negotiate(&HelloHead::ours(OFFER), &hello.head)?;
+            acola_proto::hello::settle::<RemoteMsg>(&hello.head, hello.decodes)?;
             let root = workdir::work_root(&opts.home);
             let work = workdir::open_tree(&root, &hello.tree_id)?;
             let root = root.clone();
@@ -392,4 +396,55 @@ pub fn forget(home: &Path, id: &str) -> io::Result<bool> {
     let bytes = acola_proto::unhex::<16>(id)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a tree id"))?;
     workdir::forget(&workdir::work_root(home), &bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use acola_proto::{Attr, Kind, LocalHello};
+
+    /// The agent reports a client it refuses at HELLO instead of ending quietly.
+    #[test]
+    fn a_refused_client_is_reported() {
+        let (agent_in, client_out) = std::io::pipe().unwrap();
+        let (client_in, agent_out) = std::io::pipe().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let opts = Options {
+            home: home.path().into(),
+            agent: PathBuf::new(),
+            read_only: false,
+        };
+        let agent = thread::spawn(move || run(opts, agent_in, agent_out));
+        let client = Link::start(
+            Config::new(true, codec::Config::default()),
+            client_in,
+            client_out,
+            |_, _, _| Ok(()),
+        )
+        .unwrap();
+        let h = client.handle();
+        h.send(Job::message(&LocalMsg::Hello(LocalHello {
+            head: HelloHead::ours(OFFER),
+            session_token: [0; 32],
+            tree_id: [0; 16],
+            cache_key: [0; 32],
+            root: NodeRef(1),
+            root_attr: Attr {
+                kind: Kind::Dir,
+                mode: 0o755,
+                size: 0,
+                mtime: 0,
+                ctime: 0,
+                nlink: 1,
+                birth: None,
+                target: b"",
+            },
+            journal: None,
+            decodes: Some(acola_proto::hello::Codes::of(&[0x01]).0),
+        })));
+        h.close();
+        let e = agent.join().unwrap().unwrap_err().to_string();
+        assert!(e.contains("needs required messages"), "{e}");
+        let _ = client.join();
+    }
 }

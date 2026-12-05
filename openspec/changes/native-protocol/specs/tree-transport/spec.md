@@ -185,6 +185,11 @@ both versions and the side to update.
 - **THEN** acola exits with an error naming both versions, saying which side is older, and
   suggesting `acola --install` for the agent
 
+#### Scenario: Peer lacking a required message
+- **WHEN** the peer's HELLO does not list a message code that every peer must decode
+- **THEN** acola exits with an error naming the missing messages and the peer's release, and
+  suggesting `acola --install` for the agent
+
 ### Requirement: Compatibility both ways
 acola and the agent SHALL work together both ways, an older client with a newer agent and a
 newer client with an older agent, for every pair of releases within the support window: each
