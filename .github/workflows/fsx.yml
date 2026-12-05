@@ -1,0 +1,80 @@
+name: File-system correctness
+
+# Runs the smoke suite and the file-system suites of tests/fsx/FSX.md (tests/fsx/run.sh) from
+# the runner to itself over ssh, per architecture. The test tools come from the Actions cache
+# that fs-tools.yml fills, or are built here on a miss.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fsx-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  fsx:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    name: fsx (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/fs-tools
+          key: fs-tools-${{ matrix.runner }}-${{ hashFiles('tests/fsx/build-tools.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        name: Build the test tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q build-essential autoconf automake libtool-bin pkg-config \
+            xfslibs-dev uuid-dev libattr1-dev libacl1-dev libaio-dev liburing-dev libgdbm-dev libcap-dev
+          tests/fsx/build-tools.sh ~/fs-tools
+      - name: Build acola
+        run: cargo build --release --locked -p acola
+      - name: The runner as build host
+        run: |
+          # Ubuntu 24.04 blocks unprivileged user namespaces through AppArmor; the build needs them.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update -q
+          sudo apt-get install -y -q fuse3 openssh-server
+          # sshd on localhost, with a key made for this job.
+          install -d -m 700 ~/.ssh
+          ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+          cat ~/.ssh/id_ed25519.pub >>~/.ssh/authorized_keys
+          chmod 600 ~/.ssh/authorized_keys
+          sudo systemctl start ssh
+          ssh-keyscan -t ed25519 localhost >>~/.ssh/known_hosts 2>/dev/null
+          ssh -o BatchMode=yes localhost true
+          # The agent sources this profile: builds over ssh get the runner's PATH (cargo, go).
+          mkdir -p ~/.acola/env
+          printf "PATH='%s'\nexport PATH\n" "$PATH" >~/.acola/env/profile
+          target/release/acola --install localhost
+      - name: Smoke suite
+        run: tests/smoke/smoke.sh target/release/acola localhost
+      - name: File-system suites
+        run: tests/fsx/run.sh target/release/acola localhost ~/fs-tools
+        env:
+          FSX_OUT: ${{ runner.temp }}/fsx
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fsx-logs-${{ matrix.arch }}
+          path: ${{ runner.temp }}/fsx/log
+          if-no-files-found: ignore

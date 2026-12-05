@@ -286,5 +286,5 @@ Severity is a guess at the effect on real builds.
 
 ## Files
 
-Scripts and logs stay outside the repository (the scenario scripts `setup.sh`, `build.sh`,
-`build2.sh`, `manifest.pl` and `drive.sh` can be added on request).
+The scripts are the harness in this directory (`run.sh`, see FSX.md); logs stay outside the
+repository.

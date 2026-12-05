@@ -6,6 +6,12 @@ fixed since are listed under "Fixed", with the commit. The suites were re-run on
 (Mac client sha256 b70fa15d…, agent 3c48bd8c…; the report's "Re-run on main"): every fix holds,
 and nothing new was found. Release v2026.12.0-rc0 is later and contains every fix listed here. Issues from the benchmark builds of the same day are included (no §).
 
+The suites run as a harness: `run.sh ACOLA HOST TOOLS` (pjdfstest against a baseline run in
+the same kind of user namespace, fsx, fsstress and the write-back scenario), with the tools from
+`build-tools.sh`; it fails on a regression, with L1 and L2 expected (`pjdfstest-known.txt`). CI
+runs it with the smoke suite from a runner to itself on x86_64 and aarch64
+(`.github/workflows/fsx.yml`).
+
 Severity is judged by what a build does: regular files, directories, symlinks and hard links.
 Device nodes are out of scope. Within each section the more serious issue comes first.
 
@@ -13,6 +19,7 @@ Device nodes are out of scope. Within each section the more serious issue comes 
 
 | # | Issue | Effect on builds | Minimal repro (build command) | Kind | Where | § |
 |---|---|---|---|---|---|---|
+| M5 | Intermittent: a file that existed before the session and is extended with a hole (`dd if=/dev/zero of=pre/victim bs=1 count=1 seek=3000000 conv=notrunc`, 12 bytes to 3 MB) is not applied: `not applied: pre/victim: content never arrived`, exit 70. Found by the harness on main 284f881, Linux client to itself: 3 of 8 write-back runs, always step 2 | The build fails with exit 70; nothing is lost silently | `run.sh ACOLA HOST TOOLS writeback`, a few times | acola bug, not yet analysed | the client applier waits for content the agent never sends (`acola-local/src/apply.rs` `finish`) | — |
 | L1 | No fallocate in any mode (EOPNOTSUPP) | glibc `posix_fallocate` and Go's linker fall back to writing; direct `fallocate(2)` callers fail; large outputs are slower | `fallocate -l 1M f` | gap, undocumented | no `fallocate` in `acola-remote/src/fuse.rs` | 8 |
 | L2 | mkfifo and Unix-socket bind in the tree return EPERM | Test suites or tools that put a FIFO or socket in the source tree fail; most use /tmp | `mkfifo p` gives `Operation not permitted` | gap, undocumented | `acola-remote/src/fuse.rs` `mknod` | 5 |
 
