@@ -53,7 +53,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | **No local scratchdir** |  |  |  |  |  |  |  |  |
 | git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | … | ❌ failed³ | ❌ failed⁴ |
 | Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download | — | 23.4 s | ❌ failed¹ | … | ❌ failed¹ | ❌ failed⁵ |
-| JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | … | … | … |
+| JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | … | ❌ failed⁶ | … |
 | Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 9.1–9.8 s | 39.8 s (+321%) | … | … | … |
 | **Kernel/world** |  |  |  |  |  |  |  |  |
 | Linux (v7.3.7) | `defconfig` | — | — | 105.2 s | 169.8 s (+61%) | … | … | … |
@@ -85,3 +85,6 @@ builder's disk: `node_modules/` and `built/` for TypeScript.
 5. The warm-up (`mvn -T 1C -DskipTests package`, which fills the download cache) failed in
    `maven-core`: the compiler plugin could not write `target/maven-status/.../createdFiles.lst`
    ("Too many open files"), the same error as 4.
+6. After 65.0 s, Gradle could not create a generated Kotlin accessor under
+   `plugins/common/build/` ("Too many open files"): the error of 4 and 5, here over the LAN from
+   the Linux client.
