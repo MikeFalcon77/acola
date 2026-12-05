@@ -149,7 +149,7 @@ background and in predicted order (D12).
 
 - A local object's NodeRef is its file id from the platform layer (D22): the inode number on
   macOS and Linux. Two names with one id are a hard link.
-- APFS does not reuse inode numbers [v] (`checks/fsevents/macos`, 2026-12-04: 40,000
+- APFS does not reuse inode numbers [v] (`tests/checks/fsevents/macos`, 2026-12-04: 40,000
   files created and deleted, singly and in batches, got 40,000 distinct numbers, and numbering
   continued after a remount). Birth time detects reuse where freed numbers come back (Linux).
 - macOS moves a file's birth time back when its mtime is set earlier than it, so the applier
@@ -208,7 +208,7 @@ background and in predicted order (D12).
   9.9). The local ssh's window, which caps data from the build host, is not measured [?].
 - Small frames and Nagle: ssh and sshd send small frames without Nagle's delay on sessions
   without a tty, so acola runs no `ProxyCommand` of its own and no pty for it [v] (task 1.3,
-  2026-12-04, `checks/ssh-nagle` over `ssh -T` from the Intel Mac client's OpenSSH 10.5p1,
+  2026-12-04, `tests/checks/ssh-nagle` over `ssh -T` from the Intel Mac client's OpenSSH 10.5p1,
   medians of 5–7). A 64-byte frame sent 5 ms after another, while the first is unacknowledged,
   arrives 5–6 ms after it in both directions on the 2-CPU host and on the many-core host; idle round
   trips are 105–121 ms and 111–112 ms. Through a `ProxyCommand` relay without TCP_NODELAY the same
@@ -328,7 +328,7 @@ background and in predicted order (D12).
 - The fast codec compresses each frame on its own. LZ4's linked 64 KiB history is not used: it
   gains 15–30% of ratio at half the compression speed, and on links slow enough for that to pay
   zstd wins anyway.
-- Task 3.2's benchmark [v] (`checks/codecs`, 2026-12-04; C, Rust and JS/TS sources from
+- Task 3.2's benchmark [v] (`tests/checks/codecs`, 2026-12-04; C, Rust and JS/TS sources from
   public packages, 28, 115 and 37 MB, cut into 23 KiB frames, one thread, best of 3) on the
   many-core host:
 
@@ -529,7 +529,7 @@ Remote → local:
   100%, saturated, where 8 event loops on cloned descriptors reach 0.78M/s (N = 16–32).
 - `fuser`'s unmount through `fusermount3` reported EBUSY in 1 of 10 runs on the 2-CPU host although the
   mount was gone: the connection outlived its wait [v]. The agent's cleanup treats that as done.
-- The facts marked [v] in this section are from task 1.2, 2026-12-04: `checks/fuse`, a
+- The facts marked [v] in this section are from task 1.2, 2026-12-04: `tests/checks/fuse`, a
   `fuser` 0.19 file system without libfuse that requests these options, on the 2-CPU host and on
   the many-core host, inside the agent script's namespaces (`unshare --user --map-root-user
   --mount --pid`, where `fuser` mounts with mount(2)) and outside them (where it falls back to
@@ -595,7 +595,7 @@ Remote → local:
     mounted with `nobrowse` is not logged at all [v], and changes made then, or on another
     machine, are missing from the history afterwards with the same UUID. Trees on other volumes
     use VALIDATE.
-- Measured [v] (`checks/fsevents/macos` on an APFS disk image, 2026-12-04): the history of
+- Measured [v] (`tests/checks/fsevents/macos` on an APFS disk image, 2026-12-04): the history of
   the tree's root with `kFSEventStreamCreateFlagFileEvents` from an event id gives that subtree's
   file-level events and then `HistoryDone`, in 0.1 s for a few events and 1.8 s for 100,000. A
   start id far back costs more: 13–14 s from ids 2 and 1000. Purging needs root, so the reset was
@@ -794,7 +794,7 @@ Scheduling:
   cold, a 581 KB static-pie binary with aws-lc-rs that runs on the 2-CPU host and on
   the many-core host). The 2-CPU host's own Rust (1.75) is too old for the workspace (edition 2024). FreeBSD and macOS
   binaries later (task 11.3). One-off checks are standalone Cargo projects under
-  `checks/` (own `[workspace]`), built the same way by `checks/build.sh NAME`.
+  `tests/checks/` (own `[workspace]`), built the same way by `tests/checks/build.sh NAME`.
   `acola --install HOST` picks the binary by the host's `uname -sm` and copies it. An agent of
   another release within the support window needs no install (D5).
 
@@ -1011,7 +1011,7 @@ older Intel Mac client.
   and SIGTERM ignored in the namespace, and a shell cannot trap a signal ignored when it started,
   so a CMD trapping SIGINT was killed after 1 s instead [v].
   A command not found exits 127, one that cannot run 126.
-- If the agent can read `~/.acola/env/profile` (hosts/README.md), the build runs as
+- If the agent can read `~/.acola/env/profile`, the build runs as
   `sh -c 'p() { . "$1"; }; p "$1"; shift; exec "$@"' acola-profile PROFILE CMD...`, as
   `sshfs/acola-agent` sources it, on every platform. The agent checks outside the namespace,
   where its uid is the user's (mapped root inside reads any file of the user's). The profile is
@@ -1056,10 +1056,10 @@ predictor and applier are the same code everywhere:
 - A volume with no FSEvents UUID (mounted `nobrowse`) gets no events, live or history [v]; acola
   runs a tree there without the remote cache, with kernel timeouts of 1 s instead of D10's hour,
   and says so.
-- macOS overflow [v] (`checks/fsevents/macos`, 2026-12-04): a live stream whose callback
+- macOS overflow [v] (`tests/checks/fsevents/macos`, 2026-12-04): a live stream whose callback
   sleeps 2 s while 100,000 files are created gets `MustScanSubDirs,UserDropped` on the root;
   history from before the burst then gives every event, without drop flags.
-- `notify` with inotify [v] (`checks/fsevents/linux-notify`, `notify` 8.2.2; the 2-CPU host,
+- `notify` with inotify [v] (`tests/checks/fsevents/linux-notify`, `notify` 8.2.2; the 2-CPU host,
   ext4; the many-core host, XFS and tmpfs; 2026-12-04): a recursive watch reports file-level
   create, data modify, rename (From, To and Both) and remove in nested directories, plus `Access`
   events, which the watcher ignores. What is made in a new directory before notify has added its

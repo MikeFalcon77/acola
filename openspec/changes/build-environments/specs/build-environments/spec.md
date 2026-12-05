@@ -63,7 +63,7 @@ builds; identical declarations of different clients SHALL share one installation
 - **THEN** the toolchain is installed once, and a build of either client cannot write to it
 
 ### Requirement: Examples that work as written
-`examples/cross/` SHALL hold an example per supported tool and target, each with its
+`docs/examples/cross/` SHALL hold an example per supported tool and target, each with its
 `.acola` and the one command that builds it, and each SHALL build as written.
 
 #### Scenario: Every example

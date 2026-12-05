@@ -7,7 +7,7 @@ Python build backends, Zig, SwiftPM or Mix SHALL build with
 The artifacts the user needs locally SHALL land in the local tree.
 
 #### Scenario: Example projects
-- **WHEN** each example project under `examples/` builds with its usual command through
+- **WHEN** each example project under `docs/examples/` builds with its usual command through
   acola against the build host
 - **THEN** every build succeeds, and its artifacts (a binary, a jar, `dist/`) are in the local
   tree

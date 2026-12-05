@@ -528,7 +528,7 @@ fn store_resolution() {
 #[test]
 fn examples_detected() {
     use Preset::*;
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples");
     let cases: &[(&str, &[Preset])] = &[
         ("cargo", &[Cargo]),
         ("go", &[Go]),

@@ -147,7 +147,7 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 - `acola env add <item>` (`rust`, `go`, `zig`, `node@22`, `target aarch64-linux`, `package
   libssl-dev`) edits `.acola`; `acola env show HOST` prints the resolved environment and
   whether it is installed; `acola env install HOST` installs ahead of a build.
-- `examples/cross/` has one project per tool and target pair (Rust, Go with cgo, C with
+- `docs/examples/cross/` has one project per tool and target pair (Rust, Go with cgo, C with
   CMake, C with Make, the Linux kernel for arm64, a FreeBSD kernel), each with its `.acola`
   and the one command that builds it.
 

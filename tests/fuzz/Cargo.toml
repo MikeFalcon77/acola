@@ -10,7 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 arbitrary = "1.4"
-acola-proto = { path = "../crates/acola-proto", features = ["arbitrary"] }
+acola-proto = { path = "../../crates/acola-proto", features = ["arbitrary"] }
 
 # Not part of the native workspace: cargo-fuzz builds it with its own flags.
 [workspace]

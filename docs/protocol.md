@@ -42,7 +42,7 @@ len varint | type u8 | flags u8 | body
 - NodeRef is a varint: the local file id, or a remote id with the top bit set (D3).
 - Times are nanoseconds since the Unix epoch. Errno values are Linux's numbers.
 
-Malformed input gives an error, never a panic; the decoder is fuzzed (`fuzz/`).
+Malformed input gives an error, never a panic; the decoder is fuzzed (`tests/fuzz/`).
 
 ## Compatibility
 

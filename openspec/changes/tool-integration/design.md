@@ -247,7 +247,7 @@ text. The setting `output_store` per host or tree picks the store:
 
 ### T8. Examples
 
-- `examples/<tool>/` holds a small project per preset and per cross target, each with the
+- `docs/examples/<tool>/` holds a small project per preset and per cross target, each with the
   one command that builds it. They are the integration tests: CI runs every example against a
   Linux build host.
 
@@ -284,7 +284,7 @@ text. The setting `output_store` per host or tree picks the store:
   downloads them.
 - Language servers stay local: an editor needs answers within milliseconds.
 - The tools come from the host or a build environment (build-environments E4).
-- Examples: `examples/checks/` runs golangci-lint and govulncheck on a Go project, clippy
+- Examples: `docs/examples/checks/` runs golangci-lint and govulncheck on a Go project, clippy
   and cargo-audit on a Rust project, tsc and ESLint on a TypeScript project, mypy and Ruff on a
   Python project, clang-tidy on a CMake project, and Trivy and Semgrep on a whole tree, each with
   the one command that runs it.
