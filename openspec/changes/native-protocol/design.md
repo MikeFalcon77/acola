@@ -1064,6 +1064,23 @@ older Intel Mac client.
   build still running 1 s later is killed with all its processes (D23), so remote-build's 2-second limit
   holds. Over ssh the build used to learn of Ctrl-C only from the connection dropping; now it can
   clean up first.
+- If the FUSE session ends while the build runs, with an error or a panic in the file system,
+  the agent closes its FUSE descriptor, so the kernel aborts the connection and the build's file
+  system calls fail with ENOTCONN, and kills a build still running 1 s later. It prints the
+  reason, and that it kills the build, on stderr, which ssh passes to the user, counts each in
+  EXIT's `errors` ("agent errors"), and sends EXIT with the build's status as usual. A session
+  that ends cleanly while the build runs, as after an abort through fusectl, is reported only
+  by the kill.
+  - [v] Fixed 2026-12-06: the agent kept its FUSE descriptor until the build exited, so after the
+    session's end the kernel's requests waited for a reader that was gone: the build hung, the
+    client waited for an EXIT that never came, and nothing said why. Test: the session's end
+    gives its error or its panic's message, and an agent error counts in the statistics
+    (`acola-remote` tests). [v] (an aarch64 Linux build host, the client on it over ssh to
+    localhost, 2026-12-06): a build reading a file every 0.2 s, its connection aborted by
+    writing 1 to `/sys/fs/fuse/connections/N/abort`, got ENOTCONN, was killed, and acola exited
+    137 1.04 s after the abort with the agent's line on stderr. The abort that closing the last
+    descriptor causes after a session's error or panic is not checked on a host: nothing makes
+    the session fail on demand.
 - Rejected: the build's output on ssh's stderr, as in the prototype. A socket has no such channel,
   ssh gives no order between it and EXIT, and stdout and stderr would stay merged.
 - M1 (task 5.5): IO frames of both streams share one scheduler key, so they leave in the order

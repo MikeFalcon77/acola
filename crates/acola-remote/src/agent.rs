@@ -302,10 +302,28 @@ fn session(h: &Handle, s: &Arc<Shared>, opts: &Options) -> Result<()> {
     let out = pump(h, build.child.stdout.take().unwrap(), Stream::Stdout)?;
     let err = pump(h, build.child.stderr.take().unwrap(), Stream::Stderr)?;
 
-    // Wait for the build; a signal kills it after KILL_AFTER, a lost link at once.
+    // Wait for the build; a signal kills it after KILL_AFTER, a lost link at once, and so does
+    // the end of the FUSE session.
+    let (mut fuse, mut fuse_fd) = (Some(fuse), Some(build.fuse));
+    let mut fuse_ended: Option<Instant> = None;
     let status = loop {
         if let Some(st) = build.child.try_wait()? {
             break Some(st);
+        }
+        if let Some(f) = fuse.take_if(|f| f.is_finished()) {
+            report(&fs, fuse_end(f.join()));
+            // Nobody reads the kernel's requests now. With its last descriptor closed the
+            // kernel aborts the connection, and the build's calls fail with ENOTCONN instead
+            // of waiting forever.
+            drop(fuse_fd.take());
+            fuse_ended = Some(Instant::now());
+        }
+        if fuse_ended.is_some_and(|t| t.elapsed() >= platform::KILL_AFTER) {
+            // Said even when the session ended cleanly, as after an abort through fusectl.
+            let why = "the FUSE session ended during the build; killing it";
+            report(&fs, Some(why.into()));
+            platform::kill_build(&mut build.child);
+            break Some(build.child.wait()?);
         }
         let signalled = s.signal.lock().unwrap().1.is_some();
         if h.stopped() {
@@ -327,8 +345,10 @@ fn session(h: &Handle, s: &Arc<Shared>, opts: &Options) -> Result<()> {
     };
     let _ = out.join();
     let _ = err.join();
-    drop(build.fuse);
-    let _ = fuse.join();
+    drop(fuse_fd);
+    if let Some(f) = fuse {
+        report(&fs, fuse_end(f.join()));
+    }
     let Some(status) = status else {
         stop.store(true, Ordering::SeqCst);
         let _ = uploader.join();
@@ -375,6 +395,32 @@ fn session(h: &Handle, s: &Arc<Shared>, opts: &Options) -> Result<()> {
     Ok(())
 }
 
+/// Why the FUSE session ended, if not cleanly: its error, or its panic's message.
+fn fuse_end(r: thread::Result<io::Result<()>>) -> Option<String> {
+    match r {
+        Ok(Ok(())) => None,
+        Ok(Err(e)) => Some(format!("FUSE session: {e}")),
+        Err(panic) => {
+            let msg = panic
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| panic.downcast_ref::<String>().map(String::as_str));
+            Some(match msg {
+                Some(m) => format!("FUSE session panicked: {m}"),
+                None => "FUSE session panicked".into(),
+            })
+        }
+    }
+}
+
+/// Reports an agent error on stderr, which ssh passes to the user, and in EXIT's statistics.
+fn report(fs: &Fs, error: Option<String>) {
+    if let Some(e) = error {
+        eprintln!("acola-agent: {e}");
+        fs.note_error();
+    }
+}
+
 /// Reads one of the build's output pipes into IO frames, while the queue has room.
 fn pump(
     h: &Handle,
@@ -418,6 +464,25 @@ pub fn forget(home: &Path, id: &str) -> io::Result<bool> {
 mod tests {
     use super::*;
     use acola_proto::{Attr, Kind, LocalHello, Secret};
+
+    #[test]
+    fn the_fuse_session_end_says_why() {
+        assert_eq!(fuse_end(Ok(Ok(()))), None);
+        assert_eq!(
+            fuse_end(Ok(Err(io::Error::other("read failed")))),
+            Some("FUSE session: read failed".into())
+        );
+        let panicked = thread::spawn(|| -> io::Result<()> { panic!("a bug {}", 1) }).join();
+        assert_eq!(
+            fuse_end(panicked),
+            Some("FUSE session panicked: a bug 1".into())
+        );
+        let panicked = thread::spawn(|| -> io::Result<()> { panic!("a bug") }).join();
+        assert_eq!(
+            fuse_end(panicked),
+            Some("FUSE session panicked: a bug".into())
+        );
+    }
 
     /// The agent reports a client it refuses at HELLO instead of ending quietly.
     #[test]

@@ -607,6 +607,11 @@ impl Fs {
     pub fn stats(&self) -> Counters {
         self.lock().stats.clone()
     }
+
+    /// Counts an error of the agent's own, shown as "agent errors" (D15).
+    pub fn note_error(&self) {
+        self.lock().stats.errors += 1;
+    }
 }
 
 /// SETATTR's changes.

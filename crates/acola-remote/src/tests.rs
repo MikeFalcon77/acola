@@ -690,6 +690,13 @@ fn a_copy_with_pieces_of_two_versions_fails_and_is_asked_again() {
 }
 
 #[test]
+fn an_agent_error_is_counted() {
+    let t = setup();
+    t.fs.note_error();
+    assert!(t.fs.stats().list().contains(&("errors", 1)));
+}
+
+#[test]
 fn a_rewrite_during_the_upload_writes_to_a_copy() {
     let t = setup();
     listed(&t, &[]);
