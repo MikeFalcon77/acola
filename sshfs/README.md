@@ -51,8 +51,7 @@ Build host (Linux):
 acola --install buildhost        # copies acola-agent to ~/.acola/bin/
 ```
 
-On the build host `~/.acola/env` is normally the toolchain directory
-([hosts/README.md](../hosts/README.md)): its `bin` goes first in `PATH`, and its `profile`, if
+On the build host `~/.acola/env` is normally the toolchain directory: its `bin` goes first in `PATH`, and its `profile`, if
 readable, is sourced before the build. It may instead be a file, sourced before the build:
 
 ```sh

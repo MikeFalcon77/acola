@@ -3,8 +3,8 @@
 # Linux builds natively there; macOS is cross-built with cargo-zigbuild. Each target gets its own
 # output directory: dist/linux-x86_64/acola, dist/macos-x86_64/acola, dist/macos-aarch64/acola.
 # Cargo's target directory stays on the host, one per local checkout (~/acola/target/<checkout>),
-# so only the binaries come back and worktrees never share build state. The host needs the
-# toolchain layout of hosts/README.md: rustup with the darwin targets, zig and cargo-zigbuild.
+# so only the binaries come back and worktrees never share build state. The host needs rustup
+# with the darwin targets, zig and cargo-zigbuild, set up by ~/.acola/env/profile.
 set -eu
 [ $# -ge 1 ] || { echo "usage: build.sh HOST [linux|macos-x86_64|macos-aarch64 ...]" >&2; exit 64; }
 host=$1; shift

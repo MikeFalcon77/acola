@@ -185,8 +185,6 @@ LAN acola costs little more than a local disk.
 
 - Build hosts: Unix with FUSE. Linux (x86_64 and arm64) first; FreeBSD and macOS later. No root
   on the host for one-shot and persistent modes.
-- Older machines, like a 2020 Intel MacBook, are supported, and acola is never slower on them than
-  the prototype.
 
 ## Security
 
@@ -206,9 +204,8 @@ LAN acola costs little more than a local disk.
 | `tests/smoke/` | the smoke suite: `smoke.sh` and its Cargo workspace |
 | `tests/fsx/` | file-system correctness: [FSX.md](tests/fsx/FSX.md), the issues by severity, and the run reports |
 | `tests/bench/` | the benchmark corpus and scripts; results in [BENCHMARKS.md](tests/bench/BENCHMARKS.md) |
-| `examples/` | example projects per build tool, also integration tests |
-| `checks/`, `fuzz/`, `scripts/` | platform checks, the decoder fuzz target, build scripts |
+| `docs/examples/` | example projects per build tool, also integration tests |
+| `tests/checks/`, `tests/fuzz/`, `scripts/` | platform checks, the decoder fuzz target, build scripts |
 | `sshfs/` | the naïve proof of concept ("the prototype"), its examples and smoke tests |
-| `hosts/` | build host and VM setup, toolchain layout |
 | `openspec/changes/` | the changes in progress: native-protocol, tool-integration, build-environments, persistent-mode, server-mode, cluster-mode, container-hosts, windows-client, project-requirements |
 | `openspec/reference/project/` | the project requirements, the comparison and the execution plan |

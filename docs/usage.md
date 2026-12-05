@@ -22,9 +22,8 @@ for x86_64 and arm64 (aarch64) as .deb, .rpm and .tar.gz, and macOS .zip files. 
 `acola`, so `acola --install buildhost` works as it is for either kind of host. To build from
 source:
 
-acola builds itself: with an `acola` client on PATH and a Linux build host set up as in
-[hosts/README.md](../hosts/README.md) (rustup with the darwin targets, zig, cargo-zigbuild),
-both binaries are built on that host, the macOS one cross-built:
+acola builds itself: with an `acola` client on PATH and a Linux build host with rustup and the darwin targets, zig and
+cargo-zigbuild in `~/.acola/env/bin` (sourced from `~/.acola/env/profile`), both binaries are built on that host, the macOS one cross-built:
 
 ```sh
 scripts/build.sh buildhost       # dist/linux-x86_64/acola, dist/macos-x86_64/acola
@@ -101,7 +100,7 @@ next run starts without a new handshake.
 The build gets the agent's environment (your login on the host), plus the variables your ssh
 configuration sends (`SendEnv`; `LANG` and `LC_*` for a connect command). If the agent can read
 `~/.acola/env/profile` on the host, the build's shell sources it before the command. The profile
-puts the toolchains in `PATH`; [hosts/README.md](../hosts/README.md) has the layout.
+puts the toolchains in `PATH`.
 
 ### Output directories
 
