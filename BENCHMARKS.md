@@ -24,28 +24,51 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | WAN: Mac → builder | ssh through the cluster's API server (`virtctl ssh`) | 113 ms (median of 20 one-byte echoes) | … |
 | LAN: client VM → builder | an SR-IOV VF on each VM, one port of a Mellanox (mlx5) NIC | 0.077 ms idle, 0.022 ms under load (ping) | … |
 
-## Conclusions: acola PoC over the LAN
+## Conclusions
 
-From the client VM to the builder; the times are in [Benchmark results](#benchmark-results) below.
+LAN is the client VM to the builder, WAN the Mac to the builder; the times are in
+[Benchmark results](#benchmark-results) below. Rows that keep their outputs on the builder's disk
+(in `$obj` or `.acola-scratch`, the Kernel/world rows included) are apart from the rows under "No
+local scratchdir", which write their outputs into the tree, so every output crosses the link.
 
-Rows whose outputs stay on the builder's disk (in `$obj` or `.acola-scratch`) and rows that
-write their outputs into the tree, under "No local scratchdir", are compared apart: every output
-of the latter crosses the link.
+### LAN, local scratchdir
 
-- With outputs on the builder, every build takes 0–12% longer through acola PoC than Local:
-  within 2% for acola itself, Protocol Buffers, Nushell, pydantic-core, TypeScript with Bun and
-  FreeBSD `kernel-toolchain` and `buildworld`; 4–5% for curl and Prometheus; 10–12% for
-  TypeScript with npm, FreeBSD `buildkernel` and both Linux builds.
-- There, it is faster than LAN reverse sshfs on 12 of the 13 rows that both ran (on two of them,
-  sshfs failed). The gap is widest where a build makes many small file-system calls: curl's
+- Every build takes 0–12% longer through acola PoC than Local: within 2% for acola itself,
+  Protocol Buffers, Nushell, pydantic-core, TypeScript with Bun and FreeBSD `kernel-toolchain`
+  and `buildworld`; 4–5% for curl and Prometheus; 10–12% for TypeScript with npm, FreeBSD
+  `buildkernel` and both Linux builds.
+- It is faster than LAN reverse sshfs on 12 of the 13 rows that both ran (on two of them, sshfs
+  failed). The gap is widest where a build makes many small file-system calls: curl's
   `configure` (+4% against sshfs's +35%), Protocol Buffers (+2% against +40%) and both Linux
   builds (+12% against +61%). The one exception, TypeScript with npm (23.8 s against 19.7 s), is
   a single run in which sshfs was also faster than Local.
 - FreeBSD `buildkernel` and `buildworld` complete through acola PoC and fail through sshfs.
-- With outputs in the tree, git takes 18% longer than Local through acola PoC, against 77%
-  through sshfs. JUnit 5 and Jellyfin fail through acola PoC: footnotes 5 and 6 below, the agent
-  running out of file descriptors (fixed in 1a17134, re-runs queued). Apache Maven fails the same
-  license check through sshfs and acola PoC (footnote 1).
+
+### LAN, no local scratchdir
+
+- git takes 18% longer than Local through acola PoC, against 77% through sshfs.
+- JUnit 5 and Jellyfin fail through acola PoC: footnotes 5 and 6 below, the agent running out of
+  file descriptors (fixed in 1a17134, re-runs queued).
+- Apache Maven fails the same license check through sshfs and acola PoC (footnote 1).
+
+### WAN, local scratchdir
+
+- Every build completes through acola PoC, 11–559% longer than Local: 11–58% for acola itself,
+  Protocol Buffers, pydantic-core, both TypeScript builds, Linux `allmodconfig` and FreeBSD
+  `kernel-toolchain` and `buildworld`; 120–559% for curl, Nushell, Prometheus, Linux `defconfig`
+  and FreeBSD `buildkernel`.
+- It is faster than WAN reverse sshfs on all 8 rows that have a WAN sshfs time, by 1.4 to 14.5
+  times. The gap is widest for curl (76 s against 750 s) and Protocol Buffers (72 s against
+  1044 s).
+- The Kernel/world rows have no WAN sshfs time.
+
+### WAN, no local scratchdir
+
+- git fails through acola PoC: the build completes, but its `git` binary is not written back
+  into the tree (footnote 3).
+- Apache Maven, JUnit 5 and Jellyfin failed by running out of file descriptors (footnotes 4–6);
+  re-runs with 1a17134 are queued.
+- These rows have no WAN sshfs time.
 
 ## Benchmark results
 
