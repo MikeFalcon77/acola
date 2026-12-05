@@ -50,8 +50,8 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | pydantic-core (v2.41.5) | maturin wheel | warm download | — | 104.8 s | 115.7 s (+10%) | … | … | … |
 | TypeScript (v6.0.3) | npm, hereby | warm download | — | 21.7 s | 25.4 s (+17%) | … | … | … |
 | TypeScript (v6.0.3) | Bun, hereby | cold | — | 15.4 s | … | … | … | … |
-| Mattermost webapp (v12.1.1) | Bun | cold | — | ❌ failed⁴ | … | … | … | … |
 | Mattermost webapp (v12.1.1) | npm | warm download | — | 115.3 s | … | … | … | … |
+| Mattermost webapp (v12.1.1) | Bun | cold | — | ❌ failed⁴ | … | … | … | … |
 | **No local scratchdir** |  |  |  |  |  |  |  |  |
 | git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | … | … | … |
 | Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download | — | 23.4 s | ❌ failed² | … | … | … |
