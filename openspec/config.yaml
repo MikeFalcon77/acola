@@ -5,8 +5,8 @@ context: |
   Linux-only feature required) against a source tree on the local machine (macOS, Linux or
   Windows) without copying the tree to the host's disk. ssh is the first transport;
   socket mode uses no ssh (acola's listener on the build host, keys added once on both sides).
-  sshfs/ is the working prototype (POSIX sh, sftp-server + sshfs); it stays unchanged as the
-  reference. native/ is the Rust implementation with its own protocol (change native-protocol).
+  sshfs/ is a naïve proof of concept, called the prototype (POSIX sh, sftp-server + sshfs),
+  that showed the idea works; it stays unchanged as the reference. native/ is the Rust implementation with its own protocol (change native-protocol).
   After native-protocol come persistent-mode (local daemon, long-lived remote sessions),
   server-mode and cluster-mode (coordinator and fleet); windows-client adds the
   Windows client, tool-integration presets, shims and kernel builds, and build-environments

@@ -1,7 +1,9 @@
 # acola
 
-Run a build on a remote Linux host against the source tree on this machine,
-without copying the tree there. Outputs land back in the local tree.
+A naïve proof of concept of acola: run a build on a remote Linux host against
+the source tree on this machine, without copying the tree there. Outputs land
+back in the local tree. It shows the idea works; the real implementation is
+`../native`.
 
 ```sh
 cd my-project

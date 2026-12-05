@@ -19,8 +19,9 @@ against the live local tree. The full comparison is in
 
 ## Status
 
-- `sshfs/`: the working prototype (POSIX sh, `sftp-server` and `sshfs`). Its examples (C, Go,
-  Rust, Java) build on a Linux host today. See [sshfs/README.md](sshfs/README.md).
+- `sshfs/`: a naïve proof of concept (POSIX sh, `sftp-server` and `sshfs`), written to show that
+  an unchanged build can run against a tree served over ssh; it is not meant for real use. Its
+  examples (C, Go, Rust, Java) build on a Linux host. See [sshfs/README.md](sshfs/README.md).
 - `native/`: the Rust implementation with its own protocol, under construction toward milestone
   M1 (native acola over ssh, demand only). The wire format, the link and the local tree server
   are built; the remote file system is in progress. The design, specs and tasks are in
@@ -29,7 +30,7 @@ against the live local tree. The full comparison is in
 
 ## Features
 
-### Prototype (now)
+### Proof of concept (`sshfs/`)
 
 - One ssh connection; nothing to install on the host but the agent script and `sshfs`.
 - The tree is mounted only inside the build's private namespace and disappears afterwards.
@@ -181,7 +182,7 @@ ranked by their effect on builds and the ones fixed since: [native/bench/FSX.md]
 
 | Path | What |
 |---|---|
-| `sshfs/` | the prototype, its examples and smoke tests |
+| `sshfs/` | the naïve proof of concept ("the prototype"), its examples and smoke tests |
 | `BENCHMARKS.md` | measured build times |
 | `hosts/` | build host and VM setup, toolchain layout |
 | `native/bench/FSX.md` | file-system correctness issues by severity, open and fixed |
