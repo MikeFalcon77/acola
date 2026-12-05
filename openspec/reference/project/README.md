@@ -6,7 +6,7 @@ change's decisions are in its `design.md`.
 
 | File | What it is | Source of truth for |
 |---|---|---|
-| `requirements.md` | the project requirements: purpose, the requirements R1–R22 with the specs that state them, and the comparison with existing projects | the overview of requirements and the comparison |
+| `requirements.md` | the project requirements: purpose, the requirements R1–R23 with the specs that state them, and the comparison with existing projects | the overview of requirements and the comparison |
 | `execution-plan.md` | the order of work across changes: steps, what each needs, gates, checks along the way, how a step runs | the order, and what each step waits for |
 
 ## Rules
