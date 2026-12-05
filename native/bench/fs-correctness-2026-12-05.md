@@ -251,7 +251,8 @@ Severity is a guess at the effect on real builds.
 
 - **umask:** the build host's login umask is 002, the Mac's 022, so files and directories come
   back 0664/0775 where a local run makes 0644/0755. acola carries the build's modes exactly; the
-  umask is the build host's environment.
+  umask is the build host's environment. Fixed since (f7897d3): the build runs under the
+  client's umask.
 - **Directory mtimes** on the client are the time the applier last changed the directory. Times the build set explicitly on directories and symlinks (`touch -h`) arrive unchanged.
 - **`touch -t`** reads local time, so explicit mtimes differed by the time-zone gap until the
   scenario set `TZ=UTC`.
