@@ -795,7 +795,7 @@ pub fn run(launcher: &Launcher, agent: &str, opt: &Options) -> Result<Report> {
     link.join()?;
     let _ = session.child.wait();
     report.cipher = launcher.cipher();
-    report.ssh_version = launcher.ssh_version.clone();
+    report.ssh_version = launcher.ssh_version().map(Into::into);
     if let (Some(a), Some(b)) = (cpu0, master.and_then(cpu_secs)) {
         report.ssh_cpu_per_gb = Some((b - a) / (bytes as f64 / 1e9));
     }

@@ -75,23 +75,38 @@ pub fn ssh_options(control: &Control, ciphers: Option<&[String]>) -> Vec<String>
     o
 }
 
+/// How the agent is reached, with what each way needs.
+#[derive(Debug, Clone)]
+pub(crate) enum Route {
+    /// ssh with acola's master.
+    Ssh {
+        /// The user's ssh command.
+        words: Vec<String>,
+        control: Control,
+        ciphers: Option<Vec<String>>,
+        /// The local ssh's version line, for `--stats`.
+        version: String,
+    },
+    /// A command that gives a shell on the host.
+    Connect { words: Vec<String> },
+}
+
 /// The command line that runs `remote` (the agent's command line) on `host`.
-pub fn plan(
-    via: &Via,
-    host: &str,
-    remote: &str,
-    control: Option<&Control>,
-    ciphers: Option<&[String]>,
-) -> Vec<String> {
-    match via {
-        Via::Ssh(words) => {
+pub(crate) fn plan(route: &Route, host: &str, remote: &str) -> Vec<String> {
+    match route {
+        Route::Ssh {
+            words,
+            control,
+            ciphers,
+            ..
+        } => {
             let mut argv = words.clone();
-            argv.extend(ssh_options(control.expect("ssh needs a master"), ciphers));
+            argv.extend(ssh_options(control, ciphers.as_deref()));
             argv.push(host.to_string());
             argv.push(remote.to_string());
             argv
         }
-        Via::Connect(words) => {
+        Route::Connect { words } => {
             let mut argv = words.clone();
             argv.push(remote.to_string());
             argv
@@ -270,12 +285,8 @@ pub fn spawn(argv: &[String], terminal: Terminal) -> Result<Session> {
 /// Everything about reaching one host, resolved once per run.
 #[derive(Debug, Clone)]
 pub struct Launcher {
-    pub via: Via,
+    route: Route,
     pub host: String,
-    pub control: Option<Control>,
-    pub ciphers: Option<Vec<String>>,
-    /// The local ssh's version line, for `--stats`.
-    pub ssh_version: Option<String>,
     /// The variables RUN carries: ssh's `SendEnv` patterns, or LANG and LC_* for a connect
     /// command (D21).
     pub send_env: Vec<String>,
@@ -285,59 +296,69 @@ impl Launcher {
     /// Resolves the ssh options for `host`: the effective ciphers from `ssh -G` reordered by
     /// D20's table and what is known of the host's CPU. A connect command needs nothing.
     pub fn new(via: Via, host: &str, home: &Path, host_aes: bool) -> Result<Launcher> {
-        let (control, ciphers, ssh_version, send_env) = match &via {
+        let (route, send_env) = match via {
             Via::Ssh(words) => {
-                let control = Control::new(&control_dir(home), words, host);
-                let version = version(words)?;
+                let control = Control::new(&control_dir(home), &words, host);
+                let version = version(&words)?;
                 let local = cipher::Local::this(&version);
-                let config = effective_config(words, host)?;
+                let config = effective_config(&words, host)?;
                 let effective = cipher::effective(&config);
                 let ciphers = cipher::order(&effective, cipher::table(&local), host_aes);
-                (
-                    Some(control),
+                let route = Route::Ssh {
+                    words,
+                    control,
                     ciphers,
-                    Some(version),
-                    self::send_env(&config),
-                )
+                    version,
+                };
+                (route, self::send_env(&config))
             }
-            Via::Connect(_) => (None, None, None, vec!["LANG".into(), "LC_*".into()]),
+            Via::Connect(words) => (Route::Connect { words }, vec!["LANG".into(), "LC_*".into()]),
         };
         Ok(Launcher {
-            via,
+            route,
             host: host.to_string(),
-            control,
-            ciphers,
-            ssh_version,
             send_env,
         })
+    }
+
+    /// `ssh` or `connect`, for `--stats`.
+    pub fn transport(&self) -> &'static str {
+        match self.route {
+            Route::Ssh { .. } => "ssh",
+            Route::Connect { .. } => "connect",
+        }
+    }
+
+    /// The local ssh's version line; none for a connect command.
+    pub fn ssh_version(&self) -> Option<&str> {
+        match &self.route {
+            Route::Ssh { version, .. } => Some(version),
+            Route::Connect { .. } => None,
+        }
     }
 
     /// Starts `remote` on the host: lane 0, or another lane (each runs the command again; over
     /// ssh it shares the master).
     pub fn spawn(&self, remote: &str, terminal: Terminal) -> Result<Session> {
-        if let Some(c) = &self.control {
-            prepare(c, self.master_pid().is_some())?;
+        if let Route::Ssh { control, .. } = &self.route {
+            prepare(control, self.master_pid().is_some())?;
         }
-        let argv = plan(
-            &self.via,
-            &self.host,
-            remote,
-            self.control.as_ref(),
-            self.ciphers.as_deref(),
-        );
-        spawn(&argv, terminal)
+        spawn(&plan(&self.route, &self.host, remote), terminal)
     }
 
     /// The cipher the master negotiated, once it is up.
     pub fn cipher(&self) -> Option<String> {
-        self.control.as_ref().and_then(cipher_in_use)
+        match &self.route {
+            Route::Ssh { control, .. } => cipher_in_use(control),
+            Route::Connect { .. } => None,
+        }
     }
 
     /// The master's process id, for its CPU time.
     pub fn master_pid(&self) -> Option<u32> {
-        match (&self.via, &self.control) {
-            (Via::Ssh(words), Some(c)) => master_pid(words, c, &self.host),
-            _ => None,
+        match &self.route {
+            Route::Ssh { words, control, .. } => master_pid(words, control, &self.host),
+            Route::Connect { .. } => None,
         }
     }
 }
@@ -365,12 +386,16 @@ mod tests {
     fn ssh_plan_keeps_the_users_words_and_adds_acolas_options() {
         let ssh = words(&["ssh", "-F", "build_config"]);
         let c = Control::new(Path::new("/h/.config/acola/ssh"), &ssh, "box");
+        let route = |ciphers| Route::Ssh {
+            words: ssh.clone(),
+            control: c.clone(),
+            ciphers,
+            version: "OpenSSH_9.9".into(),
+        };
         let p = plan(
-            &Via::Ssh(ssh.clone()),
+            &route(Some(words(&[cipher::AES256_GCM, cipher::CHACHA20]))),
             "box",
             "acola-agent --x",
-            Some(&c),
-            Some(&words(&[cipher::AES256_GCM, cipher::CHACHA20])),
         );
         let a = p.join(" ");
         assert!(
@@ -391,18 +416,18 @@ mod tests {
             Control::new(Path::new("/d"), &ssh, "box"),
             Control::new(Path::new("/d"), &words(&["ssh"]), "box")
         );
-        let none = plan(&Via::Ssh(words(&["ssh"])), "box", "a", Some(&c), None);
+        let none = plan(&route(None), "box", "a");
         assert!(!none.join(" ").contains("Ciphers"));
     }
 
     #[test]
     fn connect_plan_appends_only_the_agent() {
         let p = plan(
-            &Via::Connect(words(&["virtctl", "ssh", "vmi/vm1", "--command"])),
+            &Route::Connect {
+                words: words(&["virtctl", "ssh", "vmi/vm1", "--command"]),
+            },
             "vm1",
             "acola-agent --x",
-            None,
-            None,
         );
         assert_eq!(
             p,
@@ -444,5 +469,6 @@ mod tests {
         assert_eq!(out, "LANE\n");
         assert!(s.child.wait().unwrap().success());
         assert_eq!(l.cipher(), None);
+        assert_eq!((l.transport(), l.ssh_version()), ("connect", None));
     }
 }

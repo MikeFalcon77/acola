@@ -453,10 +453,7 @@ fn print_stats(o: &session::Outcome, launcher: &Launcher) {
     };
     let ms = |ns: u64| ns as f64 / 1e6;
     let mut e = std::io::stderr().lock();
-    let transport = match &launcher.via {
-        settings::Via::Ssh(_) => "ssh",
-        settings::Via::Connect(_) => "connect",
-    };
+    let transport = launcher.transport();
     let cipher = launcher.cipher().unwrap_or_else(|| "-".into());
     let mut lines = vec![format!("transport {transport}, cipher {cipher}")];
     let rtt = o
