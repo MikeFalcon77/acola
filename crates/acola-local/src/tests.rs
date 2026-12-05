@@ -1446,10 +1446,11 @@ fn setgid_outside_the_users_groups_is_dropped() {
     // SAFETY: a buffer of the length given.
     let n = unsafe { libc::getgroups(groups.len() as i32, groups.as_mut_ptr()) };
     // SAFETY: no arguments.
-    if unsafe { libc::geteuid() } == 0 || groups[..n.max(0) as usize].contains(&gid) {
-        eprintln!("skipped: the file's group is one of the user's");
-        return;
-    }
+    let root = unsafe { libc::geteuid() } == 0;
+    assert!(
+        !root && !groups[..n.max(0) as usize].contains(&gid),
+        "needs a non-root user outside the group of the temp dir (wheel)"
+    );
     let (tree, mut a) = applier(&t);
     let root = tree.root();
     let pre = node(&tree, root, "pre");
@@ -1682,28 +1683,23 @@ fn upload_follows_its_file_and_is_never_listed() {
 
 #[test]
 fn failed_upload_is_reported_with_its_close_write() {
-    // SAFETY: geteuid has no preconditions.
-    if unsafe { libc::geteuid() } == 0 {
-        return; // root writes to a 0555 directory
-    }
     let t = TempDir::new();
-    let ro = |mode| fs::set_permissions(t.path(), fs::Permissions::from_mode(mode)).unwrap();
     let (tree, mut a) = applier(&t);
     let root = tree.root();
-    // No temporary file can be made: before the CLOSE_WRITE, then after it.
-    ro(0o555);
+    // No temporary file can be made, even by root: the tree's root directory is gone. The early
+    // data fails before the CLOSE_WRITE, the late data after it.
+    fs::remove_dir(t.path()).unwrap();
     a.data(5, 0, b"abc");
     a.journal(create(1, root, "early", 1));
     a.journal(close(2, NodeRef(R | 1), 5, 3));
     a.journal(create(3, root, "late", 2));
     a.journal(close(4, NodeRef(R | 2), 6, 3));
     a.data(6, 0, b"abc");
-    ro(0o755);
     let seqs: Vec<u64> = a.failures().iter().map(|f| f.seq).collect();
     assert_eq!(seqs, [2, 4]);
     assert_eq!(a.report().seq, 4);
     assert_eq!(a.finish().len(), 2);
-    assert!(names(t.path()).is_empty());
+    assert!(!t.path().exists());
 }
 
 #[test]
