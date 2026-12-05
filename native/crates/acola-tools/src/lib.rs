@@ -1,6 +1,6 @@
 //! Tool knowledge for acola (openspec change tool-integration): presets (design.md T3) and the
-//! `.acola.toml` model for scratch, fetch and push rules and the scratch store (T4, T10).
-//! Not yet wired into the binary.
+//! `.acola` model for output directories, fetch and push rules and the output store (T4, T10).
+//! Not yet wired into the binary, except for the agent's `--output-dirs`.
 
 pub mod config;
 pub mod plan;
@@ -8,7 +8,7 @@ pub mod preset;
 
 pub use config::{Config, Error, PresetOverride, Settings, Store};
 pub use plan::{Mode, Plan};
-pub use preset::{Kind, Preset, Return, RootFiles, Rules, Scratch, Transfer, Var, detect};
+pub use preset::{Kind, OutputDir, Preset, Return, RootFiles, Rules, Transfer, Var, detect};
 
 #[cfg(test)]
 mod tests;

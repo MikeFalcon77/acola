@@ -69,10 +69,10 @@ be readable. A name longer than 255 bytes SHALL fail with "file name too long".
 
 ### Requirement: No file content at rest on the build host
 File content read from the tree SHALL be kept only in memory on the build host, and only for the
-session. Only scratch directories, staged build outputs and kept outputs, encrypted with a key only the
+session. Only output directories, staged build outputs and kept outputs, encrypted with a key only the
 client holds, may hold derived data on its disk.
 
 #### Scenario: Marker string
 - **WHEN** a session reads a source file holding a unique marker string that no build output
   contains, and the session ends
-- **THEN** no file on the build host's disk outside scratch directories contains the marker
+- **THEN** no file on the build host's disk outside output directories contains the marker

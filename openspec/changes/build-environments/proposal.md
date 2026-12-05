@@ -9,7 +9,7 @@ root, the same way on every host it can, and with examples that make cross build
 
 ## What Changes
 
-- A build environment declared in `.acola.toml` (`[env]`): a base (the host as it is, or an OCI
+- A build environment declared in `.acola` (`[env]`): a base (the host as it is, or an OCI
   image on Linux), OS packages, toolchains and cross targets.
 - Installed on first use, without root, as the user who runs the agent (or the server's account),
   into a content-addressed store under that user's home; reused by every tree and pinned in a lock

@@ -66,18 +66,20 @@ ends.
   during a build
 - **THEN** it sees an empty directory
 
-### Requirement: Scratch directories stay on the build host
-Directories listed in `.acola-scratch` (one relative path per line) SHALL be kept on the build
-host's disk per tree. Nothing under them SHALL be transferred in either direction.
+### Requirement: Output directories stay on the build host
+Directories listed in `output_dirs` in the tree's `.acola` SHALL be kept on the build host's
+disk per tree. Nothing under them SHALL be transferred to the build host, and only what the
+tree's `returns` name SHALL come back.
 
 #### Scenario: Cargo target directory
-- **WHEN** `.acola-scratch` lists `target` and the build writes 500 MB under `target`
+- **WHEN** `output_dirs` lists `target`, there are no `returns`, and the build writes 500 MB
+  under `target`
 - **THEN** the session's statistics show no bytes for paths under `target`, and the local
   `target` stays empty
 
 #### Scenario: Incremental build
 - **WHEN** the same build runs twice with no local changes
-- **THEN** the second run finds the first run's scratch outputs up to date
+- **THEN** the second run finds the first run's outputs in output directories up to date
 
 ### Requirement: Tree identity
 acola SHALL identify a tree by an id kept on the local machine, not by its path, and SHALL mount
@@ -86,15 +88,15 @@ its id, and two different trees SHALL NOT share state on a host, even at the sam
 
 #### Scenario: Moved tree
 - **WHEN** a tree that built on the build host is renamed locally, and the same build runs again
-- **THEN** the build's scratch outputs are up to date, and the mount path on the build host is unchanged
+- **THEN** the build's outputs in output directories are up to date, and the mount path on the build host is unchanged
 
 #### Scenario: Same path on two machines
 - **WHEN** two client machines build different trees at the same local path on the build host
-- **THEN** neither sees the other's scratch directories, caches or kept outputs
+- **THEN** neither sees the other's output directories, caches or kept outputs
 
 #### Scenario: Build from a subdirectory
 - **WHEN** a build starts in `src/lib` of a git work tree that built before from its top
-- **THEN** it runs in `src/lib` of the same tree on the build host, with that tree's scratch directories
+- **THEN** it runs in `src/lib` of the same tree on the build host, with that tree's output directories
 
 ### Requirement: The build ends with the client
 When acola is interrupted, or its connection to the build host is lost, every process of the

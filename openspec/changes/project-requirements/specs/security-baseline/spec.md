@@ -19,7 +19,7 @@ connection. Other machines SHALL learn only public keys, added by the user or an
 - **THEN** only its public key and fingerprint leave the server
 
 ### Requirement: No tree content at rest
-Tree content SHALL be kept on a build host only in RAM, in the tree's scratch directories, and in
+Tree content SHALL be kept on a build host only in RAM, in the tree's output directories, and in
 outputs staged for write-back, and SHALL be dropped when its session ends. Caches kept between
 sessions SHALL hold no content the host did not write, and SHALL be encrypted with a key that only
 the client holds.
@@ -28,7 +28,7 @@ the client holds.
 - **WHEN** a tree whose file names and contents hold a unique marker string builds in each mode,
   and its session ends
 - **THEN** a search of the build host's filesystems as root finds the marker only in the tree's
-  scratch directories
+  output directories
 
 ### Requirement: Swap is reported
 The agent SHALL detect swap on the build host that is neither encrypted nor in RAM, and acola
@@ -41,16 +41,16 @@ SHALL then print a warning, once per host, that tree content held in RAM can rea
 
 ### Requirement: Other users never see the tree
 The tree SHALL NOT appear in the build host's mount table, and other users on the build host,
-and other clients of a server, SHALL NOT be able to read the tree, the scratch directories or the
+and other clients of a server, SHALL NOT be able to read the tree, the output directories or the
 build's processes.
 
 #### Scenario: Another client of a server
-- **WHEN** a build of client B tries to read client A's tree through `/proc`, the scratch
+- **WHEN** a build of client B tries to read client A's tree through `/proc`, the output
   directories or the server's sockets
 - **THEN** every attempt fails
 
 ### Requirement: Nothing shared across clients
-No cache, RAM store, scratch directory or content id SHALL be shared across clients of a server,
+No cache, RAM store, output directory or content id SHALL be shared across clients of a server,
 so that one client's stale or damaged data never reaches another.
 
 #### Scenario: Same file in two clients

@@ -95,12 +95,12 @@ without root) and windows-client.
 
 ### P4. Security model
 
-- At rest: tree content lives on build hosts only in RAM, in scratch directories and in staged
+- At rest: tree content lives on build hosts only in RAM, in output directories and in staged
   outputs. The metadata cache and the kept outputs (native-protocol D25) are encrypted with a key
   only the client holds; content the host did not write is never kept. RAM can reach disk
   through swap, so hosts should have encrypted swap, swap in RAM (zram) or none. The agent reads
   `/proc/swaps` and `/sys/block/*/dm/uuid` (a `CRYPT-` prefix means dm-crypt), and acola warns
-  once per host about other swap ([?] the swap of the Linux build hosts at hand, task 1.2). Scratch can be encrypted at rest
+  once per host about other swap ([?] the swap of the Linux build hosts at hand, task 1.2). Output directories can be encrypted at rest
   with a key from the client, or kept in tmpfs (tool-integration T10).
 - The host's root: trusted. Root can read a running build's memory, files and keys, whatever the
   store. Builds that must be hidden from the host's operator need a confidential VM (AMD SEV-SNP,
@@ -129,7 +129,7 @@ without root) and windows-client.
 - Windows build hosts, and build hosts without FUSE. Windows is a client platform (change
   windows-client).
 - Splitting one build across machines: compile-step distributors can run inside a remote build.
-- Tree content on build-host disks beyond scratch and staging; caches shared across clients.
+- Tree content on build-host disks beyond output directories and staging; caches shared across clients.
 - Compiler wrappers or build-tool plugins.
 
 ## Risks / Trade-offs

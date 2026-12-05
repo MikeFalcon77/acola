@@ -122,14 +122,14 @@ connect = ["virtctl", "ssh", "-n", "builds", "vmi/vm1", "--local-ssh=false", "--
 
 ### C6. A volume as the agent's home
 
-- One volume per host entry is mounted as the agent's `~/.acola/`: work directories (scratch,
-  metadata cache, kept outputs), the environment store (build-environments E6) and agent binaries
-  (C3). The builder is then a host with a persistent home: D24's expiry, D25's cap and
-  `acola --forget` apply unchanged.
+- One volume per host entry is mounted as the agent's `~/.acola/`: work directories (output
+  directories, metadata cache, kept outputs), the environment store (build-environments E6) and
+  agent binaries (C3). The builder is then a host with a persistent home: D24's expiry, D25's
+  cap and `acola --forget` apply unchanged.
 - A Docker volume, or a PersistentVolumeClaim with `storage_class` and `storage` from the host
   entry. A node-local volume avoids the attach time of a network volume, which can exceed the pod
   start [?] task 3.4.
-- Scratch stores (tool-integration T10) apply inside the container as on any host; `encrypted`
+- Output stores (tool-integration T10) apply inside the container as on any host; `encrypted`
   needs fscrypt on the volume's file system, which few CSI drivers give [?] task 3.4.
 - Without a volume class, the home lives in the pod's `emptyDir` and is lost with the pod; acola
   says so.

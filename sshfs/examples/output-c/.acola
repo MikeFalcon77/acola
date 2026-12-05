@@ -1,2 +1,2 @@
 # kept on the build host
-obj
+output_dirs = ["obj"]

@@ -58,13 +58,13 @@ left() {
 
 descendants() { for c in $(pgrep -P "$1"); do echo "$c" && descendants "$c"; done; }
 
-trees="smoke hello-c hello-go hello-rust hello-java scratch-c"
+trees="smoke hello-c hello-go hello-rust hello-java output-c"
 cleanup() {
 	trap - EXIT INT TERM
 	# timeout(1) runs in its own process group: kill by tree, not by group.
 	pids=$(descendants $$)
 	[ -z "$pids" ] || kill $pids 2>/dev/null
-	# Remote scratch dirs: the prototype keeps them in ~/.acola/work/<id>.
+	# Remote output dirs: the prototype keeps them in ~/.acola/work/<id>.
 	if $proto; then
 		ids=
 		for d in $trees; do ids="$ids $(proto_id "$d")"; done
@@ -205,10 +205,10 @@ hello_c_checks() {
 	check "a dropped connection stops the remote build" test "$(left "[s]leep 31.$tag" hello-c)" -eq 0
 }
 
-scratch_checks() {
-	run scratch-c "$host" sh -c 'make && make' >"$tmp/scratch.log" 2>&1
-	check "scratch build and incremental rebuild" grep -q "is up to date" "$tmp/scratch.log"
-	check "scratch objects stay remote" test -z "$(ls -A "$tmp/scratch-c/obj")"
+output_checks() {
+	run output-c "$host" sh -c 'make && make' >"$tmp/output.log" 2>&1
+	check "output dirs: build and incremental rebuild" grep -q "is up to date" "$tmp/output.log"
+	check "output dir objects stay remote" test -z "$(ls -A "$tmp/output-c/obj")"
 }
 
 go_checks() {
@@ -232,7 +232,7 @@ lang_checks() { # lang_checks NAME TOOL
 set -m
 ( workspace_checks; : >"$tmp/group0.end" ) | tee "$tmp/group0.out" &
 n=0
-for g in hello_c_checks scratch_checks go_checks "lang_checks rust cargo" "lang_checks java mvn"; do
+for g in hello_c_checks output_checks go_checks "lang_checks rust cargo" "lang_checks java mvn"; do
 	n=$((n + 1))
 	( $g; : >"$tmp/group$n.end" ) >"$tmp/group$n.out" 2>&1 &
 done
@@ -243,11 +243,13 @@ for i in $(seq 0 "$n"); do
 	[ -e "$tmp/group$i.end" ] || fail "check group $i ended early" | tee -a "$tmp/group$i.out"
 done
 
-if ! $proto; then # clear the remote scratch dirs named in .acola-scratch
+if ! $proto; then # clear the remote output dirs named in .acola
 	for d in $trees; do
-		[ ! -f "$tmp/$d/.acola-scratch" ] ||
-			run "$d" "$host" sh -c 'grep -v "^#" .acola-scratch | while read -r p; do
-				[ -z "$p" ] || [ ! -d "$p" ] || find "$p" -mindepth 1 -delete; done' 2>/dev/null &
+		dirs=$("$rb" agent --output-dirs "$tmp/$d") || skip "clearing the output dirs of $d" "agent --output-dirs failed"
+		# shellcheck disable=SC2086 # plain relative paths, one word each
+		[ -z "$dirs" ] ||
+			run "$d" "$host" sh -c 'for p; do [ ! -d "$p" ] || find "$p" -mindepth 1 -delete; done' \
+				sh $dirs 2>/dev/null &
 	done
 	wait
 fi

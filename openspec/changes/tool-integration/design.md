@@ -8,7 +8,7 @@ Numbers marked "est." are estimates to be replaced by measurements.
 `acola HOST -- CMD` already runs any command against the local tree (native-protocol). What it
 lacks is knowledge of the tools: which of their outputs are worth sending back, which belong in a
 host cache, and how to make the switch between local and remote builds one setting. The tree's id,
-mount path and scratch directories persist per tree (native-protocol D24, D25).
+mount path and output directories persist per tree (native-protocol D24, D25).
 
 **Goals:** no change to a project for the common tools; one environment variable to switch; large
 source trees work.
@@ -36,7 +36,7 @@ source trees work.
   `ninja`, `ctest`, `mvn`, `gradle`, `npm`, `npx`, `yarn`, `pnpm`, `bun`, `bunx`, `pytest`, `tox`,
   `nox`, `swift` and `gotestsum` (T11), and the checkers and scanners of T9, in its shim
   directory and prints the line that puts it first in PATH. ccache's masquerade directory works the same way.
-- A shim run with `ACOLA_HOST` set (or `host` in the tree's `.acola.toml` and `ACOLA=1`) runs
+- A shim run with `ACOLA_HOST` set (or `host` in the tree's `.acola` and `ACOLA=1`) runs
   the same command on that host, as `acola $ACOLA_HOST -- <tool> <args>`. Without it, the shim
   runs the next tool of that name on PATH, locally, so leaving the directory on PATH costs nothing.
 - Subcommands that only answer a question about the project (`cargo metadata`, `go list`, `npm
@@ -50,10 +50,39 @@ source trees work.
 
 ### T3. Presets
 
-A preset is detected from files in the tree root and gives defaults; `.acola.toml` overrides
-every item, and `.acola-scratch` keeps working.
+A preset is detected from files in the tree root and gives defaults; `.acola` in the tree
+root overrides every item:
 
-| Preset | Detected by | Scratch (stays on the host) | Comes back | Host caches |
+```toml
+host = "buildhost"
+output_store = "encrypted"          # disk | encrypted | tmpfs
+output_store_fallback = "disk"
+presets = ["cargo"]                 # replaces detection
+output_dirs = ["out", { dir = "obj", var = "OBJDIR" }]
+returns = ["*.bin", { pattern = "bin/*", kind = "executable" }]  # relative to out/
+keep = ["tmp/**"]
+fetch = [{ from = "linux/arch/x86/boot/bzImage", to = "out/" }]
+push = [{ from = "kernel.config", to = "linux/.config" }]
+vars = { CFLAGS = "-O2" }
+
+[preset.cargo]                       # each key replaces the preset's own; vars merge
+output_dirs = ["target", "target-alt"]
+
+[preset.make]
+enabled = false
+```
+
+- The project config is `.acola` (TOML, no extension) in the tree root. It replaced
+  `.acola.toml`, and the plain list `.acola-scratch` became the top-level `output_dirs`. Those
+  directories take the top-level `returns` and `keep` like any other rule: with no top-level
+  `returns`, nothing of theirs comes back. A file comes back by the rules of the innermost
+  output directory holding it, so a directory listed inside a preset's (`target/tools` inside
+  `target/`) keeps its own rules; a directory named by several rules takes any of theirs. This
+  replaces `.acola-scratch`'s sealed rule.
+- A tree's `scratch/` on the host becomes its `output/` at the next build, so warm state stays. A
+  tree with `.acola-scratch` or `.acola.toml` but no `.acola` builds with a warning naming `.acola`.
+
+| Preset | Detected by | Output directories (stay on the host) | Comes back | Host caches |
 |---|---|---|---|---|
 | Cargo | `Cargo.toml` | `target/` | executables and libraries directly in `target/<profile>/` and `target/<triple>/<profile>/`, except a host-triple directory from a test override (T11) | `~/.cargo` |
 | Go | `go.mod` | none | what the build writes into the tree | `GOCACHE`, `GOMODCACHE` |
@@ -64,21 +93,21 @@ every item, and `.acola-scratch` keeps working.
 | npm, yarn, pnpm | `package.json` | `node_modules/` | everything else the build writes (`dist/`, `build/`) | the tool's cache |
 | Bun | `bun.lock` or `bun.lockb` (before `package.json`'s preset) | `node_modules/` | everything else the build writes, including `bun build --compile` executables | `~/.bun/install/cache` |
 | .NET (C#, F#) | `*.sln`, `*.slnx`, `*.csproj`, `*.fsproj`, `global.json` | `obj/` in each project | `bin/` in each project; `dotnet publish` output | `~/.nuget/packages` |
-| Python (uv, pip, Poetry, Hatch, PDM; maturin, scikit-build-core, setuptools extensions) | `pyproject.toml`, `setup.py` | `.venv/`, `build/`, `.tox/`, `.nox/`, `.pytest_cache/`; bytecode under scratch through `PYTHONPYCACHEPREFIX` | `dist/` (wheels, sdists) | `~/.cache/uv`, `~/.cache/pip` |
+| Python (uv, pip, Poetry, Hatch, PDM; maturin, scikit-build-core, setuptools extensions) | `pyproject.toml`, `setup.py` | `.venv/`, `build/`, `.tox/`, `.nox/`, `.pytest_cache/`; bytecode under the output root through `PYTHONPYCACHEPREFIX` | `dist/` (wheels, sdists) | `~/.cache/uv`, `~/.cache/pip` |
 | Meson | `meson.build` | the build directory (`build/`, `builddir/`), `subprojects/packagecache/` | executables, libraries, `compile_commands.json` (T5) | — |
 | Zig | `build.zig` | `.zig-cache/` | `zig-out/` | `~/.cache/zig` |
 | SwiftPM | `Package.swift` | `.build/` | products named in `fetch` (default: the executables of `.build/release/` and `.build/debug/`) | `~/.cache/org.swift.swiftpm` |
 | sbt (Scala) | `build.sbt` | `target/` and `project/target/` in each module | `*.jar` in `target/scala-*/` | `~/.ivy2`, `~/.cache/coursier`, `~/.sbt` |
 | Mix (Elixir), rebar3 (Erlang) | `mix.exs`, `rebar.config` | `_build/`, `deps/` | releases in `_build/<env>/rel/` | `~/.hex`, `~/.mix`, `~/.cache/rebar3` |
-| Linux kernel | `Kbuild` and `MAINTAINERS` | `$ACOLA_SCRATCH/linux` as `KBUILD_OUTPUT` | the images named in `fetch` (default: `arch/*/boot/*Image`) | — |
-| FreeBSD src | `Makefile.inc1` and `sys/conf` | `$ACOLA_SCRATCH/obj` as `MAKEOBJDIRPREFIX` | the files named in `fetch` | — |
+| Linux kernel | `Kbuild` and `MAINTAINERS` | `$ACOLA_OUTPUT/linux` as `KBUILD_OUTPUT` | the images named in `fetch` (default: `arch/*/boot/*Image`) | — |
+| FreeBSD src | `Makefile.inc1` and `sys/conf` | `$ACOLA_OUTPUT/obj` as `MAKEOBJDIRPREFIX` | the files named in `fetch` | — |
 
-- Presets that point a tool at the scratch directory do it through variables the tool reads
+- Presets that point a tool at the output root do it through variables the tool reads
   (`KBUILD_OUTPUT`, `MAKEOBJDIRPREFIX`), never by changing its command line.
 - Host caches are the host user's own (`~/.cargo/registry`, `~/.m2`); they are not tree content
   and are shared by the user's trees, as on a local machine.
-- Several presets can apply (a Cargo workspace with a `Makefile`); their scratch and fetch rules
-  add up.
+- Several presets can apply (a Cargo workspace with a `Makefile`); their output directories and fetch
+  rules add up.
 - .NET: MSBuild's worker nodes and the Roslyn compiler server (`VBCSCompiler`) outlive a build. In
   one-shot mode the preset sets `MSBUILDDISABLENODEREUSE=1` and `UseSharedCompilation=false`
   (MSBuild reads environment variables as properties), so nothing is left running; in persistent
@@ -87,34 +116,34 @@ every item, and `.acola-scratch` keeps working.
   `bin/` is built for the host; `-r osx-arm64` builds one for the local machine
   (build-environments E5).
 - Python: a `.venv` made on the host holds the host's paths and binaries, so it stays there as
-  scratch; the editor keeps its own local environment. Extensions built in place
+  an output directory; the editor keeps its own local environment. Extensions built in place
   (`pip install -e .`, `maturin develop`) are host binaries; wheels for the local machine come
   from targets (build-environments E5).
-- Without a preset yet, configured in `.acola.toml` until users ask for one: Android (Gradle with
+- Without a preset yet, configured in `.acola` until users ask for one: Android (Gradle with
   the Android SDK from a build environment), Haskell (cabal's `dist-newstyle/`, stack's
   `.stack-work/`), OCaml (dune's `_build/`), Dart and Flutter (`.dart_tool/`, `build/`), and Bazel
   (unchanged; its output base is in the host user's cache, so outputs come back through fetch
   rules).
 
-### T4. The persistent scratch directory
+### T4. The persistent output root
 
-- Each tree has one scratch root on the host, `~/.acola/work/<tree id>/scratch/`, kept between
+- Each tree has one output root on the host, `~/.acola/work/<tree id>/output/`, kept between
   sessions until the tree's host state expires (native-protocol D24). The build gets its path as
-  `ACOLA_SCRATCH`.
-- In-tree scratch paths (`target/`, `node_modules/`) are directories under it, mounted at their
+  `ACOLA_OUTPUT`.
+- In-tree output directories (`target/`, `node_modules/`) are directories under it, mounted at their
   place in the tree (native-protocol D23). Out-of-tree outputs (a kernel's output directory,
   FreeBSD's object tree, a CMake `-B` directory outside the tree) go under it by preset or by the
   user's variables.
-- Fetch rules copy chosen files from scratch into the local tree after the build, before acola
+- Fetch rules copy chosen files from the output root into the local tree after the build, before acola
   exits, as other results are (native-protocol D13):
   `fetch = [{ from = "linux/arch/x86/boot/bzImage", to = "out/" }]`, paths relative to the
-  scratch root. A fetched file that did not change since the last fetch is not sent again.
-- `acola --clean-scratch [HOST]` empties a tree's scratch root.
+  output root. A fetched file that did not change since the last fetch is not sent again.
+- `acola --clean-output [HOST]` empties a tree's output root.
 
-### T10. Where scratch is stored
+### T10. Where output directories are stored
 
-Scratch holds outputs (object files, `node_modules/`), and outputs can hold source text. The
-setting `scratch_store` per host or tree picks the store:
+Output directories hold outputs (object files, `node_modules/`), and outputs can hold source
+text. The setting `output_store` per host or tree picks the store:
 
 | Store | Who can read it | Kept between sessions | Cost |
 |---|---|---|---|
@@ -122,12 +151,12 @@ setting `scratch_store` per host or tree picks the store:
 | `encrypted` | the user and root, only while a session of the tree runs; ciphertext at rest | yes | the file system's inline encryption, a few percent of CPU (est.) [?] task 2.5 |
 | `tmpfs` | the session's processes and root, while the session runs; gone after | no: incremental builds start cold | RAM (a Rust `target/` reaches several GiB), counted against the session's memory limit |
 
-- `encrypted` on Linux uses fscrypt (ext4 and f2fs) with a v2 policy on the tree's scratch root.
+- `encrypted` on Linux uses fscrypt (ext4 and f2fs) with a v2 policy on the tree's output root.
   The key is derived from the tree key (native-protocol D11), which only the client holds; the
   agent adds it to the file system's keyring when the tree's first session starts
   (`FS_IOC_ADD_ENCRYPTION_KEY`, no root for v2 policies) and removes it when the last one ends,
   after its processes have ended; a persistent session lasts until its idle limit
-  (persistent-mode D9), so an edit-build loop keeps the scratch cache warm. File
+  (persistent-mode D9), so an edit-build loop keeps the output directories warm. File
   contents and names are then ciphertext on disk. It needs the file system's `encrypt` feature,
   which root turns on once (`tune2fs -O encrypt`); `acola --explain` names that step when it is
   missing. XFS and btrfs have no fscrypt [?] task 2.5 (the 2-CPU host below has only ext4 mounted).
@@ -139,7 +168,7 @@ setting `scratch_store` per host or tree picks the store:
   which ext4 returns only without the feature; the key was not added. Mount options do not show
   the feature, and `tune2fs -l` is not readable (the device is `root:disk 0660`). So the user
   cannot add a v2 key on that host and `encrypted` falls back. To turn it on, root runs
-  `tune2fs -O encrypt <device>` once; the cost against plain scratch is measured then.
+  `tune2fs -O encrypt <device>` once; the cost against plain output directories is measured then.
 - On macOS hosts, `encrypted` is an encrypted sparse disk image (`hdiutil create -encryption`,
   attached by the user without root) with the key passed on standard input. On FreeBSD, a ZFS
   dataset with native encryption, if root has delegated `create`, `mount` and `load-key` to the
@@ -159,7 +188,7 @@ setting `scratch_store` per host or tree picks the store:
   `acola-server check`, reports fscrypt support on the work directory's file system and dm-crypt
   under it (project-requirements P4's `CRYPT-` check).
 - Where `encrypted` cannot be set up, acola falls back to the store named in
-  `scratch_store_fallback` (default `disk`) and prints one line saying so.
+  `output_store_fallback` (default `disk`) and prints one line saying so.
 
 ### T5. Paths in outputs
 
@@ -192,13 +221,13 @@ setting `scratch_store` per host or tree picks the store:
   (`include/uapi/linux/netfilter/xt_CONNMARK.h` and `xt_connmark.h`), so on macOS its tree must be
   on a case-sensitive volume. With the Linux kernel or FreeBSD src preset on a case-insensitive
   volume, acola stops before the build and says how to make a case-sensitive APFS volume.
-- Linux kernel: `make` with `KBUILD_OUTPUT` in scratch, so the source tree stays clean (Kbuild
+- Linux kernel: `make` with `KBUILD_OUTPUT` under the output root, so the source tree stays clean (Kbuild
   refuses an out-of-tree build when the source tree has a `.config`). The configuration lives in
   the output directory: `make defconfig`, `make olddefconfig` with a `.config` copied there by a
   fetch rule in reverse (`push = [{ from = "kernel.config", to = "linux/.config" }]`), or a
   `KCONFIG_CONFIG` file in the tree. Cross builds use `ARCH` and `CROSS_COMPILE` or `LLVM=1` from a
   build environment (build-environments E5).
-- FreeBSD: on a FreeBSD host, `make buildworld buildkernel` with `MAKEOBJDIRPREFIX` in scratch. On
+- FreeBSD: on a FreeBSD host, `make buildworld buildkernel` with `MAKEOBJDIRPREFIX` under the output root. On
   Linux and macOS hosts, FreeBSD's own cross-build path, `tools/build/make.py`, with LLVM from a
   build environment [?] task 4.3. Installing goes to a staging root with `-DNO_ROOT` and a
   metadata log, never to the host's `/`.
@@ -208,11 +237,11 @@ setting `scratch_store` per host or tree picks the store:
 
 ### T7. `acola init` and `--explain`
 
-- `acola init` detects presets and writes a commented `.acola.toml` with the host, scratch,
+- `acola init` detects presets and writes a commented `.acola` with the host, output directory,
   fetch, test (T11) and environment entries that apply, each commented out where the default is
   right.
 - `acola --explain [HOST] [-- CMD]` prints, for the build it would run: the tree root and id,
-  presets, scratch and fetch rules, the environment (build-environments), and which shim or
+  presets, output directories and fetch rules, the environment (build-environments), and which shim or
   command runs. When CMD is a test stage (T11), it also prints the target the tests will run for,
   any override or fallback, and where each report will land.
 
@@ -232,12 +261,12 @@ setting `scratch_store` per host or tree picks the store:
 |---|---|---|---|
 | `go vet`, golangci-lint, staticcheck | `go` shim; `golangci-lint`, `staticcheck` shims | Go caches, golangci-lint's cache in the host user's home | output, report files |
 | govulncheck | `govulncheck` shim | module cache, vulnerability database | output, `-format sarif` or `json` files |
-| `cargo check`, `cargo clippy`, cargo-audit, cargo-deny | `cargo` shim | `target/` (scratch), advisory database | output |
-| tsc (`--noEmit`), ESLint | `npx`, `npm`, `bunx`, `bun`, `tsc` and `eslint` shims | `node_modules/` (scratch), ESLint's cache in scratch | output, report files |
-| mypy, Ruff, Pylint | `mypy`, `ruff`, `pylint` shims | `.mypy_cache/`, `.ruff_cache/` as scratch | output |
-| `dotnet format --verify-no-changes`, Roslyn analyzers, `dotnet list package --vulnerable` | `dotnet` shim | `obj/` (scratch), NuGet caches | output, SARIF from `-p:ErrorLog=` |
+| `cargo check`, `cargo clippy`, cargo-audit, cargo-deny | `cargo` shim | `target/` (output directory), advisory database | output |
+| tsc (`--noEmit`), ESLint | `npx`, `npm`, `bunx`, `bun`, `tsc` and `eslint` shims | `node_modules/` (output directory), ESLint's cache under the output root | output, report files |
+| mypy, Ruff, Pylint | `mypy`, `ruff`, `pylint` shims | `.mypy_cache/`, `.ruff_cache/` as output directories | output |
+| `dotnet format --verify-no-changes`, Roslyn analyzers, `dotnet list package --vulnerable` | `dotnet` shim | `obj/` (output directory), NuGet caches | output, SARIF from `-p:ErrorLog=` |
 | pip-audit, Bandit | `uv` shim (`uv run`), `pip-audit` and `bandit` shims | — | output, JSON reports |
-| Credo, Dialyzer | `mix` shim | `_build/` with Dialyzer's PLTs (scratch) | output |
+| Credo, Dialyzer | `mix` shim | `_build/` with Dialyzer's PLTs (output directory) | output |
 | clang-tidy, cppcheck | `clang-tidy`, `cppcheck` shims | the build directory with the host's `compile_commands.json` | output, fix files |
 | Trivy, Grype, Semgrep, gitleaks, ShellCheck, hadolint | a shim each | vulnerability and rule databases in the host user's cache | output, SARIF and JSON reports |
 
@@ -271,7 +300,7 @@ builds for the host and nobody sets a target.
 reports they write. acola uses the list for three things: report fetching and path rewriting,
 the target check below, and `--explain`. Any other command runs as a build does.
 
-| Preset | Test stage | Reports in scratch that come back |
+| Preset | Test stage | Reports in output directories that come back |
 |---|---|---|
 | Cargo | `cargo test`, `cargo nextest run`, `cargo llvm-cov` | `target/nextest/*/junit.xml`, `target/llvm-cov/` |
 | Go | `go test`, `gotestsum` | none: `-coverprofile` and gotestsum's `--junitfile` write where the user says, and `-json` goes to stdout |
@@ -284,7 +313,7 @@ the target check below, and `--explain`. Any other command runs as a build does.
 | SwiftPM | `swift test` | none: `--xunit-output` writes where the user says |
 | Make | `make test`, `make check` | none |
 
-- `[test] commands` in `.acola.toml` replaces a preset's list, as every `.acola.toml` entry
+- `[test] commands` in `.acola` replaces a preset's list, as every `.acola` entry
   overrides its preset (T3). For example, it can take `package` out of Maven's list, or add a
   project's own `make unit`.
 - A preset's report paths are those in the table, plus reports in the tree and the files named
@@ -300,7 +329,7 @@ the target check below, and `--explain`. Any other command runs as a build does.
   - Anything else at a report path (HTML, JaCoCo XML, text, JSON) comes back unrewritten.
 
   `[test] reports` adds globs relative to the tree root, as `{ path, format }`. Report paths
-  under a scratch path come back like fetched files (T4), and the rest come back as any output
+  under an output directory come back like fetched files (T4), and the rest come back as any output
   does.
 - Build-only forms (`cargo test --no-run`, `go test -c`) keep any pinned target, with neither
   override nor fallback, since they run nothing.
@@ -311,7 +340,7 @@ the target check below, and `--explain`. Any other command runs as a build does.
 - Paths in reports name the mount path, as in T5, and are already local with `same_path`. Without
   it, acola rewrites the mount prefix to the local root in report files of the three formats
   above, and only in those; it sniffs no content. The rewrite happens on the client after the
-  build. A report in scratch keeps the mount path in the host's copy; a report in the tree has
+  build. A report in an output directory keeps the mount path in the host's copy; a report in the tree has
   only the local copy, which then names the local root. A report then compares equal to one from
   the same command run directly on the host, apart from that prefix. Paths in the test output itself are not rewritten (T5).
 - Go's cover profiles name packages, not paths. coverage.py's `.coverage` is a database that
@@ -337,7 +366,7 @@ the target check below, and `--explain`. Any other command runs as a build does.
     build directory's `CMakeFiles/<version>/CMakeSystem.cmake` records them. A toolchain file that
     does not cross-compile, such as vcpkg's without a chainloaded one, is not a pin.
   - Maven, Gradle, Python, Bun, npm: none at test time. The JVM, the interpreter or Bun is the
-    target, and native parts in scratch are built on the host. Package managers that pin an OS or
+    target, and native parts in output directories are built on the host. Package managers that pin an OS or
     CPU (npm's `os` and `cpu`, `supportedArchitectures` in yarn and pnpm) act at install time,
     which is a build.
 - The host can run a target if one of these holds:
@@ -369,7 +398,7 @@ the target check below, and `--explain`. Any other command runs as a build does.
   | Cargo | `CARGO_BUILD_TARGET=<host triple>`, which beats `build.target` in config files [v] below; outputs go to `target/<host triple>/`, which the Cargo fetch rules leave out for that run (T3), since they do not run on the client |
   | Go | `GOOS` and `GOARCH` set to `go env GOHOSTOS GOHOSTARCH`, which beats the `go env -w` file. `GOARM`, `GOAMD64`, `CC` and `CGO_ENABLED` are unset in the variables; values from the `go env -w` file stay, and the override line names them |
   | .NET | `-p:RuntimeIdentifier=<host rid>` added to `dotnet test`: a global property, which beats one set in a project file, while a variable does not. Whether it works on a solution as well as on a project is [?] task 3.4 |
-  | CMake | the one exception to "variables only": acola configures a second build directory in scratch with the original cache entries minus `CMAKE_TOOLCHAIN_FILE`, `CMAKE_SYSTEM_NAME`, `CMAKE_SYSTEM_PROCESSOR`, `CMAKE_SYSTEM_VERSION`, `CMAKE_CROSSCOMPILING_EMULATOR`, `CMAKE_FIND_ROOT_PATH*` and the compiler and sysroot entries, builds there, and runs `ctest --test-dir` there, even for a plain `ctest`; the override line says so. Reports come from that directory and land where they would from the original build directory. With vcpkg, its toolchain file stays, the chainloaded one goes, and `VCPKG_TARGET_TRIPLET` becomes the host's triplet |
+  | CMake | the one exception to "variables only": acola configures a second build directory under the output root with the original cache entries minus `CMAKE_TOOLCHAIN_FILE`, `CMAKE_SYSTEM_NAME`, `CMAKE_SYSTEM_PROCESSOR`, `CMAKE_SYSTEM_VERSION`, `CMAKE_CROSSCOMPILING_EMULATOR`, `CMAKE_FIND_ROOT_PATH*` and the compiler and sysroot entries, builds there, and runs `ctest --test-dir` there, even for a plain `ctest`; the override line says so. Reports come from that directory and land where they would from the original build directory. With vcpkg, its toolchain file stays, the chainloaded one goes, and `VCPKG_TARGET_TRIPLET` becomes the host's triplet |
 
 - A target on the command line is explicit and never overridden: acola's `--target` (E5);
   Cargo's `--target`, `--config build.target` and `env CARGO_BUILD_TARGET=... cargo test`;
@@ -391,7 +420,7 @@ the target check below, and `--explain`. Any other command runs as a build does.
 GPU, audio), the client's OS (macOS frameworks and Keychain, the Windows registry, Xcode and its
 simulators), a GUI session, or a service listening on the client's loopback.
 
-- Declared: `[test] remote = false` in `.acola.toml`, with `[test] reason = "..."`.
+- Declared: `[test] remote = false` in `.acola`, with `[test] reason = "..."`.
 - Detected: some presets know tests that the host cannot run:
   - `swift test` with a test target that links an Apple framework
     (`linkerSettings: .linkedFramework(...)`) without a platform condition, on a host that is
@@ -409,7 +438,7 @@ simulators), a GUI session, or a service listening on the client's loopback.
   - `local` (default): the same command runs on the client with the local tool, as a shim
     without `ACOLA_HOST` would (T2), and its exit code is acola's. If the client has no such
     tool, acola names it and exits 127. `ctest` and `cmake --build <dir> --target test` only run
-    what a build directory holds, and that directory is scratch on the host. So `local` runs
+    what a build directory holds, and that directory is an output directory on the host. So `local` runs
     them only if the client has that build directory configured; otherwise acola acts as `fail`
     and says why, since CTest without tests would exit 0.
   - `skip`: nothing runs, and acola exits 0.
@@ -425,10 +454,10 @@ host the development host, a Linux VM (Ubuntu 26.04, x86-64, 16 vCPUs, kernel 7.
 toolchains in the user's home (Rust 1.100.1, Go 1.27.4), on 2026-12-05. Nothing was set up for
 tests beyond what builds need.
 
-- [v] `cargo test --workspace` in `native/`, with `target` in `.acola-scratch`: 11 test binaries,
+- [v] `cargo test --workspace` in `native/`, with `target` as an output directory: 11 test binaries,
   153 passed, 0 failed, exit code 0, the same as the same command run directly on the host from
   an unpacked copy of the tree. Times are rough, since the development host is not for timed
-  runs. It took 148 s cold (crates downloaded and the workspace built in scratch) against 117 s
+  runs. It took 148 s cold (crates downloaded and the workspace built in the output directory) against 117 s
   directly on the host. Warm, with nothing to compile, it took 140 s
   against 98 s, so the prototype added about 30–40 s (31 s cold, 42 s warm). One suite alone
   takes about 103 s in both, waiting on its own timers. Where the added time goes (Cargo's
@@ -451,13 +480,13 @@ tests beyond what builds need.
   - The prototype sends the build's stdout to stderr (native-protocol D21), so a test runner's
     stdout, such as `go test -json`, does not reach acola's stdout there. The native version
     keeps the streams apart.
-  - Without `.acola-scratch`, `target/` would be written back to the client over the link. A
-    test stage needs the Cargo preset's scratch as much as a build does.
+  - Without `target` as an output directory, `target/` would be written back to the client over
+    the link. A test stage needs the Cargo preset's output directory as much as a build does.
 
 ## Risks / Trade-offs
 
 - [A preset guesses wrong (an artifact kept on the host, or a huge directory sent back)] →
-  `--explain` shows it, `.acola.toml` overrides it, and statistics name the largest results.
+  `--explain` shows it, `.acola` overrides it, and statistics name the largest results.
 - [Shims shadow local tools] → without `ACOLA_HOST` they run the local tool; `acola shims
   --remove` takes them out.
 - [`same_path` builds a private root on Linux only] → elsewhere paths differ; the examples show
@@ -467,7 +496,7 @@ tests beyond what builds need.
 
 ## Migration Plan
 
-- After native-protocol's M1: presets, shims, scratch, fetch, checks and scans, unit tests,
+- After native-protocol's M1: presets, shims, output directories, fetch, checks and scans, unit tests,
   `init`, `--explain`, examples (groups 1–3). Task 1.4 needs only the prototype.
 - After M4 and build-environments' image provider: large trees (group 4).
 

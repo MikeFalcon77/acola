@@ -15,10 +15,10 @@ own under their own account.
   own isolation backends later. It serves one-shot and persistent sessions of several clients at
   once.
 - Isolation between clients: each session runs in its own user, mount and PID namespaces and its
-  own cgroup (Linux), sees only its own tree, scratch directories and processes, and is killed
+  own cgroup (Linux), sees only its own tree, output directories and processes, and is killed
   whole when it ends. One client's runaway build cannot starve or crash another's.
-- Limits per client (running builds, memory, CPU weight, processes, RAM store, scratch space), a
-  queue when the server is full, clients served in turn, and drain for maintenance.
+- Limits per client (running builds, memory, CPU weight, processes, RAM store,
+  output-directory space), a queue when the server is full, clients served in turn, and drain for maintenance.
 - Access: an ssh bridge, ssh forwarding of the server's Unix socket, or direct TLS. Each client
   has its own key; `acola --key-gen` on the client, `acola-server client add` on the server.
 - Observability: Prometheus `/metrics`, `/healthz` and `/readyz`, on localhost by default.

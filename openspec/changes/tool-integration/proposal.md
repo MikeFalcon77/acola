@@ -17,10 +17,10 @@ case, out-of-tree output directories, and tens of thousands of files read per bu
 - A switch like `CC=distcc`: shims for `cargo`, `go`, `make`, `cmake`, `ninja`, `mvn`, `gradle`,
   `npm`, `bun`, `dotnet`, `uv` and friends on PATH; with `ACOLA_HOST` set they build remotely, without it they run the
   local tool.
-- Presets per tool, detected from the tree: what stays on the host as scratch, which artifacts come
+- Presets per tool, detected from the tree: what stays on the host in output directories, which artifacts come
   back, which caches live in the host user's home.
-- A persistent scratch directory per tree on the host (`$ACOLA_SCRATCH`), for in-tree scratch
-  paths and for out-of-tree outputs such as a kernel's `O=` directory or FreeBSD's
+- A persistent output root per tree on the host (`$ACOLA_OUTPUT`), for in-tree output
+  directories and for out-of-tree outputs such as a kernel's `O=` directory or FreeBSD's
   `MAKEOBJDIRPREFIX`, with rules that fetch chosen artifacts back.
 - Local paths in outputs that name files (`compile_commands.json`), and on Linux hosts an option to
   mount the tree at the same path as on the local machine.
@@ -32,7 +32,7 @@ case, out-of-tree output directories, and tens of thousands of files read per bu
   target is set, so tests run for the host's own arch. A pinned target the host cannot run is
   overridden with the host's target (unless the project keeps it), and acola says so. Tests that
   need the client run locally, are skipped, or fail, with a message.
-- `acola init` writes a commented `.acola.toml` from what it detects; `acola --explain` shows
+- `acola init` writes a commented `.acola` from what it detects; `acola --explain` shows
   what applies to a build.
 - Example projects for each tool, which are also the integration tests.
 
@@ -41,7 +41,7 @@ case, out-of-tree output directories, and tens of thousands of files read per bu
 ### New Capabilities
 
 - `build-tool-integration`: unmodified builds of popular tools, the shim switch, presets, the
-  persistent scratch directory, artifact fetching, paths in outputs, unit tests on the build
+  persistent output directories, artifact fetching, paths in outputs, unit tests on the build
   host, and large source trees.
 
 ### Modified Capabilities
@@ -50,9 +50,9 @@ None: the capabilities this builds on are not archived yet.
 
 ## Impact
 
-- Code: presets, shims, `acola init` and `--explain` in the client; the scratch root, fetch rules
+- Code: presets, shims, `acola init` and `--explain` in the client; the output root, fetch rules
   and the same-path mount in the agent.
-- Users: nothing to change in projects; an optional `.acola.toml`.
+- Users: nothing to change in projects; an optional `.acola`.
 - Hosts: the tools themselves come from the host or from a build environment (change
   build-environments).
 - Order: after native-protocol's M1, large trees after M4

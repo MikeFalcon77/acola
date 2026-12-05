@@ -22,7 +22,7 @@ check() { # check NAME CONDITION...
 run() { (cd "$ex/$1" && shift && timeout $tkill 120 "$rb" "$@"); }
 
 "$rb" --install "$host" || exit 1
-rm -rf "$ex/hello-c/hello" "$ex/scratch-c/bin" "$ex/scratch-c/obj" "$ex/hello-go/bin"
+rm -rf "$ex/hello-c/hello" "$ex/output-c/bin" "$ex/output-c/obj" "$ex/hello-go/bin"
 
 run hello-c "$host" make >/dev/null 2>&1
 check "C build writes back to the local tree" test -x "$ex/hello-c/hello"
@@ -43,10 +43,10 @@ check "mount invisible outside the namespace" test "$(echo $seen)" = "0 0"
 run hello-c -R "$host" touch x 2>/dev/null
 check "-R makes the tree read-only" test ! -e "$ex/hello-c/x"
 
-run scratch-c "$host" sh -c 'make && make' >"$ex/scratch-c/.log" 2>&1
-check "scratch build and incremental rebuild" grep -q "is up to date" "$ex/scratch-c/.log"
-check "scratch objects stay remote" test -z "$(ls -A "$ex/scratch-c/obj")"
-rm -f "$ex/scratch-c/.log"
+run output-c "$host" sh -c 'make && make' >"$ex/output-c/.log" 2>&1
+check "output dirs: build and incremental rebuild" grep -q "is up to date" "$ex/output-c/.log"
+check "output dir objects stay remote" test -z "$(ls -A "$ex/output-c/obj")"
+rm -f "$ex/output-c/.log"
 
 run hello-go "$host" go build -o bin/hello . 2>/dev/null
 check "Go build" sh -c "file '$ex/hello-go/bin/hello' | grep -q 'ELF 64-bit'"

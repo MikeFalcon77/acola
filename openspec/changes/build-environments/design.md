@@ -67,7 +67,7 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
   by digest), unpacks the layers into the store with every file owned by the agent's user, and
   keeps them read-only.
 - A build in an image environment runs in user, mount and PID namespaces with the image's root
-  file system, `/proc`, `/dev` (a minimal set), the tree at its mount path, the scratch root and
+  file system, `/proc`, `/dev` (a minimal set), the tree at its mount path, the output root and
   the host's resolver configuration. No daemon: Docker and Podman are not needed.
 - `packages` are installed into a layer of their own on top of the image, by running the image's
   package manager as root inside a user namespace (apt with its sandbox user set to root, dnf,
@@ -145,10 +145,10 @@ RUSTFLAGS = "-C target-cpu=x86-64-v2"
 ### E8. Easy to use
 
 - `acola env add <item>` (`rust`, `go`, `zig`, `node@22`, `target aarch64-linux`, `package
-  libssl-dev`) edits `.acola.toml`; `acola env show HOST` prints the resolved environment and
+  libssl-dev`) edits `.acola`; `acola env show HOST` prints the resolved environment and
   whether it is installed; `acola env install HOST` installs ahead of a build.
 - `native/examples/cross/` has one project per tool and target pair (Rust, Go with cgo, C with
-  CMake, C with Make, the Linux kernel for arm64, a FreeBSD kernel), each with its `.acola.toml`
+  CMake, C with Make, the Linux kernel for arm64, a FreeBSD kernel), each with its `.acola`
   and the one command that builds it.
 
 ## Risks / Trade-offs

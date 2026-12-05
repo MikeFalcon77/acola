@@ -50,7 +50,7 @@ itself, and demand traffic never waits behind bulk.
 ### New Capabilities
 
 - `remote-build`: running a command on a build host against the local tree: start, isolation,
-  scratch directories, exit code, cleanup, statistics.
+  output directories, exit code, cleanup, statistics.
 - `tree-transport`: the wire protocol and its transports: framing, negotiation, priority classes
   in both directions, pacing, compression, ssh and direct connections, extra channels.
 - `remote-tree-view`: what the build sees: lookups, listings, reads, concurrency, consistency
@@ -69,7 +69,7 @@ None: the project has no specs yet.
 - New code: `native/` (Cargo workspace, tests, benchmarks). `sshfs/` is untouched.
 - Build host: Unix with FUSE: Linux with unprivileged user namespaces now, FreeBSD and macOS
   later through a remote platform layer. New files under `~/.acola/work/<tree id>/`: per-tree
-  encrypted metadata caches and kept outputs, scratch directories, per-session staging. No root.
+  encrypted metadata caches and kept outputs, output directories, per-session staging. No root.
 - Client: gates run now from an older Intel Mac client; modern Apple Silicon Macs and modern
   Intel machines repeat them later;
   older machines like a 2020 Intel MacBook are supported and never slower than

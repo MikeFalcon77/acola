@@ -1,0 +1,44 @@
+#!/bin/sh
+# acola-output-dirs [ROOT]: print the string entries of the top-level `output_dirs` array in
+# ROOT/.acola (TOML), one path per line, for the agent, which does not parse TOML. The array may
+# span lines. Inline tables ({ dir, var }, { marker, dir }) are native acola's only: skipped
+# with a warning.
+set -eu
+f=${1:-.}/.acola
+[ -f "$f" ] || exit 0
+awk '
+function warn(v) { print "acola-output-dirs: skipping " v > "/dev/stderr" }
+# Prints the strings at the top of the array in s; s starts after `output_dirs =`.
+function scan(s,   n, i, c, q, d, b, item, tab) {
+	n = length(s)
+	for (i = 1; i <= n; i++) {
+		c = substr(s, i, 1)
+		if (b > 0) tab = tab c
+		if (q != "") {
+			# An escape in a basic string: the next character is part of it.
+			if (c == "\\" && q == "\"") c = substr(s, ++i, 1)
+			else if (c == q) c = ""
+			if (c != "") item = item c
+			else {
+				q = ""
+				if (b == 0 && d == 1) print item
+			}
+		} else if (c == "\"" || c == "\047") {
+			q = c
+			item = ""
+		} else if (c == "#") {
+			while (i < n && substr(s, i + 1, 1) != "\n") i++
+		} else if (c == "{") {
+			if (b++ == 0) tab = c
+		} else if (c == "}") {
+			if (--b == 0) warn(tab)
+		} else if (c == "[") d++
+		else if (c == "]" && --d == 0) return
+	}
+}
+# A table header ends the top level.
+!found && /^[ \t]*\[/ { exit }
+!found && /^[ \t]*output_dirs[ \t]*=/ { found = 1; sub(/^[^=]*=/, "") }
+found { buf = buf $0 "\n" }
+END { scan(buf) }
+' "$f"

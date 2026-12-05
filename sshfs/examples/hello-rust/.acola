@@ -1,2 +1,2 @@
 # cargo output stays on the build host
-target
+output_dirs = ["target"]

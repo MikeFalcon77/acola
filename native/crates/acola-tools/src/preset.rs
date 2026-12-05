@@ -30,17 +30,17 @@ pub enum Preset {
     FreeBsdSrc,
 }
 
-/// A scratch directory: stays on the host, under the tree's scratch root.
+/// An output directory: stays on the host, under the tree's output root.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
-pub enum Scratch {
+pub enum OutputDir {
     /// A path relative to the tree root. Its last component may be a glob (`cmake-build-*`),
     /// which matches only directories that exist when the plan is made.
     InTree(String),
     /// `dir` next to every file, at any depth, whose name matches the glob `marker`
     /// (`target/` beside each `pom.xml`).
     InEachDirWith { marker: String, dir: String },
-    /// `dir` under the scratch root, given to the tool as the variable `var`
+    /// `dir` under the output root, given to the tool as the variable `var`
     /// (`KBUILD_OUTPUT`). The command line is never changed.
     OutOfTree { dir: String, var: String },
 }
@@ -60,9 +60,9 @@ pub enum Kind {
     Artifact,
 }
 
-/// Files under a scratch directory that come back to the local tree. The pattern is a glob
-/// relative to each scratch directory of the same rules (a preset's, or the top level of
-/// `.acola.toml`); `*` does not cross `/`. In `.acola.toml` either `"glob"` or
+/// Files under an output directory that come back to the local tree. The pattern is a glob
+/// relative to each output directory of the same rules (a preset's, or the top level of
+/// `.acola`); `*` does not cross `/`. In `.acola` either `"glob"` or
 /// `{ pattern = "glob", kind = "executable" }`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(from = "ReturnToml")]
@@ -94,8 +94,8 @@ impl From<ReturnToml> for Return {
     }
 }
 
-/// A variable a preset sets for the build. `{scratch}`, `{mount}` and `{local}` in the value
-/// stand for the scratch root, the tree's mount path on the host and the local tree root.
+/// A variable a preset sets for the build. `{output}`, `{mount}` and `{local}` in the value
+/// stand for the output root, the tree's mount path on the host and the local tree root.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Var {
     pub value: String,
@@ -103,8 +103,8 @@ pub struct Var {
     pub one_shot: bool,
 }
 
-/// A copy between the scratch root and the local tree. For fetch, `from` is relative to the
-/// scratch root (a glob) and `to` to the tree root; for push the other way round. A `to` that is
+/// A copy between the output root and the local tree. For fetch, `from` is relative to the
+/// output root (a glob) and `to` to the tree root; for push the other way round. A `to` that is
 /// empty or ends in `/` is a directory, and each file keeps its name.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -114,16 +114,16 @@ pub struct Transfer {
     pub to: String,
 }
 
-/// A preset's defaults; every field can be replaced in `.acola.toml`.
+/// A preset's defaults; every field can be replaced in `.acola`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rules {
     /// Commands the preset expects on the host, named before the build when missing (T1).
     pub tools: Vec<String>,
-    pub scratch: Vec<Scratch>,
-    /// What comes back from the scratch directories. Outside them, everything the build writes
+    pub output_dirs: Vec<OutputDir>,
+    /// What comes back from the output directories. Outside them, everything the build writes
     /// does.
     pub returns: Vec<Return>,
-    /// Globs, relative to each scratch directory, that stay on the host although a return rule
+    /// Globs, relative to each output directory, that stay on the host although a return rule
     /// matches.
     pub keep: Vec<String>,
     pub fetch: Vec<Transfer>,
@@ -137,19 +137,19 @@ fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| x.to_string()).collect()
 }
 
-fn in_tree(v: &[&str]) -> Vec<Scratch> {
-    v.iter().map(|x| Scratch::InTree(x.to_string())).collect()
+fn in_tree(v: &[&str]) -> Vec<OutputDir> {
+    v.iter().map(|x| OutputDir::InTree(x.to_string())).collect()
 }
 
-fn each(marker: &str, dir: &str) -> Scratch {
-    Scratch::InEachDirWith {
+fn each(marker: &str, dir: &str) -> OutputDir {
+    OutputDir::InEachDirWith {
         marker: marker.into(),
         dir: dir.into(),
     }
 }
 
-fn out_of_tree(dir: &str, var: &str) -> Scratch {
-    Scratch::OutOfTree {
+fn out_of_tree(dir: &str, var: &str) -> OutputDir {
+    OutputDir::OutOfTree {
         dir: dir.into(),
         var: var.into(),
     }
@@ -179,7 +179,7 @@ fn one_shot(vars: &[(&str, &str, bool)]) -> BTreeMap<String, Var> {
 /// Cargo's own directories inside `target/<profile>/`; they stay on the host.
 const CARGO_INTERNAL: &str = "{deps,build,incremental,.fingerprint,examples}";
 
-/// The presets with their names in `.acola.toml` (`presets = [...]`, `[preset.<name>]`).
+/// The presets with their names in `.acola` (`presets = [...]`, `[preset.<name>]`).
 const NAMES: [(Preset, &str); 17] = [
     (Preset::Cargo, "cargo"),
     (Preset::Go, "go"),
@@ -251,7 +251,7 @@ impl Preset {
         all
     };
 
-    /// The name used in `.acola.toml`.
+    /// The name used in `.acola`.
     pub fn name(self) -> &'static str {
         NAMES
             .iter()
@@ -296,7 +296,7 @@ impl Preset {
         match self {
             Preset::Cargo => {
                 r.tools = s(&["cargo"]);
-                r.scratch = in_tree(&["target"]);
+                r.output_dirs = in_tree(&["target"]);
                 // Directly in `<profile>/` and `<triple>/<profile>/`.
                 r.returns = vec![ret("*/*", Artifact), ret("*/*/*", Artifact)];
                 r.keep = vec![
@@ -312,20 +312,20 @@ impl Preset {
             Preset::Make => r.tools = s(&["make"]),
             Preset::CMake => {
                 r.tools = s(&["cmake"]);
-                r.scratch = in_tree(&["build", "cmake-build-*"]);
+                r.output_dirs = in_tree(&["build", "cmake-build-*"]);
                 r.returns = vec![ret("**", Artifact), ret("compile_commands.json", Any)];
                 r.keep = s(&["**/CMakeFiles/**"]);
             }
             Preset::Maven => {
                 r.tools = s(&["mvn", "java"]);
-                r.scratch = vec![each("pom.xml", "target")];
+                r.output_dirs = vec![each("pom.xml", "target")];
                 r.returns = vec![ret("*.{jar,war,ear}", Any)];
                 r.host_caches = s(&["~/.m2"]);
             }
             Preset::Gradle => {
                 r.tools = s(&["java"]);
-                r.scratch = vec![
-                    Scratch::InTree(".gradle".into()),
+                r.output_dirs = vec![
+                    OutputDir::InTree(".gradle".into()),
                     each("build.gradle{,.kts}", "build"),
                 ];
                 r.returns = vec![ret("{libs,distributions}/**", Any)];
@@ -333,17 +333,17 @@ impl Preset {
             }
             Preset::Node => {
                 r.tools = s(&["node"]);
-                r.scratch = vec![each("package.json", "node_modules")];
+                r.output_dirs = vec![each("package.json", "node_modules")];
                 r.host_caches = s(&["~/.npm", "~/.cache/yarn", "~/.local/share/pnpm"]);
             }
             Preset::Bun => {
                 r.tools = s(&["bun"]);
-                r.scratch = vec![each("package.json", "node_modules")];
+                r.output_dirs = vec![each("package.json", "node_modules")];
                 r.host_caches = s(&["~/.bun/install/cache"]);
             }
             Preset::DotNet => {
                 r.tools = s(&["dotnet"]);
-                r.scratch = vec![each("*.{csproj,fsproj,vbproj}", "obj")];
+                r.output_dirs = vec![each("*.{csproj,fsproj,vbproj}", "obj")];
                 r.host_caches = s(&["~/.nuget/packages"]);
                 r.vars = one_shot(&[
                     ("MSBUILDDISABLENODEREUSE", "1", true),
@@ -353,31 +353,31 @@ impl Preset {
             }
             Preset::Python => {
                 r.tools = s(&["python3"]);
-                r.scratch = in_tree(&[".venv", "build", ".tox", ".nox"]);
-                r.scratch
+                r.output_dirs = in_tree(&[".venv", "build", ".tox", ".nox"]);
+                r.output_dirs
                     .push(out_of_tree("pycache", "PYTHONPYCACHEPREFIX"));
                 r.host_caches = s(&["~/.cache/uv", "~/.cache/pip"]);
             }
             Preset::Meson => {
                 r.tools = s(&["meson", "ninja"]);
-                r.scratch = in_tree(&["build", "builddir", "subprojects/packagecache"]);
+                r.output_dirs = in_tree(&["build", "builddir", "subprojects/packagecache"]);
                 r.returns = vec![ret("**", Artifact), ret("compile_commands.json", Any)];
                 r.keep = s(&["**/meson-private/**", "**/meson-logs/**", "**/*.p/**"]);
             }
             Preset::Zig => {
                 r.tools = s(&["zig"]);
-                r.scratch = in_tree(&[".zig-cache"]);
+                r.output_dirs = in_tree(&[".zig-cache"]);
                 r.host_caches = s(&["~/.cache/zig"]);
             }
             Preset::SwiftPm => {
                 r.tools = s(&["swift"]);
-                r.scratch = in_tree(&[".build"]);
+                r.output_dirs = in_tree(&[".build"]);
                 r.returns = vec![ret("{release,debug}/*", Executable)];
                 r.host_caches = s(&["~/.cache/org.swift.swiftpm"]);
             }
             Preset::Sbt => {
                 r.tools = s(&["sbt"]);
-                r.scratch = vec![
+                r.output_dirs = vec![
                     each("build.sbt", "target"),
                     each("build.sbt", "project/target"),
                 ];
@@ -386,20 +386,20 @@ impl Preset {
             }
             Preset::Mix => {
                 r.tools = s(&["erl"]);
-                r.scratch = in_tree(&["_build", "deps"]);
+                r.output_dirs = in_tree(&["_build", "deps"]);
                 r.returns = vec![ret("*/rel/**", Any)];
                 r.host_caches = s(&["~/.hex", "~/.mix", "~/.cache/rebar3"]);
             }
             Preset::LinuxKernel => {
                 r.tools = s(&["make"]);
-                r.scratch = vec![out_of_tree("linux", "KBUILD_OUTPUT")];
+                r.output_dirs = vec![out_of_tree("linux", "KBUILD_OUTPUT")];
                 r.fetch = vec![Transfer {
                     from: "linux/arch/*/boot/*Image".into(),
                     to: "".into(),
                 }];
             }
             Preset::FreeBsdSrc => {
-                r.scratch = vec![out_of_tree("obj", "MAKEOBJDIRPREFIX")];
+                r.output_dirs = vec![out_of_tree("obj", "MAKEOBJDIRPREFIX")];
             }
         }
         r

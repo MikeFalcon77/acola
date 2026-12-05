@@ -13,7 +13,9 @@ if [ "${1-}" != --inner ]; then
 	case $1 in */* | .* | '') echo "acola-agent: bad id: $1" >&2 && exit 2 ;; esac
 	work=$base/work/$1
 	shift
-	mkdir -p "$work/src" "$work/scratch" "$work/run"
+	# Output directories used to be kept in scratch/: keep a tree's warm state.
+	[ -e "$work/output" ] || [ ! -d "$work/scratch" ] || mv "$work/scratch" "$work/output"
+	mkdir -p "$work/src" "$work/output" "$work/run"
 	# Own PID namespace: once unshare dies, --kill-child kills the whole build.
 	exec 3<&0
 	unshare --user --map-root-user --mount --propagation private \
@@ -88,19 +90,20 @@ until mountpoint -q "$src"; do
 	sleep 0.1
 done
 
-# .acola-scratch: one relative path per line, kept on this host's disk.
-if [ -f "$src/.acola-scratch" ]; then
+# .acola-output-dirs, written by the client from .acola: one relative path per line, kept
+# on this host's disk.
+if [ -f "$src/.acola-output-dirs" ]; then
 	while IFS= read -r p || [ -n "$p" ]; do
-		case $p in '' | '#'*) continue ;; /* | *..*)
-			echo "acola-agent: skipping scratch path $p" >&2
+		case $p in '') continue ;; /* | *..*)
+			echo "acola-agent: skipping output dir $p" >&2
 			continue
 			;;
 		esac
 		p=${p%/}
-		mkdir -p "$work/scratch/$p"
+		mkdir -p "$work/output/$p"
 		[ -d "$src/$p" ] || mkdir -p "$src/$p"
-		mount --bind "$work/scratch/$p" "$src/$p"
-	done <"$src/.acola-scratch"
+		mount --bind "$work/output/$p" "$src/$p"
+	done <"$src/.acola-output-dirs"
 fi
 
 # Optional toolchain setup on this host (PATH, JAVA_HOME, CARGO_HOME…): a file, or a directory

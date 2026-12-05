@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs on the build host: build in scratch target/, copy the jar back.
+# Runs on the build host: build in the output dir target/, copy the jar back.
 set -eu
 mvn -q -B package
 mkdir -p dist

@@ -45,7 +45,7 @@ build that fills memory), not against a hostile client: a client the user does n
 server under another account or another host.
 
 - Each session runs in its own user namespace (only the user's uid mapped, so no `newuidmap`), its
-  own mount namespace and its own PID namespace. The build sees its tree, its scratch and kept
+  own mount namespace and its own PID namespace. The build sees its tree, its output directories and kept
   outputs (native-protocol D24, D25), a private `/tmp`, and the environments store read-only;
   `~/.acola/` and the server's runtime directory are covered with empty mounts, so other
   clients' work directories and sockets are out of sight.
@@ -71,9 +71,9 @@ server under another account or another host.
 - Admission: `max_builds` for the server (default: number of CPUs, est.) and per client. A build
   over either limit waits. Clients' queues are served in turn; within a client, in order of
   arrival. The client prints one line with its queue position, and `--stats` shows the wait.
-- Space: limits per client for the RAM store and for scratch space. Over the scratch limit, the
-  client's least recently used scratch directories are removed; they hold only rebuildable
-  outputs. New builds wait while free disk space is under the threshold, and `/readyz` fails.
+- Space: limits per client for the RAM store and for output directories. Over the output
+  limit, the client's least recently used output directories are removed; they hold only
+  rebuildable outputs. New builds wait while free disk space is under the threshold, and `/readyz` fails.
 
 ### D4. Access and client identity
 
@@ -93,7 +93,7 @@ server under another account or another host.
 - The client authenticates the server by ssh's host key check, or for TLS by the server's key
   given to the client in its configuration (or by the coordinator in cluster mode).
 - Revocation: `client disable` refuses new connections at once and ends running sessions within
-  10 s; `client remove` also deletes the client's RAM store, scratch and work directories.
+  10 s; `client remove` also deletes the client's RAM store, output and work directories.
 
 ### D5. Sessions
 
@@ -151,7 +151,7 @@ the specs state what each backend must guarantee. No backend needs root.
 | `acola_server_fuse_requests_total` | counter | op |
 | `acola_server_cache_requests_total` | counter | kind (metadata, content), result (hit, miss) |
 | `acola_server_ram_store_bytes` | gauge | client |
-| `acola_server_scratch_bytes` | gauge | client |
+| `acola_server_output_bytes` | gauge | client |
 | `acola_server_client_cpu_seconds_total` | counter | client |
 | `acola_server_client_memory_bytes` | gauge | client |
 | `acola_server_client_oom_kills_total` | counter | client |
@@ -174,7 +174,7 @@ the specs state what each backend must guarantee. No backend needs root.
 - Without cgroup delegation the Linux server still starts, with `RLIMIT_*` limits and a session
   holder as reaper (`PR_SET_CHILD_SUBREAPER`) instead; `check` and `/readyz` say limits are weak.
 
-### D10. Scratch stores on a server
+### D10. Output stores on a server
 
 - Tool-integration T10 applies per client and tree work directory (D2); `tmpfs` counts against the
   client's memory limit (D3).

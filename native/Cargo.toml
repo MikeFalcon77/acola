@@ -14,6 +14,7 @@ acola-proto = { path = "crates/acola-proto" }
 acola-link = { path = "crates/acola-link" }
 acola-local = { path = "crates/acola-local" }
 acola-remote = { path = "crates/acola-remote" }
+acola-tools = { path = "crates/acola-tools" }
 aws-lc-rs = "1.19"
 arbitrary = "1.4"
 blake3 = "1.8"

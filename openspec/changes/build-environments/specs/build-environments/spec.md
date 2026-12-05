@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Declared environment
-A project SHALL be able to declare its build environment in `.acola.toml`: a base, OS packages,
+A project SHALL be able to declare its build environment in `.acola`: a base, OS packages,
 toolchains and cross targets. acola SHALL install it on first use, reuse it for later builds with
 the same declaration, and pin the resolved versions in `.acola.lock`.
 
@@ -64,7 +64,7 @@ builds; identical declarations of different clients SHALL share one installation
 
 ### Requirement: Examples that work as written
 `native/examples/cross/` SHALL hold an example per supported tool and target, each with its
-`.acola.toml` and the one command that builds it, and each SHALL build as written.
+`.acola` and the one command that builds it, and each SHALL build as written.
 
 #### Scenario: Every example
 - **WHEN** CI runs every cross example against the build host

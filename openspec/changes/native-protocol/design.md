@@ -74,9 +74,12 @@ Link from the Intel Mac client to the 2-CPU host (2026-12-04):
   ChaCha20-Poly1305 2.0 GB/s.
 
 On Linux hosts the prototype's namespace handling stays: user, mount and PID namespaces, the
-`/etc/passwd` copy with the build user's home, `.acola-scratch` bind mounts, and the kill on
-disconnect. Other hosts get the same guarantees where their kernels allow, through the remote
-platform layer (D23). This change
+`/etc/passwd` copy with the build user's home, bind mounts of the output directories, and the
+kill on disconnect. The agent now reads the tree's `output_dirs` from `.acola` through the
+mount (`acola agent --output-dirs SRC` prints the in-tree entries, one per line), and the namespace
+script bind-mounts each from `~/.acola/work/<tree id>/output/`; an invalid `.acola` fails the
+build. Other hosts get the same
+guarantees where their kernels allow, through the remote platform layer (D23). This change
 replaces the transport and the filesystem (`sftp-server` and `sshfs`).
 
 ## Goals / Non-Goals
@@ -541,7 +544,7 @@ Remote → local:
 - [v] (the Intel Mac client to the many-core host over the internet, about 115 ms RTT,
   2026-12-04): 50 lookups in an uncached directory send one directory request; a 10 KiB header
   read twice, one READ; a relative symlink in the tree and an absolute one resolve, a 0755 script
-  runs; a marker string the build read is in no file under `~/.acola` outside scratch
+  runs; a marker string the build read is in no file under `~/.acola` outside output
   directories after the session.
 - [v] An 8 MiB read at ≥ 80% of the link rate (task 5.3), on a scratch build VM with the client
   and the agent joined by ssh over loopback, netem on port 22 (50 ms each way, 48 Mbit/s),
@@ -648,8 +651,8 @@ Scheduling:
 ### D13. Results
 
 - The remote completes writes locally. Data goes to a per-session staging directory on the build
-  host's disk (`~/.acola/work/<id>/staging`, treated like scratch), so write and close never wait
-  on the network.
+  host's disk (`~/.acola/work/<id>/staging`, treated like output directories), so write and
+  close never wait on the network.
 - The journal (U3) carries namespace operations in order, with objects as NodeRefs or remote ids.
   CLOSE_WRITE references staged content.
 - Upload (U4) starts 100 ms after the last close of a file, if the link has room. An unlink, or a
@@ -1086,7 +1089,7 @@ has is a fast path behind this layer, never something the protocol depends on.
 | FUSE | kernel FUSE, mounted in a user namespace (4.18+) | `fusefs`, `vfs.usermount=1` and access to `/dev/fuse` [?] task 11.3 | macFUSE with its FSKit backend (no kernel extension) or FUSE-T [?] task 11.3 |
 | Tree visible to | the build only (mount namespace) | the build's user (no `allow_other`) | the build's user (no `allow_other`) |
 | Mount path | `~/.acola/work/<tree id>/src` (D24) | same | same |
-| Scratch directories | bind mounts in the namespace | served by acola's file system from the host's disk | as FreeBSD |
+| Output directories | bind mounts in the namespace | served by acola's file system from the host's disk | as FreeBSD |
 | Ending every process | PID namespace | `procctl(PROC_REAP_ACQUIRE)`, then `PROC_REAP_KILL` | process group, and descendants tracked from the agent [?] task 11.3 |
 | Fast paths | passthrough, FUSE over io_uring, cloned queues (D10, group 9) | none yet | none yet |
 | Memory pressure (persistent mode) | `/proc/pressure/memory` | `vm.stats` | `kern.memorystatus_level` |
@@ -1142,14 +1145,15 @@ has is a fast path behind this layer, never something the protocol depends on.
 - A tree has a random 128-bit tree id, assigned by the client the first time it builds that tree
   root. The client's tree registry (in its data directory) maps the root's (volume id, file id) to
   the tree id, the tree key (D11) and the root's last path. Nothing is written into the tree.
-- Tree root: the nearest ancestor of the working directory with `.acola.toml` or
-  `.acola-scratch`, else the top of the git work tree, else the working directory. A build
+- Tree root: the nearest ancestor of the working directory with a regular file `.acola` (a
+  directory of that name, such as `~/.acola`, does not count), else the top of the git work
+  tree, else the working directory. A build
   started in a subdirectory belongs to the same tree and runs in that subdirectory.
 - A tree moved or renamed within its volume keeps its id (its file id stays). A copy or a new clone
   gets a new id. A root with an unknown file id whose path matches a registry entry whose own root
   is gone takes that entry over (a move across volumes, a restore).
 - On the host, `~/.acola/work/<tree id>/` holds what the tree keeps between sessions: the mount
-  point `src`, scratch directories, the metadata cache (D11) and the kept outputs (D25). The mount
+  point `src`, output directories, the metadata cache (D11) and the kept outputs (D25). The mount
   path is the same in every session, so absolute paths in outputs and in tools' caches stay valid.
 - Host state of a tree unused for 30 days (default) is removed when the agent starts;
   `acola --forget [HOST]` removes it at once.
@@ -1171,17 +1175,17 @@ has is a fast path behind this layer, never something the protocol depends on.
 - [v] (the Intel Mac client to the many-core host, 2026-12-04): the remote-build "Tree identity"
   scenarios: a renamed tree built again at the same host path with nothing recompiled; a tree at
   the same local path with another client registry (another `HOME`) did not see the first one's
-  scratch directory; a build from `src/lib` of a git work tree ran in `src/lib` of the same tree
-  with its scratch directories. `acola --forget HOST` removed the registry entry and the host's
+  output directory; a build from `src/lib` of a git work tree ran in `src/lib` of the same tree
+  with its output directories. `acola --forget HOST` removed the registry entry and the host's
   `~/.acola/work/<tree id>`. The agent gets `-R` on its command line (`session --read-only`).
 - Rejected: the path as identity, as in the prototype (directory name plus a checksum of the
   path). Two machines with the same path would share state on a host, a moved tree would lose it,
-  and a new tree at an old path would inherit the old one's scratch outputs.
+  and a new tree at an old path would inherit the old one's outputs on the host.
 
 ### D25. Kept outputs for incremental builds
 
 - An incremental build reads what the last build wrote: object files, class files, generated
-  sources. Outside scratch directories these live in the local tree, so without help the next
+  sources. Outside output directories these live in the local tree, so without help the next
   session reads them back over the link, although the host made them.
 - The agent keeps each output it uploaded under `~/.acola/work/<tree id>/outputs/`, by content id
   (BLAKE3), encrypted with the tree key as in D11. APPLIED reports each output's local NodeRef and
@@ -1193,8 +1197,8 @@ has is a fast path behind this layer, never something the protocol depends on.
   holds.
 - Caps: 2 GiB per tree, 10 GiB in total (est., set by task 6.6), least recently used first;
   `keep_outputs = false` per host turns it off.
-- Directories listed in `.acola-scratch` never come back at all; kept outputs are for outputs the
-  user also needs locally.
+- What comes back from output directories is decided by `returns` in `.acola` (none without
+  one); kept outputs are for outputs the user also needs locally.
 - Rejected: keeping source content as well. It breaks the project's premise (the tree is not
   copied to the host's disk), and predictive push (D12) already covers sources.
 
@@ -1255,7 +1259,7 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
 - `native/tests/smoke.sh target/release/acola HOST` with native acola (task 5.7), from the Intel
   Mac client to the many-core host over the internet (about 115 ms RTT), 2026-12-04: 19–22 s in
   the last five runs; every check passes but the three that need `make` or `go`, which the host lacks (C
-  build, scratch build, Go build), and Java is skipped (no `mvn`). With Go 1.27.4 in `~/.acola/env`
+  build, output-directory build, Go build), and Java is skipped (no `mvn`). With Go 1.27.4 in `~/.acola/env`
   (installed with the `g` version manager) the Go build passes too. With GNU make 4.4.1 built through acola itself (33 s: 2.5 MB read,
   100 results of 5.4 MB written back) every check passes, 0 failed, Java skipped [v].
 - [?] In the first two runs a session hung after the build's output until the suite's 120 s
@@ -1529,7 +1533,7 @@ Remote → local:
   stored; a lookup that works only on a Mac fails on the build host, as it would on any Linux;
   write collisions are reported (exit 70).
 - [Tree metadata on the build host's disk] → encrypted, key kept locally.
-- [Staged outputs on the build host's disk] → same exposure as scratch directories: owner-only
+- [Staged outputs on the build host's disk] → same exposure as output directories: owner-only
   files in a 0700 directory of the session, removed when it ends (D13).
 - [Trusted mode on a network that is not trusted] → opt-in per run or per host, never automatic,
   and a warning.

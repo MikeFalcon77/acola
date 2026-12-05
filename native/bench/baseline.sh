@@ -6,7 +6,7 @@
 # warm, clean and build run through CMD, e.g. "acola HOST --", which runs a command in the
 # current directory's tree on a build host. Dependency caches live in CACHE on the build host
 # (default DIR/cache). With -n, only fetches and checks the sources.
-# Optional fields: `scratch` lists paths for `.acola-scratch`; `src` names a checkout shared by
+# Optional fields: `output_dirs` lists paths for `output_dirs` in `.acola`; `src` names a checkout shared by
 # several rows (default: the row's name),
 # `shallow = "true"` fetches only the pinned commit. `tarball` and `sha256` take a release
 # tarball instead of git; each run moves the previous tree to DIR/old and extracts it afresh.
@@ -48,6 +48,16 @@ field() {
 		/^\[/ { in_s = ($0 == s); next }
 		in_s && $1 == k { sub(/^[^=]*= *"/, ""); sub(/" *$/, ""); print; exit }
 	' "$corpus"
+}
+
+# config LIST: writes the tree's .acola, which keeps LIST (paths, space-separated) on the build
+# host; nothing for an empty LIST.
+config() {
+	[ -n "$1" ] || return 0
+	set -f # split, never glob
+	# shellcheck disable=SC2086 # plain relative paths
+	printf 'output_dirs = [%s]\n' "$(printf "'%s', " $1)" >"$src/.acola"
+	set +f
 }
 
 names=("$@")
@@ -101,10 +111,10 @@ for n in "${names[@]}"; do
 		echo "$n ${commit:-$(field "$n" sha256)}"
 		continue
 	fi
-	# .acola-scratch: a remote build keeps these paths on the build host's disk. Written before
-	# the warm-up and again after the clean, which removes it.
-	scratch=$(field "$n" scratch)
-	if [ -n "$scratch" ]; then printf '%s\n' $scratch >"$src/.acola-scratch"; fi
+	# .acola: a remote build keeps these paths on the build host's disk. Written before the warm-up
+	# and again after the clean, which removes it.
+	output_dirs=$(field "$n" output_dirs)
+	config "$output_dirs"
 	warm=$(field "$n" warm)
 	if [ -n "$warm" ] && [ ! -e "$src.warm" ]; then
 		run "$warm" >"$log.warm" 2>&1 || {
@@ -119,7 +129,7 @@ for n in "${names[@]}"; do
 		echo "$n - clean"
 		continue
 	}
-	if [ -n "$scratch" ]; then printf '%s\n' $scratch >"$src/.acola-scratch"; fi
+	config "$output_dirs"
 	start=$EPOCHREALTIME
 	run "$(field "$n" build)" >"$log.build" 2>&1
 	rc=$?

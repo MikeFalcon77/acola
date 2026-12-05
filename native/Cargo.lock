@@ -10,6 +10,7 @@ dependencies = [
  "acola-local",
  "acola-proto",
  "acola-remote",
+ "acola-tools",
  "aws-lc-rs",
  "libc",
  "tempfile",

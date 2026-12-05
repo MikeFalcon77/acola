@@ -45,6 +45,18 @@ for a in "$@"; do
 	q="$q '$(printf '%s' "$a" | sed "s/'/'\\\\''/g")'"
 done
 
+# The agent reads the tree's output directories from a plain list (it does not parse TOML).
+for old in .acola-scratch .acola.toml; do
+	[ -f "$root/.acola" ] || [ ! -f "$root/$old" ] ||
+		echo "acola: $old is no longer read; list its paths as output_dirs in .acola (TOML)" >&2
+done
+if [ -f "$root/.acola" ]; then
+	"$here/acola-output-dirs" "$root" >"$root/.acola-output-dirs.new"
+	mv "$root/.acola-output-dirs.new" "$root/.acola-output-dirs"
+else
+	rm -f "$root/.acola-output-dirs"
+fi
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkfifo "$tmp/f"
