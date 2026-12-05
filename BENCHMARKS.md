@@ -54,7 +54,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | … | ❌ failed³ | ❌ failed⁴ |
 | Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download | — | 23.4 s | ❌ failed¹ | … | ❌ failed¹ | ❌ failed⁵ |
 | JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | … | ❌ failed⁶ | ❌ failed⁶ |
-| Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 9.1–9.8 s | 39.8 s (+321%) | … | … | … |
+| Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 9.1–9.8 s | 39.8 s (+321%) | … | ❌ failed⁷ | ❌ failed⁷ |
 | **Kernel/world** |  |  |  |  |  |  |  |  |
 | Linux (v7.3.7) | `defconfig` | — | — | 105.2 s | 169.8 s (+61%) | … | … | … |
 | Linux (v7.3.7) | `allmodconfig` | — | — | 1299.5 s | … | … | … | … |
@@ -88,3 +88,5 @@ builder's disk: `node_modules/` and `built/` for TypeScript.
 6. Gradle could not create a generated Kotlin accessor under `plugins/common/build/` ("Too many
    open files"), the error of 4 and 5: over the LAN after 65.0 s, and over the WAN already in the
    warm-up (`gradlew --parallel assemble`, which fills the download cache).
+7. The clean step's `git checkout .` could not recreate 1,639 files ("Too many open files"), the
+   same count over the LAN and the WAN.
