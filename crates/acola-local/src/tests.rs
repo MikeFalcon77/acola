@@ -1279,6 +1279,119 @@ fn chmod(seq: u64, obj: NodeRef, mode: u32) -> Op {
     }
 }
 
+fn rename(seq: u64, parent: NodeRef, name: &str, new_parent: NodeRef, new_name: &str) -> Op {
+    Op {
+        seq,
+        kind: OpKind::Rename {
+            parent,
+            name: name.into(),
+            new_parent,
+            new_name: new_name.into(),
+            flags: 0,
+        },
+    }
+}
+
+/// `ln a b; mv b c` over a file c here: c gets the content, as a link of a. Also when the
+/// first name goes before the content arrives, so c is the one the content is renamed to.
+#[test]
+fn a_link_renamed_over_an_existing_file_replaces_it() {
+    use std::os::unix::fs::MetadataExt;
+    let t = TempDir::new();
+    let p = t.path();
+    fs::create_dir(p.join("d")).unwrap();
+    write(&p.join("d/c"), "old c");
+    write(&p.join("e"), "old e");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    let d = node(&tree, root, "d");
+    node(&tree, d, "c");
+    node(&tree, root, "e");
+    let (f, g) = (NodeRef(R | 1), NodeRef(R | 2));
+    a.journal(create(1, root, "a", 1));
+    a.journal(link(2, root, "b", f));
+    a.journal(rename(3, root, "b", d, "c"));
+    a.journal(close(4, f, 1, 3));
+    a.journal(create(5, root, "x", 2));
+    a.journal(link(6, root, "y", g));
+    a.journal(rename(7, root, "y", root, "e"));
+    a.journal(unlink(8, root, "x"));
+    a.journal(close(9, g, 2, 3));
+    a.data(1, 0, b"one");
+    a.data(2, 0, b"two");
+    assert!(a.finish().is_empty(), "{:?}", a.failures());
+    assert_eq!(fs::read(p.join("a")).unwrap(), b"one");
+    assert_eq!(fs::read(p.join("d/c")).unwrap(), b"one");
+    let ino = |n: &str| fs::metadata(p.join(n)).unwrap().ino();
+    assert_eq!(ino("a"), ino("d/c"));
+    assert_eq!(fs::read(p.join("e")).unwrap(), b"two");
+    assert_eq!(names(p), ["a", "d", "e"]);
+    assert_eq!(names(&p.join("d")), ["c"]);
+}
+
+/// `ln a b; mv b c; rm a` over a file c here that has another link z, then a written with c's
+/// content, then with other content: c gets it, z keeps its own.
+#[test]
+fn a_link_renamed_over_a_linked_file_does_not_take_its_links() {
+    use std::os::unix::fs::MetadataExt;
+    let t = TempDir::new();
+    let p = t.path();
+    write(&p.join("c"), "same");
+    fs::hard_link(p.join("c"), p.join("z")).unwrap();
+    let z_mode = fs::metadata(p.join("z")).unwrap().mode();
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    node(&tree, root, "c");
+    node(&tree, root, "z");
+    let f = NodeRef(R | 1);
+    a.journal(create(1, root, "a", 1));
+    a.journal(link(2, root, "b", f));
+    a.journal(rename(3, root, "b", root, "c"));
+    a.journal(unlink(4, root, "a"));
+    let mut same = close(5, f, 1, 4);
+    if let OpKind::CloseWrite { hash, .. } = &mut same.kind {
+        *hash = Some(*blake3::hash(b"same").as_bytes());
+    }
+    a.journal(same);
+    let r = a.report();
+    assert_eq!(r.hashed.len(), 1);
+    assert!(
+        !r.hashed[0].have,
+        "the linked c was kept as the build's file"
+    );
+    a.journal(close(6, f, 2, 3));
+    a.data(2, 0, b"new");
+    assert!(a.finish().is_empty(), "{:?}", a.failures());
+    assert_eq!(fs::read(p.join("c")).unwrap(), b"new");
+    assert_eq!(fs::read(p.join("z")).unwrap(), b"same");
+    assert_eq!(fs::metadata(p.join("z")).unwrap().mode(), z_mode);
+    assert_ne!(
+        fs::metadata(p.join("c")).unwrap().ino(),
+        fs::metadata(p.join("z")).unwrap().ino()
+    );
+    assert_eq!(names(p), ["c", "z"]);
+}
+
+/// `ln a b; mv b c; rm c` over a file c here: c is gone, not left with its old content.
+#[test]
+fn a_link_renamed_over_an_existing_file_and_then_removed() {
+    let t = TempDir::new();
+    write(&t.path().join("c"), "old");
+    let (tree, mut a) = applier(&t);
+    let root = tree.root();
+    node(&tree, root, "c");
+    let f = NodeRef(R | 1);
+    a.journal(create(1, root, "a", 1));
+    a.journal(link(2, root, "b", f));
+    a.journal(rename(3, root, "b", root, "c"));
+    a.journal(unlink(4, root, "c"));
+    a.journal(close(5, f, 1, 3));
+    a.data(1, 0, b"new");
+    assert!(a.finish().is_empty(), "{:?}", a.failures());
+    assert_eq!(fs::read(t.path().join("a")).unwrap(), b"new");
+    assert_eq!(names(t.path()), ["a"]);
+}
+
 #[test]
 fn a_rewrite_of_a_linked_file_reaches_the_name_written() {
     let t = TempDir::new();

@@ -238,8 +238,9 @@ struct Content {
 struct Pending {
     /// Where the content goes first, then further hard links. Parents are local NodeRefs.
     names: Vec<Name>,
-    /// The first name holds an object on disk that the content replaces.
-    replaces: bool,
+    /// Names that still hold an object on disk that the content replaces: the file's own old
+    /// content, or a file the build renamed one of its names over.
+    replaced: HashSet<Name>,
     /// A file on disk with other hard links: the content is written into this object, so every
     /// name gets it. `names` is then empty.
     inode: Option<NodeRef>,
@@ -528,11 +529,7 @@ impl Applier {
     fn temp(&self, parent: NodeRef, content: u64) -> io::Result<Upload> {
         let dir = self.tree.dir_fd(parent)?;
         loop {
-            let mut r = [0u8; 6];
-            platform::random_bytes(&mut r)?;
-            let name: Box<[u8]> = format!(".acola-{content:x}-{}.tmp", acola_proto::hex(&r))
-                .into_bytes()
-                .into();
+            let name = temp_name(content)?;
             match platform::create_excl_at(dir.as_fd(), &name, 0o600) {
                 Ok(file) => {
                     return Ok(Upload {
@@ -812,11 +809,8 @@ impl Applier {
         let obj = self.by_name.remove(key)?;
         let p = self.pending.get_mut(&obj)?;
         let first = p.names.first() == Some(key);
-        let on_disk = first && p.replaces;
+        let on_disk = p.replaced.remove(key);
         p.names.retain(|n| n != key);
-        if first {
-            p.replaces = false;
-        }
         if p.names.is_empty() {
             self.drop_file(obj);
         } else if first {
@@ -893,8 +887,7 @@ impl Applier {
             Err(e) if e.raw_os_error() == Some(libc::ENOENT) => None,
             Err(e) => return Err(fail_at(e, to_path())),
         };
-        let source_on_disk =
-            source.is_none_or(|o| self.pending[&o].names[0] == from && self.pending[&o].replaces);
+        let source_on_disk = source.is_none_or(|o| self.pending[&o].replaced.contains(&from));
         if !source_on_disk && target.is_some() && flags & rename_flags::NOREPLACE != 0 {
             return Err(Fail::Err(
                 err(libc::EEXIST),
@@ -939,8 +932,12 @@ impl Applier {
         if let Some(obj) = source {
             self.by_name.remove(&from);
             let p = self.pending.get_mut(&obj).unwrap();
-            if p.names[0] == from && !source_on_disk {
-                p.replaces = target.is_some();
+            // The name now holds the source's old object, or the target the content replaces.
+            p.replaced.remove(&from);
+            if source_on_disk || target.is_some() {
+                p.replaced.insert(to.clone());
+            } else {
+                p.replaced.remove(&to);
             }
             for n in p.names.iter_mut().filter(|n| **n == from) {
                 *n = to.clone();
@@ -1059,7 +1056,9 @@ impl Applier {
             if l.stat.nlink > 1 {
                 p.inode = Some(local);
             } else {
-                (p.names, p.replaces, p.mode) = (vec![(l.parent, l.name)], true, Some(l.stat.mode));
+                let name: Name = (l.parent, l.name);
+                p.replaced.insert(name.clone());
+                (p.names, p.mode) = (vec![name], Some(l.stat.mode));
             }
             self.add_pending(object, p);
         }
@@ -1101,13 +1100,20 @@ impl Applier {
                 Ok(l) => (l.parent, l.name),
                 Err(_) => return false,
             },
-            (None, [n]) if p.replaces => n.clone(),
+            (None, [n]) if p.replaced.contains(n) => n.clone(),
             _ => return false,
         };
+        // The object on disk the build's file is, if any.
+        let own = p.inode.or_else(|| self.local(obj).ok());
         let same = self.tree.dir_fd(parent).and_then(|dir| {
             let file = platform::open_read_at(dir.as_fd(), &name)?;
             let st = platform::fstat(file.as_fd())?;
             if st.kind != Kind::File || st.size != c.size {
+                return Ok(None);
+            }
+            // A file the build renamed over the name, with other hard links here: kept, it would
+            // become the build's file, and a later rewrite in place would reach those links.
+            if st.nlink > 1 && own != Some(NodeRef(st.ino)) {
                 return Ok(None);
             }
             Ok(self
@@ -1231,10 +1237,15 @@ impl Applier {
             },
         );
         let node = node.at(|| self.tree.display_in(parent, &name))?;
-        for (lp, ln) in &p.names[1..] {
+        for n @ (lp, ln) in &p.names[1..] {
             let linked = self.dir(*lp).and_then(|ldir| {
-                platform::link_at(dir.as_fd(), &name, ldir.as_fd(), ln)
-                    .map_err(|e| self.exists_error(e, *lp, ldir.as_fd(), ln))?;
+                if p.replaced.contains(n) {
+                    link_over(dir.as_fd(), &name, ldir.as_fd(), ln, c.id)
+                        .at(|| self.tree.display_in(*lp, ln))?;
+                } else {
+                    platform::link_at(dir.as_fd(), &name, ldir.as_fd(), ln)
+                        .map_err(|e| self.exists_error(e, *lp, ldir.as_fd(), ln))?;
+                }
                 self.learn_at(*lp, ldir.as_fd(), ln)
             });
             self.report_fail(c.seq, linked.map(drop));
@@ -1322,7 +1333,7 @@ impl Applier {
         let mode = p.mode.map(|m| self.allowed(m, Kind::File));
         set_attrs(f, p.truncate, mode, p.atime, p.mtime).at(path)?;
         let dir = self.dir(parent)?;
-        let flags = if p.replaces {
+        let flags = if p.replaced.contains(&(parent, name.into())) {
             0
         } else {
             rename_flags::NOREPLACE
@@ -1332,6 +1343,36 @@ impl Applier {
         let stat = platform::fstat(f.as_fd()).at(path)?;
         Ok((dir, stat))
     }
+}
+
+/// A name for a temporary file of content `content`, `.acola-<content id>-<12 hex>.tmp`.
+fn temp_name(content: u64) -> io::Result<Box<[u8]>> {
+    let mut r = [0u8; 6];
+    platform::random_bytes(&mut r)?;
+    Ok(format!(".acola-{content:x}-{}.tmp", acola_proto::hex(&r))
+        .into_bytes()
+        .into())
+}
+
+/// Links `name` in `dir` as `new_name` in `new_dir` over what is there: linked to a temporary
+/// name first, then renamed over it, so the name always holds one file or the other.
+fn link_over(
+    dir: BorrowedFd,
+    name: &[u8],
+    new_dir: BorrowedFd,
+    new_name: &[u8],
+    content: u64,
+) -> io::Result<()> {
+    let tmp = loop {
+        let tmp = temp_name(content)?;
+        match platform::link_at(dir, name, new_dir, &tmp) {
+            Ok(()) => break tmp,
+            Err(e) if e.raw_os_error() == Some(libc::EEXIST) => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    platform::rename_at(new_dir, &tmp, new_dir, new_name, 0)
+        .inspect_err(|_| drop(platform::unlink_at(new_dir, &tmp, false)))
 }
 
 /// Sets an open file's size, mode and times.
