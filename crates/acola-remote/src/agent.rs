@@ -400,7 +400,7 @@ pub fn forget(home: &Path, id: &str) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use acola_proto::{Attr, Kind, LocalHello};
+    use acola_proto::{Attr, Kind, LocalHello, Secret};
 
     /// The agent reports a client it refuses at HELLO instead of ending quietly.
     #[test]
@@ -424,9 +424,9 @@ mod tests {
         let h = client.handle();
         h.send(Job::message(&LocalMsg::Hello(LocalHello {
             head: HelloHead::ours(OFFER),
-            session_token: [0; 32],
+            session_token: Secret::default(),
             tree_id: [0; 16],
-            cache_key: [0; 32],
+            cache_key: Secret::default(),
             root: NodeRef(1),
             root_attr: Attr {
                 kind: Kind::Dir,

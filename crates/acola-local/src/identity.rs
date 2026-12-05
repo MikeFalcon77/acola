@@ -11,7 +11,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::platform;
-use acola_proto::{hex, unhex};
+use acola_proto::{Secret, hex, unhex};
 
 /// The file that marks a tree root: the project config. A directory of that name (`~/.acola`)
 /// does not.
@@ -35,7 +35,7 @@ pub fn tree_root(cwd: &Path) -> PathBuf {
 pub struct TreeEntry {
     pub id: [u8; 16],
     /// Key of the tree's metadata cache and kept outputs (D11, D25).
-    pub key: [u8; 32],
+    pub key: Secret<32>,
     pub volume: [u8; 16],
     pub file_id: u64,
     /// The root's path when the tree last built.
@@ -87,9 +87,9 @@ impl Registry {
                 Some(i) => i,
                 None => {
                     let mut id = [0u8; 16];
-                    let mut key = [0u8; 32];
+                    let mut key = Secret([0u8; 32]);
                     platform::random_bytes(&mut id)?;
-                    platform::random_bytes(&mut key)?;
+                    platform::random_bytes(&mut key.0)?;
                     entries.push(TreeEntry {
                         id,
                         key,
@@ -160,13 +160,15 @@ impl Registry {
                 "tree registry: unknown format",
             ));
         }
+        // The error names the line, not its text: it holds the tree's key.
         lines
-            .filter(|l| !l.is_empty())
-            .map(|l| {
+            .enumerate()
+            .filter(|(_, l)| !l.is_empty())
+            .map(|(i, l)| {
                 parse(l).ok_or_else(|| {
                     io::Error::new(
                         io::ErrorKind::InvalidData,
-                        format!("tree registry: bad line {l:?}"),
+                        format!("tree registry: line {} is malformed", i + 2),
                     )
                 })
             })
@@ -181,7 +183,7 @@ impl Registry {
                 hex(&e.id),
                 hex(&e.volume),
                 e.file_id,
-                hex(&e.key),
+                hex(&e.key.0),
                 e.used,
                 escape(e.path.as_os_str().as_bytes())
             ));
@@ -220,7 +222,7 @@ fn parse(line: &str) -> Option<TreeEntry> {
     let id = unhex(f.next()?)?;
     let volume = unhex(f.next()?)?;
     let file_id = f.next()?.parse().ok()?;
-    let key = unhex(f.next()?)?;
+    let key = Secret(unhex(f.next()?)?);
     let used = f.next()?.parse().ok()?;
     let path = PathBuf::from(std::ffi::OsString::from_vec(unescape(f.next()?)?));
     Some(TreeEntry {

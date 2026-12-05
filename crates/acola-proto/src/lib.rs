@@ -29,7 +29,7 @@ pub use frame::{Frame, MAX_FRAME, flags, header_len, put_header};
 pub use hello::{Agreed, PROTOCOL_VERSION, negotiate};
 pub use message::Message;
 pub use messages::*;
-pub use wire::NodeRef;
+pub use wire::{NodeRef, Secret};
 
 /// The inverse of [`hex`] for `N` bytes.
 pub fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {

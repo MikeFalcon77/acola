@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use acola_proto::hello::{OFFER, cpu};
 use acola_proto::{
     Attr, AttrReply, Bye, Class, Exit, GetAttr, HelloHead, Kind, LocalHello, LocalMsg, Message,
-    NodeRef, RemoteHello, RemoteMsg, Run, Stat,
+    NodeRef, RemoteHello, RemoteMsg, Run, Secret, Stat,
 };
 
 use crate::codec;
@@ -676,9 +676,9 @@ pub fn drive<R: Read + Send + 'static, W: Write + Send + 'static>(
     let h = link.handle();
     h.send(Job::message(&LocalMsg::Hello(LocalHello {
         head: HelloHead::ours(OFFER),
-        session_token: [0; 32],
+        session_token: Secret::default(),
         tree_id: [0; 16],
-        cache_key: [0; 32],
+        cache_key: Secret::default(),
         root: NodeRef(1),
         root_attr: attr(),
         journal: None,

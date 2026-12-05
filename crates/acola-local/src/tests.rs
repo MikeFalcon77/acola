@@ -1632,6 +1632,27 @@ fn tree_ids_follow_the_tree_not_the_path() {
 }
 
 #[test]
+fn a_malformed_registry_line_is_named_without_its_text() {
+    let t = TempDir::new();
+    let data = t.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let key = "ab".repeat(32);
+    std::fs::write(
+        data.join("trees"),
+        format!(
+            "acola-trees 1\n{}\t{}\t1\t{key}\n",
+            "00".repeat(16),
+            "11".repeat(16)
+        ),
+    )
+    .unwrap();
+    let e = Registry::at(&data).identify(t.path(), 0).unwrap_err();
+    let text = e.to_string();
+    assert!(text.contains("line 2"), "{text}");
+    assert!(!text.contains(&key) && !text.contains("abab"), "{text}");
+}
+
+#[test]
 fn registry_paths_round_trip() {
     for p in [
         &b"plain"[..],

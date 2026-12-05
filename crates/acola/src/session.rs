@@ -17,6 +17,7 @@ use acola_link::lane::Config;
 use acola_link::{Error, Job, Result, codec};
 use acola_local::{Applier, Failure, Op, Pool, Request, Transport, TreeEntry};
 use acola_local::{Tree, push_path, root_attr};
+use acola_proto::Secret;
 use acola_proto::hello::OFFER;
 use acola_proto::{
     Bye, Class, EnvVar, HelloHead, LocalHello, LocalMsg, Message, RemoteMsg, Run, SigNum, Signal,
@@ -423,7 +424,7 @@ fn run_with(
     acola_local::platform::random_bytes(&mut session_token)?;
     out.send(&LocalMsg::Hello(LocalHello {
         head: HelloHead::ours(OFFER),
-        session_token,
+        session_token: Secret(session_token),
         tree_id: p.entry.id,
         cache_key: p.entry.key,
         root: p.tree.root(),

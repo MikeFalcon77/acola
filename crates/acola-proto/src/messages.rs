@@ -4,7 +4,7 @@
 //! Fields are encoded in the order listed; the encoding and evolution rules are in
 //! `protocol.md`. A row with two classes `[reply | push]` uses the first when its `req` is set.
 
-use crate::wire::NodeRef;
+use crate::wire::{NodeRef, Secret};
 
 protocol! {
     enums {
@@ -89,7 +89,7 @@ protocol! {
             /// Lane number, 1 or more.
             lane: u32,
             /// The lane token the session's HELLO gave.
-            token: [u8; 32],
+            token: Secret<32>,
         }
         /// `tcp-plain` only: the client's Ed25519 public key and its nonce (D17).
         PlainKey {
@@ -201,12 +201,12 @@ protocol! {
             /// Never moves (D5).
             head: HelloHead<'a>,
             /// Identifies the session to its lanes (D4).
-            session_token: [u8; 32],
+            session_token: Secret<32>,
             /// Tree id (D24).
             tree_id: [u8; 16],
             /// Per-tree key of the metadata cache and kept outputs (D11, D25); AES-128-GCM uses
             /// its first 16 bytes.
-            cache_key: [u8; 32],
+            cache_key: Secret<32>,
             root: NodeRef,
             root_attr: Attr<'a>,
             /// Local journal position now; none where there is no persistent journal.
@@ -325,7 +325,7 @@ protocol! {
             /// Free bytes in staging.
             staging_free: u64,
             /// Direct sockets only: the token further lanes present (D17).
-            lane_token: Option<[u8; 32]>;
+            lane_token: Option<Secret<32>>;
             /// Local → remote message codes the agent decodes (`hello::Codes`); absent: protocol
             /// 1's. Tag 1 is kept for capabilities past 64 bits.
             2 => decodes: [u8; 32],

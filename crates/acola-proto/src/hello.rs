@@ -292,7 +292,7 @@ pub fn negotiate(local: &HelloHead<'_>, remote: &HelloHead<'_>) -> Result<Agreed
 mod tests {
     use super::*;
     use crate::messages::{Attr, Kind, LocalHello, LocalMsg, RemoteHello, RemoteMsg};
-    use crate::{Frame, Message, NodeRef};
+    use crate::{Frame, Message, NodeRef, Secret};
 
     fn head(version: u32, min_version: u32, release: &[u8], caps: u64) -> HelloHead<'_> {
         HelloHead {
@@ -502,9 +502,9 @@ mod tests {
         };
         let local = LocalHello {
             head: head(4, 2, b"x", caps::KEPT_OUTPUTS),
-            session_token: [1; 32],
+            session_token: Secret([1; 32]),
             tree_id: [2; 16],
-            cache_key: [3; 32],
+            cache_key: Secret([3; 32]),
             root: NodeRef(7),
             root_attr: attr,
             journal: None,
@@ -522,5 +522,14 @@ mod tests {
         assert_eq!(HelloHead::peek(f.body).unwrap(), local.head);
         let (f, _) = Frame::split(&frames[n..]).unwrap().unwrap();
         assert_eq!(HelloHead::peek(f.body).unwrap(), remote.head);
+    }
+
+    #[test]
+    fn a_hello_never_prints_its_secrets() {
+        let mut hello = remote_hello(head(5, 3, b"y", caps::LANES));
+        hello.lane_token = Some(Secret([0x5a; 32]));
+        let text = format!("{hello:?}");
+        assert!(text.contains("Secret(<32 bytes>)"), "{text}");
+        assert!(!text.contains("90") && !text.contains("5a5a"), "{text}");
     }
 }
