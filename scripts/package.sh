@@ -23,7 +23,7 @@ stage=dist/stage/$name
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 rm -rf "$stage" && mkdir -p "$stage"
-cp "dist/$target/acola" README.md "$stage/"
+cp "dist/$target/acola" README.md LICENSE "$stage/"
 for a in x86_64 aarch64; do
   [ "$target" = "linux-$a" ] || cp "dist/linux-$a/acola" "$stage/acola-linux-$a"
 done

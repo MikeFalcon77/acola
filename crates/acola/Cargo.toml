@@ -25,11 +25,12 @@ tempfile = "3"
 maintainer = "soylent-io <https://github.com/soylent-io/acola>"
 section = "devel"
 depends = "util-linux, fuse3"
-assets = [["../../dist/pkg/acola", "usr/bin/", "755"], ["../../README.md", "usr/share/doc/acola/", "644"]]
+assets = [["../../dist/pkg/acola", "usr/bin/", "755"], ["../../README.md", "usr/share/doc/acola/", "644"], ["../../LICENSE", "usr/share/doc/acola/", "644"]]
 
 [package.metadata.generate-rpm]
 requires = { util-linux = "*", fuse3 = "*" }
 assets = [
   { source = "../../dist/pkg/acola", dest = "/usr/bin/acola", mode = "755" },
   { source = "../../README.md", dest = "/usr/share/doc/acola/README.md", mode = "644", doc = true },
+  { source = "../../LICENSE", dest = "/usr/share/doc/acola/LICENSE", mode = "644", doc = true },
 ]

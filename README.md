@@ -197,3 +197,7 @@ build over a WAN link waits on the network as little as possible.
 | `sshfs/` | the naïve proof of concept ("the prototype"), its examples and smoke tests |
 | `openspec/changes/` | the changes in progress: native-protocol, tool-integration, build-environments, persistent-mode, server-mode, cluster-mode, container-hosts, windows-client, project-requirements |
 | `openspec/reference/project/` | the project requirements, the comparison and the execution plan |
+
+## License
+
+MIT, see [LICENSE](LICENSE).
