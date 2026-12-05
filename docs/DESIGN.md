@@ -87,8 +87,9 @@ The build sees your tree as it is on your machine, fetched lazily (D1, D10):
 - **Content on demand.** A file up to 256 KiB comes whole on its first read; a larger one in
   256 KiB chunks, with a sequential readahead window that doubles up to 32 chunks. Concurrent
   reads of one file are coalesced into one request. A request is answered once all its
-  pieces have arrived, in whatever order. Content lives in a RAM store with LRU eviction; source
-  content is never written to the host's disk.
+  pieces have arrived, in whatever order. The client reads and sends a reply one chunk at a
+  time, so a large file never sits whole in its memory. Content lives in a RAM store with LRU
+  eviction; source content is never written to the host's disk.
 - **Symlinks** travel with the attributes; hard links are two names with one file id.
 - **Requests answered later.** A request whose data has not arrived waits for it without holding
   up the others (replies are deferred, directory operations run in parallel).

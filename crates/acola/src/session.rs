@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{self, LineWriter, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -34,6 +34,8 @@ const APPLY_QUEUE: usize = 64 << 20;
 /// Output bytes waiting for the output thread before the lane's reader waits for it (D21): the
 /// agent's own limit, so a stdout that blocks stops the build as a slow terminal would.
 const OUTPUT_QUEUE: usize = 1 << 20;
+/// DATA replies queued ahead of the link before a large read waits for room.
+const DATA_ROOM: usize = 4 << 20;
 
 /// What to run where.
 pub struct Params {
@@ -141,6 +143,8 @@ struct Out {
     h: Handle,
     trace: Option<Arc<Trace>>,
     counts: Arc<Counts>,
+    /// The session is ending: reads waiting for room give up.
+    closing: Arc<AtomicBool>,
 }
 
 impl Out {
@@ -168,6 +172,20 @@ impl Transport for Out {
     fn send(&self, msg: &LocalMsg<'_>) -> io::Result<()> {
         Out::send(self, msg);
         Ok(())
+    }
+
+    fn wait_room(&self) -> io::Result<()> {
+        loop {
+            if self.h.stopped() || self.closing.load(Ordering::SeqCst) {
+                return Err(io::Error::other("the session is ending"));
+            }
+            if self
+                .h
+                .wait_below(Class::C2, DATA_ROOM, Duration::from_millis(50))
+            {
+                return Ok(());
+            }
+        }
     }
 }
 
@@ -390,7 +408,9 @@ fn run_with(
     });
     let pool: Arc<Mutex<Option<Pool>>> = Arc::default();
     let counts = Arc::new(Counts::default());
+    let closing = Arc::new(AtomicBool::new(false));
     let (s, pl, tr, c) = (shared.clone(), pool.clone(), trace.clone(), counts.clone());
+    let cl = closing.clone();
     let link = Link::start(
         Config::new(true, codec::Config::default()),
         reader,
@@ -400,6 +420,7 @@ fn run_with(
                 h: h.clone(),
                 trace: tr.clone(),
                 counts: c.clone(),
+                closing: cl.clone(),
             };
             frame(&out, &s, &pl, ty, body)
         },
@@ -409,6 +430,7 @@ fn run_with(
         h: h.clone(),
         trace: trace.clone(),
         counts: counts.clone(),
+        closing: closing.clone(),
     };
     *lock(&pool) = Some(Pool::new(
         p.tree.clone(),
@@ -523,8 +545,9 @@ fn run_with(
             detail: "applying the results: the applier thread panicked".into(),
         }],
     };
-    // Answers still queued (readahead the build never used) are of no use now: the pool stops
-    // and they go.
+    // Answers still queued (readahead the build never used) are of no use now: the pool stops,
+    // reads waiting for room give up, and what was queued goes.
+    closing.store(true, Ordering::SeqCst);
     let pool = lock(&pool).take();
     drop(pool);
     for &c in &Class::ALL[1..] {
