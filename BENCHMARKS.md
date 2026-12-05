@@ -79,7 +79,9 @@ builder's disk: `node_modules/` and `built/` for TypeScript; for Mattermost, `no
    then read corrupt metadata; `target/` was on the mount, not in `.acola-scratch`.
 2. apache-rat found 4 unapproved files in `maven-settings`, probably `.fuse_hidden*` files that
    sshfs keeps for deleted files still open (the prototype mounts without `hard_remove`).
-3. `bun install` failed the integrity check of the GitHub tarballs of `marked` and
-   `react-bootstrap` (Mattermost's forks) in the migrated lockfile. With `--no-verify`, the
-   install's postinstall failed instead: Bun built `@mattermost/components` before
-   `@mattermost/shared` had built its `dist/`.
+3. The row uses `bun install --no-verify`: a verified `bun install` fails the integrity check of
+   the GitHub tarballs of `marked` and `react-bootstrap` (Mattermost's forks) in the migrated
+   lockfile. With `--no-verify` the install's postinstall fails after 7.0 s: its
+   `bun run --filter … build` builds `@mattermost/types`, `client`, `shared` and `components`
+   at once, so `@mattermost/shared` is compiled before `@mattermost/types` has written `lib/`
+   ("Cannot find module '@mattermost/types/emojis'").
