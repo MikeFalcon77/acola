@@ -36,7 +36,8 @@ context: |
   Toolchains on a build host or VM go in the user's home, never system-wide: `g` for Go, `rustup`
   for Rust, `n` for Node.js and `uv` for Python, with the managers and the tools they install in
   ~/.acola/env/bin and their data under ~/.acola/env. OS packages (sshfs, fuse3) come from the
-  system package manager, only in the VMs, where root is allowed.
+  system package manager, only in the VMs, where root is allowed. Setup and layout:
+  hosts/README.md.
   Hardware profiles: modern machines (Apple Silicon Macs, modern Intel machines) and older ones,
   like the development Mac: every feature works on both, defaults follow measurements of each
   class, and acola is never slower than the sshfs prototype.

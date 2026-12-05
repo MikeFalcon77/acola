@@ -1,0 +1,93 @@
+# Build hosts: setup and toolchain layout
+
+How a Linux build host or test VM is prepared for acola, the prototype and the benchmark corpus.
+[openspec/config.yaml](../openspec/config.yaml) says which environments exist now.
+
+## VMs
+
+- **Builder VM** and **client VM**: the performance pair, linked by SR-IOV VFs, pinned to whole
+  cores on one NUMA node; their shapes are in [BENCHMARKS.md](../BENCHMARKS.md). They run timed
+  work only: the corpus, gates and the smoke suite.
+- **Scratch builder VM**: [kubevirt/scratch-builder.yaml](kubevirt/scratch-builder.yaml), 16
+  unpinned vCPUs, 32 GiB, 500 GiB, pod network only. It is for development (building acola, unit
+  tests, repros) and for checks that need root in the guest, such as netem; never for timed runs.
+
+Reach a VM with `virtctl ssh`, or with an ssh `ProxyCommand` of
+`virtctl -n <namespace> port-forward --stdio=true vmi/%h 22`.
+
+## OS setup (VMs, with root)
+
+```sh
+sudo apt-get install -y build-essential pkg-config fuse3 libfuse3-dev sshfs git curl iproute2 kmod
+# user namespaces for unprivileged netem and mount checks
+echo kernel.apparmor_restrict_unprivileged_userns=0 | sudo tee /etc/sysctl.d/60-acola-userns.conf
+sudo sysctl --system
+```
+
+Only OS packages come from apt. Toolchains never do: remove any apt `rustc`, `cargo`, `golang`,
+`nodejs`, `npm` or Python build tools (`python3-maturin`) once the layout below replaces them.
+Java, Maven and .NET have no manager in the layout yet and stay apt's.
+
+On a build host without root, only the layout below is installed.
+
+## Toolchain layout
+
+Everything goes in the user's home, under `~/.acola/env`:
+
+| Path | What |
+|---|---|
+| `~/.acola/env/bin` | the managers and every tool they install; first in `PATH` |
+| `~/.acola/env/profile` | environment for the managers, sourced before every build |
+| `~/.acola/env/rustup` | rustup's toolchains (`RUSTUP_HOME`) |
+| `~/.acola/env/go` | g's Go versions (`GOROOT` for g only) |
+| `~/.acola/env/n` | n's Node.js versions |
+| `~/.acola/env/python`, `~/.acola/env/uv` | uv's Pythons and tools |
+
+The agent (`sshfs/acola-agent`, and native acola) puts `~/.acola/env/bin` first in `PATH` and
+sources `~/.acola/env/profile` before the build. For interactive shells, the first lines of
+`~/.bashrc`:
+
+```sh
+export PATH=$HOME/.acola/env/bin:$PATH; . $HOME/.acola/env/profile
+```
+
+`~/.acola/env/profile`:
+
+```sh
+export RUSTUP_HOME=$HOME/.acola/env/rustup
+export N_PREFIX=$HOME/.acola/env
+export UV_PYTHON_INSTALL_DIR=$HOME/.acola/env/python UV_PYTHON_BIN_DIR=$HOME/.acola/env/bin
+export UV_TOOL_DIR=$HOME/.acola/env/uv/tools UV_TOOL_BIN_DIR=$HOME/.acola/env/bin
+```
+
+Install, with `E=$HOME/.acola/env` and `$E/bin` on `PATH`:
+
+```sh
+# Rust: rustup
+curl -fsSL https://sh.rustup.rs -o rustup-init.sh
+CARGO_HOME=$E RUSTUP_HOME=$E/rustup sh rustup-init.sh -y --no-modify-path \
+  --profile minimal --default-toolchain <version or stable> -c clippy,rustfmt
+
+# Go: g (needs GOPATH and GOROOT only while it runs; links go and gofmt into $E/bin)
+curl -fsSLo $E/bin/g https://raw.githubusercontent.com/stefanmaric/g/master/bin/g
+chmod 755 $E/bin/g
+GOPATH=$E GOROOT=$E/go g install <version or latest>
+
+# Node.js: n (N_PREFIX from the profile)
+curl -fsSLo $E/bin/n https://raw.githubusercontent.com/tj/n/master/bin/n
+chmod 755 $E/bin/n
+n install <version>
+
+# Python: uv, then Pythons and tools through it (dirs from the profile)
+curl -fsSL https://astral.sh/uv/install.sh -o uv-install.sh
+UV_INSTALL_DIR=$E/bin UV_NO_MODIFY_PATH=1 sh uv-install.sh
+uv python install <version> --default
+uv tool install maturin==<version>
+```
+
+Pin the versions a project asks for. On the builder VM, keep the corpus's versions, so the times
+stay comparable; a version change there is recorded in BENCHMARKS.md. Bun is its release binary:
+`curl -fsSL https://bun.sh/install | BUN_INSTALL=$E bash -s bun-v<version>`.
+
+Per-build caches (`CARGO_HOME`, `GOPATH`, `GOCACHE`, npm's cache) are set by the build or by
+[native/bench/baseline.sh](../native/bench/baseline.sh), not by the profile.
