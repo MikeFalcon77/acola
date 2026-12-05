@@ -17,31 +17,22 @@ rsync) copy the tree to the host. acola runs the whole, unchanged build on the h
 against the live local tree. The full comparison is in
 [openspec/reference/project/requirements.md](openspec/reference/project/requirements.md).
 
+`sshfs/` is a naïve proof of concept, not acola: POSIX sh with `sftp-server` and `sshfs`, written
+to show that an unchanged build can run against a tree served over ssh, and not meant for real
+use. Its examples (C, Go, Rust, Java) build on a Linux host. See [sshfs/README.md](sshfs/README.md).
+
 ## Status
 
-- `sshfs/`: a naïve proof of concept (POSIX sh, `sftp-server` and `sshfs`), written to show that
-  an unchanged build can run against a tree served over ssh; it is not meant for real use. Its
-  examples (C, Go, Rust, Java) build on a Linux host. See [sshfs/README.md](sshfs/README.md).
-- `native/`: the Rust implementation with its own protocol, under construction toward milestone
-  M1 (native acola over ssh, demand only). The wire format, the link and the local tree server
-  are built; the remote file system is in progress. The design, specs and tasks are in
-  [openspec/](openspec/), and the order of work is in the
-  [execution plan](openspec/reference/project/execution-plan.md).
+`native/` is the Rust implementation with its own protocol, under construction toward milestone
+M1 (native acola over ssh, demand only). The wire format, the link and the local tree server are
+built; the remote file system is in progress. The design, specs and tasks are in
+[openspec/](openspec/), and the order of work is in the
+[execution plan](openspec/reference/project/execution-plan.md).
 
 ## Features
 
-### Proof of concept (`sshfs/`)
-
-- One ssh connection; nothing to install on the host but the agent script and `sshfs`.
-- The tree is mounted only inside the build's private namespace and disappears afterwards.
-- `output_dirs` in `.acola` keeps listed directories (`node_modules`, `target`) on the
-  host's disk.
-- Ctrl-C or a dropped connection kills the whole remote build.
-
-### Native version (planned)
-
-Each group is an OpenSpec change; its `proposal.md` says why, `design.md` how, and `tasks.md`
-how far it is. The milestones are in the
+Planned for the native version. Each group is an OpenSpec change; its `proposal.md` says why,
+`design.md` how, and `tasks.md` how far it is. The milestones are in the
 [execution plan](openspec/reference/project/execution-plan.md#milestones).
 
 **Native protocol** ([native-protocol](openspec/changes/native-protocol/proposal.md), M1–M6)
