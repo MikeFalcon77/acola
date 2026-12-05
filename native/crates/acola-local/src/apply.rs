@@ -1,5 +1,7 @@
 //! Result applier (design.md D13): the remote's journal applied to the tree in order, file
 //! content written to a temporary name and renamed into place, so an output is whole or absent.
+//! A file on disk with other hard links is rewritten in place instead, so all its names get the
+//! content.
 //!
 //! A file waits for its content without holding up the journal: the applier keeps the file's
 //! names, mode and times as later operations change them, and renames the content into place
@@ -9,7 +11,7 @@
 use acola_proto::system_time;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, FileTimes, Permissions};
-use std::io;
+use std::io::{self, Seek, Write};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::sync::Arc;
@@ -227,6 +229,9 @@ struct Pending {
     names: Vec<Name>,
     /// The first name holds an object on disk that the content replaces.
     replaces: bool,
+    /// A file on disk with other hard links: the content is written into this object, so every
+    /// name gets it. `names` is then empty.
+    inode: Option<NodeRef>,
     /// The operation that made it pending: CREATE, or CLOSE_WRITE of a file on disk.
     seq: u64,
     mode: Option<u32>,
@@ -250,6 +255,8 @@ struct Upload {
 enum Object {
     Local(NodeRef),
     Failed,
+    /// Removed before its content was put in place: later operations on it have nothing to do.
+    Gone,
 }
 
 /// An operation that did not apply: reported with its paths, or skipped because an earlier
@@ -293,6 +300,8 @@ pub struct Applier {
     objects: HashMap<NodeRef, Object>,
     pending: HashMap<NodeRef, Pending>,
     by_name: HashMap<Name, NodeRef>,
+    /// Object on disk → the pending file rewritten in place into it.
+    in_place: HashMap<NodeRef, NodeRef>,
     /// Content id → the pending file it belongs to.
     owners: HashMap<u64, NodeRef>,
     uploads: HashMap<u64, Upload>,
@@ -319,6 +328,7 @@ impl Applier {
             objects: HashMap::new(),
             pending: HashMap::new(),
             by_name: HashMap::new(),
+            in_place: HashMap::new(),
             owners: HashMap::new(),
             uploads: HashMap::new(),
             dropped: HashSet::new(),
@@ -435,8 +445,7 @@ impl Applier {
     pub fn finish(&mut self) -> &[Failure] {
         let waiting: Vec<NodeRef> = self.pending.keys().copied().collect();
         for obj in waiting {
-            let (d, n) = self.pending[&obj].names[0].clone();
-            let detail = format!("{}: content never arrived", self.tree.display_in(d, &n));
+            let detail = format!("{}: content never arrived", self.pending_path(obj));
             self.fail_pending(obj, Fail::Err(err(libc::EIO), detail));
         }
         self.discard_all();
@@ -490,14 +499,23 @@ impl Applier {
         }
     }
 
-    /// The local NodeRef of an object named in the journal.
+    /// A pending file's path, for messages: it has names, or is rewritten in place.
+    fn pending_path(&self, obj: NodeRef) -> String {
+        let p = &self.pending[&obj];
+        p.inode.map_or_else(
+            || self.tree.display_in(p.names[0].0, &p.names[0].1),
+            |inode| self.tree.display(inode),
+        )
+    }
+
+    /// The local NodeRef of an object named in the journal: a remote id once its operation was
+    /// applied, and a file on disk whose rewrite was placed as a new file, are found by the id
+    /// the remote knows.
     fn local(&self, node: NodeRef) -> Result<NodeRef, Fail> {
-        if !node.is_remote() {
-            return Ok(node);
-        }
         match self.objects.get(&node) {
             Some(Object::Local(n)) => Ok(*n),
-            Some(Object::Failed) => Err(Fail::Skip),
+            Some(Object::Failed | Object::Gone) => Err(Fail::Skip),
+            None if !node.is_remote() => Ok(node),
             None => Err(Fail::Err(
                 err(libc::ESTALE),
                 format!("unknown object {:x}", node.0),
@@ -621,6 +639,9 @@ impl Applier {
         for n in &p.names {
             self.by_name.insert(n.clone(), object);
         }
+        if let Some(inode) = p.inode {
+            self.in_place.insert(inode, object);
+        }
         self.pending.insert(object, p);
     }
 
@@ -629,6 +650,9 @@ impl Applier {
         let p = self.pending.remove(&obj)?;
         for n in &p.names {
             self.by_name.remove(n);
+        }
+        if let Some(inode) = p.inode {
+            self.in_place.remove(&inode);
         }
         if let Some(c) = p.content {
             self.owners.remove(&c.id);
@@ -695,10 +719,20 @@ impl Applier {
     fn link(&mut self, parent: NodeRef, name: Vec<u8>, object: NodeRef) -> Step {
         let parent = self.local(parent)?;
         let key: Name = (parent, name.into());
-        if let Some(p) = self.pending.get_mut(&object) {
+        // A file rewritten in place is on disk: it is linked there.
+        if let Some(p) = self.pending.get_mut(&object).filter(|p| p.inode.is_none()) {
             p.names.push(key.clone());
             self.by_name.insert(key, object);
             return Ok(());
+        }
+        if let Some(Object::Gone) = self.objects.get(&object) {
+            return Err(Fail::Err(
+                err(libc::ENOENT),
+                format!(
+                    "{}: a link to a file removed before its content arrived",
+                    self.tree.display_in(parent, &key.1)
+                ),
+            ));
         }
         let l = self.locate(self.local(object)?)?;
         let dir = self.dir(parent)?;
@@ -732,9 +766,9 @@ impl Applier {
                 self.discard(c.id);
                 self.dropped.insert(c.id);
             }
-            if obj.is_remote() {
-                self.objects.remove(&obj);
-            }
+            // Journal ids name the remote's objects: a local id stays this file's after its inode
+            // is reused.
+            self.objects.insert(obj, Object::Gone);
         }
     }
 
@@ -747,7 +781,17 @@ impl Applier {
         let stat = self.stat_in(dir.as_fd(), parent, name)?;
         platform::unlink_at(dir.as_fd(), name, is_dir).at(|| self.tree.display_in(parent, name))?;
         self.tree.unlearn(NodeRef(stat.ino), parent, name);
+        self.unlinked(&stat);
         Ok(())
+    }
+
+    /// A name of `stat`'s object went from disk: with its last name, a rewrite in place goes too.
+    fn unlinked(&mut self, stat: &Stat) {
+        if stat.nlink <= 1
+            && let Some(obj) = self.in_place.get(&NodeRef(stat.ino)).copied()
+        {
+            self.drop_file(obj);
+        }
     }
 
     fn rename(
@@ -808,6 +852,13 @@ impl Applier {
                 self.tree.unlearn(NodeRef(t.ino), new_parent, new_name);
                 let _ = self.learn_at(parent, from_dir.as_fd(), name);
             }
+        }
+        // The target's name goes: now, or when the pending source is put in place.
+        if !exchange
+            && let Some(t) = &target
+            && Some(t.ino) != source_ino
+        {
+            self.unlinked(t);
         }
         // Only now: a failed rename leaves a pending file at the target as it was.
         if !exchange && from != to {
@@ -916,15 +967,19 @@ impl Applier {
             return Err(f);
         }
         if !self.pending.contains_key(&object) {
-            // A file already on disk: its content replaces what is there.
-            let l = self.locate(self.local(object)?)?;
-            let p = Pending {
-                names: vec![(l.parent, l.name)],
-                replaces: true,
+            // A file already on disk: its content replaces what is there. With other hard links,
+            // which may be names the journal never saw, it is written into the object (D13).
+            let local = self.local(object)?;
+            let l = self.locate(local)?;
+            let mut p = Pending {
                 seq: content.seq,
-                mode: Some(l.stat.mode),
                 ..Pending::default()
             };
+            if l.stat.nlink > 1 {
+                p.inode = Some(local);
+            } else {
+                (p.names, p.replaces, p.mode) = (vec![(l.parent, l.name)], true, Some(l.stat.mode));
+            }
             self.add_pending(object, p);
         }
         let p = self.pending.get_mut(&object).unwrap();
@@ -957,10 +1012,17 @@ impl Applier {
     /// with the mode the build gave it. True if so; the content is then never uploaded.
     fn keep_same(&mut self, obj: NodeRef, c: Content, hash: &[u8; 32]) -> bool {
         let p = &self.pending[&obj];
-        if !p.replaces || p.names.len() != 1 || self.uploads.contains_key(&c.id) {
+        if self.uploads.contains_key(&c.id) {
             return false;
         }
-        let (parent, name) = p.names[0].clone();
+        let (parent, name) = match (p.inode, p.names.as_slice()) {
+            (Some(inode), _) => match self.tree.locate(inode) {
+                Ok(l) => (l.parent, l.name),
+                Err(_) => return false,
+            },
+            (None, [n]) if p.replaces => n.clone(),
+            _ => return false,
+        };
         let same = self.tree.dir_fd(parent).and_then(|dir| {
             let file = platform::open_read_at(dir.as_fd(), &name)?;
             let st = platform::fstat(file.as_fd())?;
@@ -1015,7 +1077,7 @@ impl Applier {
         let p = self.take_pending(obj).unwrap();
         match self.place(&p, c) {
             Ok(node) => {
-                if obj.is_remote() {
+                if node != obj {
                     self.objects.insert(obj, Object::Local(node));
                 }
             }
@@ -1027,6 +1089,9 @@ impl Applier {
     }
 
     fn place(&mut self, p: &Pending, c: Content) -> Result<NodeRef, Fail> {
+        if let Some(inode) = p.inode {
+            return self.place_in(p, c, inode);
+        }
         let (parent, name) = p.names[0].clone();
         let up = match self.uploads.remove(&c.id) {
             Some(up) => up,
@@ -1062,6 +1127,62 @@ impl Applier {
         Ok(node)
     }
 
+    /// Writes the content into object `inode` on disk, for all its names. Not whole or absent:
+    /// a failure part way leaves what was written.
+    fn place_in(&mut self, p: &Pending, c: Content, inode: NodeRef) -> Result<NodeRef, Fail> {
+        let written = self.write_in(p, self.uploads.get(&c.id), inode);
+        self.discard(c.id);
+        let stat = written?;
+        // macOS moves the birth time back to an earlier mtime: the same object still (D3).
+        self.tree.set_birth(inode, stat.birth);
+        self.outputs.push(AppliedOutput {
+            content: c.id,
+            node: inode,
+            version: stat.version(),
+        });
+        Ok(inode)
+    }
+
+    fn write_in(&self, p: &Pending, up: Option<&Upload>, inode: NodeRef) -> Result<Stat, Fail> {
+        let l = self.locate(inode)?;
+        let path = || self.tree.display_in(l.parent, &l.name);
+        let open = || platform::open_write_at(l.dir.as_fd(), &l.name);
+        let mut f = match open() {
+            // Read-only: writable for the moment, its mode set again below.
+            Err(e) if e.raw_os_error() == Some(libc::EACCES) => {
+                let (d, n) = (l.dir.as_fd(), &l.name);
+                platform::set_mode_at(d, n, l.stat.mode | 0o200).and_then(|()| {
+                    open().inspect_err(|_| drop(platform::set_mode_at(d, n, l.stat.mode)))
+                })
+            }
+            r => r,
+        }
+        .at(path)?;
+        let written = (|| {
+            if platform::fstat(f.as_fd())?.ino != inode.0 {
+                return Err(err(libc::ESTALE));
+            }
+            f.set_len(0)?;
+            if let Some(up) = up {
+                let mut src = &up.file;
+                // Through a large buffer: io::copy's own is 8 KiB where the kernel cannot copy.
+                let mut dst = io::BufWriter::with_capacity(1 << 20, &mut f);
+                src.rewind()?;
+                io::copy(&mut src, &mut dst)?;
+                dst.flush()?;
+            }
+            Ok(())
+        })();
+        // Writing may clear set-id bits: the mode is set whether or not it changed, and also
+        // after a failure, as the file may have been made writable.
+        let mode = p.mode.unwrap_or(l.stat.mode);
+        written
+            .at(path)
+            .inspect_err(|_| drop(f.set_permissions(Permissions::from_mode(mode & 0o7777))))?;
+        set_attrs(&f, p.truncate, Some(mode), p.atime, p.mtime).at(path)?;
+        platform::fstat(f.as_fd()).at(path)
+    }
+
     /// Sets the temporary file's size, mode and times, then renames it into place. Returns the
     /// target directory and the file's attributes.
     fn place_upload(
@@ -1073,23 +1194,7 @@ impl Applier {
     ) -> Result<(OwnedFd, Stat), Fail> {
         let path = || self.tree.display_in(parent, name);
         let f = &up.file;
-        if let Some(size) = p.truncate {
-            f.set_len(size).at(path)?;
-        }
-        if let Some(mode) = p.mode {
-            f.set_permissions(Permissions::from_mode(mode & 0o7777))
-                .at(path)?;
-        }
-        if p.atime.is_some() || p.mtime.is_some() {
-            let mut times = FileTimes::new();
-            if let Some(t) = p.atime {
-                times = times.set_accessed(system_time(t));
-            }
-            if let Some(t) = p.mtime {
-                times = times.set_modified(system_time(t));
-            }
-            f.set_times(times).at(path)?;
-        }
+        set_attrs(f, p.truncate, p.mode, p.atime, p.mtime).at(path)?;
         let dir = self.dir(parent)?;
         let flags = if p.replaces {
             0
@@ -1101,6 +1206,33 @@ impl Applier {
         let stat = platform::fstat(f.as_fd()).at(path)?;
         Ok((dir, stat))
     }
+}
+
+/// Sets an open file's size, mode and times.
+fn set_attrs(
+    f: &File,
+    size: Option<u64>,
+    mode: Option<u32>,
+    atime: Option<i64>,
+    mtime: Option<i64>,
+) -> io::Result<()> {
+    if let Some(size) = size {
+        f.set_len(size)?;
+    }
+    if let Some(mode) = mode {
+        f.set_permissions(Permissions::from_mode(mode & 0o7777))?;
+    }
+    if atime.is_some() || mtime.is_some() {
+        let mut times = FileTimes::new();
+        if let Some(t) = atime {
+            times = times.set_accessed(system_time(t));
+        }
+        if let Some(t) = mtime {
+            times = times.set_modified(system_time(t));
+        }
+        f.set_times(times)?;
+    }
+    Ok(())
 }
 
 impl Drop for Applier {

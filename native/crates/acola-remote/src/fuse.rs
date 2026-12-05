@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use acola_proto::Kind;
+use acola_proto::{Kind, NAME_MAX};
 use fuser::{
     Errno as FuseErrno, FileAttr, FileHandle, FileType, Filesystem, FopenFlags, Generation,
     INodeNo, InitFlags, KernelConfig, LockOwner, OpenAccMode, OpenFlags, RenameFlags, ReplyAttr,
@@ -69,7 +69,7 @@ fn file_attr(a: &Attr) -> FileAttr {
         ino: INodeNo(a.ino),
         size: a.size,
         blocks: a.size.div_ceil(512),
-        atime: time(a.mtime),
+        atime: time(a.atime),
         mtime: time(a.mtime),
         ctime: time(a.ctime),
         crtime: time(a.ctime),
@@ -136,6 +136,7 @@ impl Filesystem for Fuse {
                         kind: Kind::File,
                         mode: 0,
                         size: 0,
+                        atime: 0,
                         mtime: 0,
                         ctime: 0,
                         nlink: 0,
@@ -476,7 +477,7 @@ impl Filesystem for Fuse {
             .unwrap_or_default();
         // SAFETY: a valid path and a zeroed buffer of the right type.
         if unsafe { libc::statvfs(path.as_ptr(), &mut st) } != 0 {
-            return reply.statfs(0, 0, 0, 0, 0, 4096, 255, 4096);
+            return reply.statfs(0, 0, 0, 0, 0, 4096, NAME_MAX as u32, 4096);
         }
         reply.statfs(
             st.f_blocks,
@@ -485,7 +486,7 @@ impl Filesystem for Fuse {
             st.f_files,
             st.f_ffree,
             st.f_bsize as u32,
-            255,
+            NAME_MAX as u32,
             st.f_frsize as u32,
         );
     }

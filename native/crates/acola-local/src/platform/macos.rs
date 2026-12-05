@@ -96,20 +96,30 @@ pub fn rename_at(
     .map(drop)
 }
 
-/// Sets the permission bits of `name` in `dir` without following a symlink.
+/// Sets the permission bits of `name` in `dir` without following a symlink. As on Linux and as
+/// `fchmod` does, setgid is dropped where the file's group is not one of the user's, which makes
+/// macOS's `fchmodat` fail with EPERM.
 pub fn set_mode_at(dir: BorrowedFd, name: &[u8], mode: u32) -> io::Result<()> {
     let name = c_name(name)?;
-    let mode = (mode & 0o7777) as libc::mode_t;
-    // SAFETY: valid fd and name.
-    cvt(unsafe {
-        libc::fchmodat(
-            dir.as_raw_fd(),
-            name.as_ptr(),
-            mode,
-            libc::AT_SYMLINK_NOFOLLOW,
-        )
-    })
-    .map(drop)
+    let chmod = |mode: u32| {
+        // SAFETY: valid fd and name.
+        cvt(unsafe {
+            libc::fchmodat(
+                dir.as_raw_fd(),
+                name.as_ptr(),
+                (mode & 0o7777) as libc::mode_t,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        })
+        .map(drop)
+    };
+    let setgid = libc::S_ISGID as u32;
+    match chmod(mode) {
+        Err(e) if e.raw_os_error() == Some(libc::EPERM) && mode & setgid != 0 => {
+            chmod(mode & !setgid)
+        }
+        r => r,
+    }
 }
 
 /// The UUID of the volume holding `fd`.

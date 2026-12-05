@@ -32,6 +32,8 @@ struct Link {
 struct Node {
     /// Most recent first; one for a directory.
     links: Vec<Link>,
+    /// The name last forgotten, for messages about an object that has none left.
+    former: Option<Link>,
     birth: Option<i64>,
     /// Set for a mount point: the attributes it shows.
     mount: Option<Stat>,
@@ -128,6 +130,7 @@ impl Tree {
                         id,
                         Node {
                             links: vec![link],
+                            former: None,
                             birth: None,
                             mount: Some(stat),
                         },
@@ -145,6 +148,7 @@ impl Tree {
         }
         let node = nodes.map.entry(id).or_insert_with(|| Node {
             links: Vec::new(),
+            former: None,
             birth: e.stat.birth,
             mount: None,
         });
@@ -185,8 +189,16 @@ impl Tree {
 
     /// Forgets that `name` in `parent` names `node`, after an unlink or a rename.
     pub fn unlearn(&self, node: NodeRef, parent: NodeRef, name: &[u8]) {
-        if let Some(n) = self.nodes.write().unwrap().map.get_mut(&node) {
-            n.links.retain(|l| l.parent != parent || &*l.name != name);
+        if let Some(n) = self.nodes.write().unwrap().map.get_mut(&node)
+            && let Some(i) = n
+                .links
+                .iter()
+                .position(|l| l.parent == parent && *l.name == *name)
+        {
+            let link = n.links.remove(i);
+            if n.links.is_empty() {
+                n.former = Some(link);
+            }
         }
     }
 
@@ -228,12 +240,21 @@ impl Tree {
         Ok((n.links.clone(), n.birth))
     }
 
-    /// The path of `node` relative to the root, for messages; `?` and its id for an unknown one.
+    /// The path of `node` relative to the root, for messages: by the name it had last if it has
+    /// none left; `?` and its id for an unknown one.
     pub fn display(&self, node: NodeRef) -> String {
         match self.path(node) {
             Ok(p) if p.is_empty() => ".".into(),
             Ok(p) => String::from_utf8_lossy(&p.join(&b'/')).into_owned(),
-            Err(_) => format!("?{:x}", node.0),
+            Err(_) => {
+                let nodes = self.nodes.read().unwrap();
+                let former = nodes.map.get(&node).and_then(|n| n.former.clone());
+                drop(nodes);
+                match former {
+                    Some(l) => self.display_in(l.parent, &l.name),
+                    None => format!("?{:x}", node.0),
+                }
+            }
         }
     }
 

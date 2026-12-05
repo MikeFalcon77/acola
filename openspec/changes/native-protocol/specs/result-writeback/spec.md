@@ -10,7 +10,12 @@ machine. Results SHALL be sent to the local machine in the background, after all
 
 ### Requirement: Outputs appear whole
 Each output file SHALL appear in the local tree complete, with its final content, mode and
-modification time, or not at all.
+modification time, or not at all. A rewritten file with other hard links SHALL get its content
+under every name.
+
+#### Scenario: Hard-linked file rewritten
+- **WHEN** the build appends to `a`, which has another name `b`, and then removes `b`
+- **THEN** `a` holds the appended content locally
 
 #### Scenario: Connection lost during upload
 - **WHEN** the connection is lost while outputs are being sent
