@@ -618,9 +618,18 @@ Scheduling:
   removed before its upload is never written; on case-insensitive APFS `Out.txt` and `out.txt`
   give one failure naming both, and a rename onto a case twin is refused, while the
   case-sensitive volume applies both; an applier dropped mid-upload leaves no file.
-- Remote side (task 5.4): the build's writes go to anonymous files (created, then unlinked) in
-  `~/.acola/work/<tree id>/staging`; the first write to a file the build did not create copies it
-  there. A file is journaled 100 ms after its last close: CLOSE_WRITE leaves then, not at the
+- Remote side (task 5.4): the build's writes go to files in the session's directory
+  `~/.acola/work/<tree id>/staging/<session>/` (0700; files 0600, made with `O_EXCL`, opened with
+  `O_NOFOLLOW`); the first write to a file the build did not create copies it there. At most 256
+  staged files stay open; the others reopen by name. A file goes when the build unlinks it, and
+  the directory when the session ends. The session holds a `flock` on `<session>.lock` beside
+  it, and a new session of the tree removes every directory whose lock is free, so a killed
+  session's files go with the next one or with the tree's expiry (D24).
+  - [v] Fixed 2026-12-05: staging files were unlinked at creation, so each staged file held a
+    descriptor until the session ended. After about 1,000 written files, past the agent's soft
+    `RLIMIT_NOFILE` of 1024, every create failed with EMFILE: `git checkout .` of Jellyfin could
+    not recreate 1,639 files, and git, Maven and JUnit 5 builds failed. Test: 320 files written
+    and read back through the file system keep at most 8 open (`acola-remote` tests). A file is journaled 100 ms after its last close: CLOSE_WRITE leaves then, not at the
   close, so write-then-rename journals CREATE, RENAME, CLOSE_WRITE and then SETATTR with the
   build's mtime, and sends the content once. A write during the file's upload goes to a copy.
 - An output of 1 MiB or more carries its BLAKE3 in CLOSE_WRITE. The applier keeps the file it
@@ -1201,6 +1210,7 @@ ssh_command = ["ssh", "-o", "ProxyCommand=virtctl port-forward --stdio=true vmi/
   acola's own caches (metadata cache, kept content, traces), never the build's. The one
   exception is an incremental build after an edit (tasks 6.7 and 10.3, persistent-mode task 5.2),
   which reuses its own previous build's output by design.
+- How the corpus is built, queued, re-run and recorded: [native/bench/README.md](../../../native/bench/README.md).
 
 ### D28. Keeping requests in the kernel
 
@@ -1406,8 +1416,8 @@ Remote → local:
   stored; a lookup that works only on a Mac fails on the build host, as it would on any Linux;
   write collisions are reported (exit 70).
 - [Tree metadata on the build host's disk] → encrypted, key kept locally.
-- [Staged outputs on the build host's disk] → same exposure as scratch directories; deleted after
-  apply.
+- [Staged outputs on the build host's disk] → same exposure as scratch directories: owner-only
+  files in a 0700 directory of the session, removed when it ends (D13).
 - [Trusted mode on a network that is not trusted] → opt-in per run or per host, never automatic,
   and a warning.
 - [UDP blocked or throttled, as on many corporate networks] → `auto` never uses QUIC (D16); it
