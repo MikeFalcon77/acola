@@ -38,27 +38,36 @@ Everything goes in the user's home, under `~/.acola/env`:
 |---|---|
 | `~/.acola/env/bin` | the managers and every tool they install; first in `PATH` |
 | `~/.acola/env/profile` | environment for the managers, sourced before every build |
-| `~/.acola/env/rustup` | rustup's toolchains (`RUSTUP_HOME`) |
+| `~/.acola/env/rustup` | rustup's toolchains (`RUSTUP_HOME`); `~/.acola/env` is `CARGO_HOME`, so `cargo install` lands in `bin` |
 | `~/.acola/env/go` | g's Go versions (`GOROOT` for g only) |
+| `~/.acola/env/gopath`, `~/.acola/env/go-build` | Go's module and build caches |
 | `~/.acola/env/n` | n's Node.js versions |
 | `~/.acola/env/python`, `~/.acola/env/uv` | uv's Pythons and tools |
 
 The agent (`sshfs/acola-agent`, and native acola) puts `~/.acola/env/bin` first in `PATH` and
-sources `~/.acola/env/profile` before the build. For interactive shells, the first lines of
-`~/.bashrc`:
+sources `~/.acola/env/profile` before the build. Interactive shells get the same from
+`~/.bashrc.acola`, included at the end of `~/.bashrc`:
 
 ```sh
-export PATH=$HOME/.acola/env/bin:$PATH; . $HOME/.acola/env/profile
+# ~/.bashrc.acola
+export PATH="$HOME/.acola/env/bin:$PATH"
+. "$HOME/.acola/env/profile"
+
+# end of ~/.bashrc
+[ -f ~/.bashrc.acola ] && . ~/.bashrc.acola
 ```
 
 `~/.acola/env/profile`:
 
 ```sh
-export RUSTUP_HOME=$HOME/.acola/env/rustup
+export RUSTUP_HOME=$HOME/.acola/env/rustup CARGO_HOME=$HOME/.acola/env
+export GOPATH=$HOME/.acola/env/gopath GOCACHE=$HOME/.acola/env/go-build
 export N_PREFIX=$HOME/.acola/env
-export UV_PYTHON_INSTALL_DIR=$HOME/.acola/env/python UV_PYTHON_BIN_DIR=$HOME/.acola/env/bin
+export UV_CACHE_DIR=$HOME/.acola/env/uv/cache UV_PYTHON_INSTALL_DIR=$HOME/.acola/env/python UV_PYTHON_BIN_DIR=$HOME/.acola/env/bin
 export UV_TOOL_DIR=$HOME/.acola/env/uv/tools UV_TOOL_BIN_DIR=$HOME/.acola/env/bin
 ```
+
+A host adds its own lines there, such as `ZIG_GLOBAL_CACHE_DIR` where Zig is installed.
 
 Install, with `E=$HOME/.acola/env` and `$E/bin` on `PATH`:
 
@@ -68,7 +77,7 @@ curl -fsSL https://sh.rustup.rs -o rustup-init.sh
 CARGO_HOME=$E RUSTUP_HOME=$E/rustup sh rustup-init.sh -y --no-modify-path \
   --profile minimal --default-toolchain <version or stable> -c clippy,rustfmt
 
-# Go: g (needs GOPATH and GOROOT only while it runs; links go and gofmt into $E/bin)
+# Go: g, always run with these GOPATH and GOROOT (not the profile's GOPATH); it links go and gofmt into $E/bin
 curl -fsSLo $E/bin/g https://raw.githubusercontent.com/stefanmaric/g/master/bin/g
 chmod 755 $E/bin/g
 GOPATH=$E GOROOT=$E/go g install <version or latest>
@@ -89,5 +98,5 @@ Pin the versions a project asks for. On the builder VM, keep the corpus's versio
 stay comparable; a version change there is recorded in BENCHMARKS.md. Bun is its release binary:
 `curl -fsSL https://bun.sh/install | BUN_INSTALL=$E bash -s bun-v<version>`.
 
-Per-build caches (`CARGO_HOME`, `GOPATH`, `GOCACHE`, npm's cache) are set by the build or by
-[native/bench/baseline.sh](../native/bench/baseline.sh), not by the profile.
+The profile's cache directories are defaults: [native/bench/baseline.sh](../native/bench/baseline.sh)
+sets its own `CARGO_HOME`, `GOPATH` and `GOCACHE` for each corpus run.
