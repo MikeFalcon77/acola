@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use acola_link::bench;
 use acola_link::cipher::HostCpus;
@@ -392,8 +392,11 @@ fn run_build(
         Box::new(std::io::stderr()),
         pending_signal,
     )?;
-    if outcome.gave_up || matches!(outcome.end, session::End::Lost(_)) {
+    if outcome.gave_up {
         let _ = child.child.kill();
+    } else if matches!(outcome.end, session::End::Lost(_)) {
+        // The agent's reason, e.g. a refused HELLO (D5), may still be on its way on stderr.
+        exit_or_kill(&mut child.child, LAST_WORDS, || pending_signal().is_some());
     }
     let _ = child.child.wait();
     ssh::stderr_done(child.stderr);
@@ -407,6 +410,21 @@ fn run_build(
         print_stats(&outcome, &launcher);
     }
     Ok(outcome.code())
+}
+
+/// How long ssh gets to pass on the agent's stderr after the lane ended.
+const LAST_WORDS: Duration = Duration::from_secs(2);
+
+/// Waits up to `t` for `child` to exit, then kills it; `stop` (e.g. Ctrl-C) kills it at once.
+fn exit_or_kill(child: &mut std::process::Child, t: Duration, stop: impl Fn() -> bool) {
+    let end = Instant::now() + t;
+    while Instant::now() < end && !stop() {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
 }
 
 /// `--stats` (D15), on stderr, after the build's output.
@@ -697,8 +715,29 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::agent_candidates;
+    use super::{Duration, Instant, agent_candidates, exit_or_kill};
     use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    #[test]
+    fn exit_or_kill_waits_then_kills() {
+        let mut quick = Command::new("true").spawn().unwrap();
+        exit_or_kill(&mut quick, Duration::from_secs(5), || false);
+        assert!(quick.wait().unwrap().success());
+
+        let mut slow = Command::new("sleep").arg("30").spawn().unwrap();
+        let start = Instant::now();
+        exit_or_kill(&mut slow, Duration::from_millis(100), || false);
+        assert!(!slow.wait().unwrap().success());
+        let took = start.elapsed();
+        assert!(took >= Duration::from_millis(100) && took < Duration::from_secs(5));
+
+        let mut stopped = Command::new("sleep").arg("30").spawn().unwrap();
+        let start = Instant::now();
+        exit_or_kill(&mut stopped, Duration::from_secs(30), || true);
+        assert!(!stopped.wait().unwrap().success());
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
 
     #[test]
     fn output_dir_lines_one_per_line() {

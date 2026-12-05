@@ -452,60 +452,60 @@ protocol! {
 
     /// Messages from the local side (acola) to the remote side (the agent).
     messages LocalMsg("local → remote") {
-        0x01 HELLO Hello(LocalHello<'a>) [C0];
-        0x02 ACK Ack(Ack) [C0];
-        0x03 PING Ping(Ping) [C0];
-        0x04 PONG Pong(Pong) [C0];
-        0x05 BYE Bye(Bye) [C0];
-        0x06 CONNECT Connect(Connect) [C0];
-        0x07 AUTH Auth(LocalAuth) [C0];
-        0x08 RUN Run(Run<'a>) [C0];
-        0x09 SIGNAL Signal(Signal) [C0];
-        0x0a CACHE_DELTA CacheDelta(CacheDelta) [C0];
-        0x0b INVAL Inval(Inval<'a>) [C0];
-        0x0c APPLIED Applied(Applied<'a>) [C0];
+        0x01 HELLO Hello(LocalHello<'a>) [C0] required;
+        0x02 ACK Ack(Ack) [C0] required;
+        0x03 PING Ping(Ping) [C0] required;
+        0x04 PONG Pong(Pong) [C0] required;
+        0x05 BYE Bye(Bye) [C0] required;
+        0x06 CONNECT Connect(Connect) [C0] required;
+        0x07 AUTH Auth(LocalAuth) [C0] required;
+        0x08 RUN Run(Run<'a>) [C0] required;
+        0x09 SIGNAL Signal(Signal) [C0] required;
+        0x0a CACHE_DELTA CacheDelta(CacheDelta) [C0] required;
+        0x0b INVAL Inval(Inval<'a>) [C0] required;
+        0x0c APPLIED Applied(Applied<'a>) [C0] required;
         /// C1 when it answers a GETDIR, C3 when pushed.
-        0x10 DIR Dir(Dir<'a>) [C1 | C3];
-        0x11 ENTRY Entry(EntryReply<'a>) [C1];
-        0x12 ATTR Attr(AttrReply<'a>) [C1];
-        0x13 VALID Valid(Valid) [C1];
-        0x14 ERR Err(ErrReply) [C1];
+        0x10 DIR Dir(Dir<'a>) [C1 | C3] required;
+        0x11 ENTRY Entry(EntryReply<'a>) [C1] required;
+        0x12 ATTR Attr(AttrReply<'a>) [C1] required;
+        0x13 VALID Valid(Valid) [C1] required;
+        0x14 ERR Err(ErrReply) [C1] required;
         /// C2 when it answers a READ, C4 when pushed (the predictor may demote it to C5).
-        0x18 DATA Data(Data<'a>) [C2 | C4];
-        0x20 PLAN Plan(Plan) [C3];
+        0x18 DATA Data(Data<'a>) [C2 | C4] required;
+        0x20 PLAN Plan(Plan) [C3] required;
     }
 
     /// Messages from the remote side (the agent) to the local side (acola).
     messages RemoteMsg("remote → local") {
-        0x01 HELLO Hello(RemoteHello<'a>) [U0];
-        0x02 ACK Ack(Ack) [U0];
-        0x03 PING Ping(Ping) [U0];
-        0x04 PONG Pong(Pong) [U0];
-        0x05 BYE Bye(Bye) [U0];
-        0x07 AUTH Auth(RemoteAuth) [U0];
-        0x08 EXIT Exit(Exit<'a>) [U0];
-        0x10 IO Io(Io<'a>) [U1];
-        0x11 GETDIR GetDir(GetDir<'a>) [U1];
-        0x12 LOOKUP Lookup(Lookup<'a>) [U1];
-        0x13 GETATTR GetAttr(GetAttr) [U1];
-        0x14 READ Read(Read) [U1];
+        0x01 HELLO Hello(RemoteHello<'a>) [U0] required;
+        0x02 ACK Ack(Ack) [U0] required;
+        0x03 PING Ping(Ping) [U0] required;
+        0x04 PONG Pong(Pong) [U0] required;
+        0x05 BYE Bye(Bye) [U0] required;
+        0x07 AUTH Auth(RemoteAuth) [U0] required;
+        0x08 EXIT Exit(Exit<'a>) [U0] required;
+        0x10 IO Io(Io<'a>) [U1] required;
+        0x11 GETDIR GetDir(GetDir<'a>) [U1] required;
+        0x12 LOOKUP Lookup(Lookup<'a>) [U1] required;
+        0x13 GETATTR GetAttr(GetAttr) [U1] required;
+        0x14 READ Read(Read) [U1] required;
         /// Announced items needed now: the local side sends them at demand priority (D9).
-        0x15 PROMOTE Promote(PlanRefs) [U1];
-        0x16 VALIDATE Validate(Validate) [U1];
-        0x20 TOUCH Touch(Touch) [U2];
+        0x15 PROMOTE Promote(PlanRefs) [U1] required;
+        0x16 VALIDATE Validate(Validate) [U1] required;
+        0x20 TOUCH Touch(Touch) [U2] required;
         /// Announced items the remote already holds.
-        0x21 HAVE Have(PlanRefs) [U2];
+        0x21 HAVE Have(PlanRefs) [U2] required;
         /// Announced items the remote does not want.
-        0x22 DECLINE Decline(PlanRefs) [U2];
-        0x30 CREATE Create(NewNode<'a>) [U3];
-        0x31 MKDIR Mkdir(NewNode<'a>) [U3];
-        0x32 SYMLINK Symlink(NewSymlink<'a>) [U3];
-        0x33 LINK Link(NewLink<'a>) [U3];
-        0x34 UNLINK Unlink(Remove<'a>) [U3];
-        0x35 RMDIR Rmdir(Remove<'a>) [U3];
-        0x36 RENAME Rename(Rename<'a>) [U3];
-        0x37 SETATTR SetAttr(SetAttr) [U3];
-        0x38 CLOSE_WRITE CloseWrite(CloseWrite) [U3];
-        0x40 WDATA WData(WData<'a>) [U4];
+        0x22 DECLINE Decline(PlanRefs) [U2] required;
+        0x30 CREATE Create(NewNode<'a>) [U3] required;
+        0x31 MKDIR Mkdir(NewNode<'a>) [U3] required;
+        0x32 SYMLINK Symlink(NewSymlink<'a>) [U3] required;
+        0x33 LINK Link(NewLink<'a>) [U3] required;
+        0x34 UNLINK Unlink(Remove<'a>) [U3] required;
+        0x35 RMDIR Rmdir(Remove<'a>) [U3] required;
+        0x36 RENAME Rename(Rename<'a>) [U3] required;
+        0x37 SETATTR SetAttr(SetAttr) [U3] required;
+        0x38 CLOSE_WRITE CloseWrite(CloseWrite) [U3] required;
+        0x40 WDATA WData(WData<'a>) [U4] required;
     }
 }

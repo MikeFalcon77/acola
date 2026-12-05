@@ -35,6 +35,8 @@ pub struct MessageInfo {
     pub body_doc: &'static str,
     pub fields: fn() -> Vec<FieldInfo>,
     pub classes: &'static [Class],
+    /// Every peer must decode it (D5); an optional one goes only to a peer that lists it.
+    pub required: bool,
     pub doc: &'static str,
 }
 
@@ -154,8 +156,12 @@ format changes only in these ways:
   only to a peer that decodes it; to other peers the newer side keeps sending the old message,
   which retires only once no release in the support window needs it.
 - Both HELLOs list the message codes their sender decodes (`decodes`, tag 2); a peer that sends
-  no list decodes protocol 1's codes. A side sends a message only if its code is in the peer's
-  list.
+  no list decodes protocol 1's codes. Each message is required or optional (the tables'
+  Required column). At HELLO each side checks that the peer's list holds every required message
+  it sends, and ends the session naming the missing ones and the peer's release otherwise. A
+  message some release in the support window lacks is optional (a test checks it). A side
+  never sends a code the peer's list lacks (before the peer's HELLO, protocol 1's): an optional
+  message, or a `_V2`, goes only to a peer that lists it.
 - Records inside other records or lists never change; a message carries new data about them in
   a tagged field, such as a list parallel to theirs.
 - A new frame flag or enum value is sent only under a capability both HELLOs offered, or a
@@ -244,15 +250,16 @@ pub fn protocol_md() -> String {
         (RemoteMsg::DIRECTION, RemoteMsg::MESSAGES),
     ] {
         writeln!(out, "## Messages, {title}\n").unwrap();
-        out.push_str("| Code | Message | Class | Body |\n|---|---|---|---|\n");
+        out.push_str("| Code | Message | Class | Body | Required |\n|---|---|---|---|---|\n");
         for m in table {
             let _ = writeln!(
                 out,
-                "| `{:#04x}` | {} | {} | `{}` |",
+                "| `{:#04x}` | {} | {} | `{}` | {} |",
                 m.code,
                 m.name,
                 m.class_names(),
-                m.body
+                m.body,
+                if m.required { "yes" } else { "no" }
             );
         }
         out.push('\n');
