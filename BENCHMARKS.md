@@ -55,7 +55,7 @@ The VMs run on OpenShift Virtualization 4.22, with C6 off on their NUMA node's C
 | **No local scratchdir** |  |  |  |  |  |  |  |  |
 | git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | … | … | … |
 | Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download | — | 23.4 s | ❌ failed² | … | … | … |
-| JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | … | … | … | … | … |
+| JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | … | … | … | … |
 | Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 9.1–9.8 s | 39.8 s (+321%) | … | … | … |
 | **Kernel/world** |  |  |  |  |  |  |  |  |
 | Linux (v7.3.7) | `defconfig` | — | — | 105.2 s | … | … | … | … |
