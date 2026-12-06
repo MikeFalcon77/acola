@@ -43,17 +43,11 @@ impl Shared {
     }
 }
 
-/// Stops the lane if its thread unwinds: a panic ends the session like an error, so the writer
-/// closes the stream and the peer sees its end instead of a lane that went silent.
-struct StopOnUnwind<'a>(&'a Shared, &'static str);
-
-impl Drop for StopOnUnwind<'_> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            self.0
-                .stop(&Err(Error::Internal(format!("{} panicked", self.1))));
-        }
-    }
+/// Runs a lane thread's loop; a panic ends it like an error, so the lane stops, the writer closes
+/// the stream and the peer sees its end instead of a lane that went silent.
+fn guarded(what: &str, f: impl FnOnce() -> Result<()>) -> Result<()> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|p| Err(Error::Internal(crate::panicked(what, &*p))))
 }
 
 /// The session's side of a running lane; cheap to clone.
@@ -130,8 +124,9 @@ impl Link {
         let reader = std::thread::Builder::new()
             .name("acola-lane-read".into())
             .spawn(move || {
-                let _stop = StopOnUnwind(&h.0, "lane reader");
-                let r = read_loop(&h, &mut inbound, &mut reader, &mut frames);
+                let r = guarded("lane reader", || {
+                    read_loop(&h, &mut inbound, &mut reader, &mut frames)
+                });
                 h.0.stop(&r);
                 r
             })?;
@@ -139,8 +134,7 @@ impl Link {
         let writer = std::thread::Builder::new()
             .name("acola-lane-write".into())
             .spawn(move || {
-                let _stop = StopOnUnwind(&h.0, "lane writer");
-                let r = write_loop(&h.0, &mut writer);
+                let r = guarded("lane writer", || write_loop(&h.0, &mut writer));
                 drop(writer);
                 h.0.stop(&r);
                 r
@@ -334,7 +328,7 @@ mod tests {
         w.write_all(&frame).unwrap();
         assert!(stops(&link.handle()), "the lane stopped");
         let error = link.error().unwrap_or_default();
-        assert!(error.contains("lane reader panicked"), "{error}");
+        assert!(error.contains("lane reader panicked: a bug"), "{error}");
         // The writer closes its stream: the peer reads to its end.
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || tx.send(peer.read_to_end(&mut Vec::new()).is_ok()));
@@ -362,7 +356,7 @@ mod tests {
         h.send(Job::message(&LocalMsg::Bye(acola_proto::Bye {})));
         assert!(stops(&h), "the lane stopped");
         let error = link.error().unwrap_or_default();
-        assert!(error.contains("lane writer panicked"), "{error}");
+        assert!(error.contains("lane writer panicked: a bug"), "{error}");
         // The reader ends with its input.
         drop(w);
         assert!(link.join().is_err());

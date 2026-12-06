@@ -137,7 +137,7 @@ pub fn run(
             }
             // A session the lane ended, e.g. by a panic: say why on stderr, which ssh shows.
             if let Err(e) = joined {
-                eprintln!("acola-agent: {e}");
+                warn(e);
             }
         }
         // The client waits for EXIT, so its end of the stream never comes: exiting (the
@@ -400,23 +400,19 @@ fn fuse_end(r: thread::Result<io::Result<()>>) -> Option<String> {
     match r {
         Ok(Ok(())) => None,
         Ok(Err(e)) => Some(format!("FUSE session: {e}")),
-        Err(panic) => {
-            let msg = panic
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| panic.downcast_ref::<String>().map(String::as_str));
-            Some(match msg {
-                Some(m) => format!("FUSE session panicked: {m}"),
-                None => "FUSE session panicked".into(),
-            })
-        }
+        Err(panic) => Some(acola_link::panicked("FUSE session", &*panic)),
     }
 }
 
-/// Reports an agent error on stderr, which ssh passes to the user, and in EXIT's statistics.
+/// Says an agent error on stderr, which ssh passes to the user.
+fn warn(e: impl std::fmt::Display) {
+    eprintln!("acola-agent: {e}");
+}
+
+/// Reports an agent error on stderr and in EXIT's statistics.
 fn report(fs: &Fs, error: Option<String>) {
     if let Some(e) = error {
-        eprintln!("acola-agent: {e}");
+        warn(e);
         fs.note_error();
     }
 }

@@ -62,6 +62,18 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// "WHAT panicked", with the panic's message when it has one.
+pub fn panicked(what: &str, payload: &(dyn std::any::Any + Send)) -> String {
+    let msg = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
+    match msg {
+        Some(m) => format!("{what} panicked: {m}"),
+        None => format!("{what} panicked"),
+    }
+}
+
 impl From<acola_proto::Error> for Error {
     fn from(e: acola_proto::Error) -> Error {
         Error::Proto(e)

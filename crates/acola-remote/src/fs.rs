@@ -217,7 +217,6 @@ enum Pending {
 }
 
 /// Chunks `[first, first + count)` of a file being read, or all of it with `whole`.
-#[derive(Clone, Copy)]
 struct Chunks {
     ino: Ino,
     first: u64,
@@ -805,27 +804,27 @@ impl State {
                     n.version = d.version;
                     n.ctime = d.version as i64;
                 }
-                let aligned = d.offset.is_multiple_of(CHUNK);
-                if aligned {
-                    p.arrived += 1;
-                }
                 if d.eof {
                     n.size = d.offset + d.bytes.len() as u64;
                     p.end = Some(n.size.div_ceil(CHUNK));
                 }
+                let aligned = d.offset.is_multiple_of(CHUNK);
+                if aligned {
+                    p.arrived += 1;
+                }
                 // The pieces may come in any order: the reply ends when all of them are here,
                 // not at the one with eof.
-                let p = *p;
-                let c = d.offset / CHUNK;
+                let (first, count, complete) = (p.first, p.count, p.complete());
                 if aligned {
+                    let c = d.offset / CHUNK;
                     self.store.insert((ino, c), d.version, d.bytes.into());
                     self.inflight.remove(&(ino, c));
                     self.wake_chunk(up, (ino, c));
                 }
-                if p.complete() {
+                if complete {
                     self.pending.remove(&req);
                     // Chunks past the end, or not sent: their waiters retry and ask again.
-                    for c in p.first..p.first + p.count {
+                    for c in first..first + count {
                         if self.inflight.remove(&(ino, c)).is_some() {
                             self.wake_chunk(up, (ino, c));
                         }
