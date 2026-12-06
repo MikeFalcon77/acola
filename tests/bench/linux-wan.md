@@ -8,7 +8,7 @@ round trip), split into the config step and `make` (seconds):
 | Local | not recorded | not recorded | 1299.5 |
 | LAN acola PoC, `-j32` | 7 | 1446 | 1453.0 |
 | WAN acola PoC, `-j32` (7cbc3a2) | 416 | 1637 | 2053.0 |
-| WAN acola PoC, `-j64` (cab9733, v26.12.0-rc0) | 402 | 1635 | 2037.0 |
+| WAN acola PoC, `-j64` (cab9733) | 402 | 1635 | 2037.0 |
 
 `defconfig` over the WAN: 398 + 232 = 630 s, against 8 + 110 over the LAN.
 

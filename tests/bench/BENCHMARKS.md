@@ -88,7 +88,7 @@ previous output directory aside (to the second). Local's output directories were
 its split is not known without a new run.
 
 More jobs than CPUs do not hide the WAN's waits: `allmodconfig` over the WAN with `make -j64`
-and acola PoC @ cab9733 (v26.12.0-rc0) took 402 + 1635 = 2037.0 s, against 416 + 1637 at
+and acola PoC @ cab9733 took 402 + 1635 = 2037.0 s, against 416 + 1637 at
 `-j32` above. The builder's memory in use peaked at 10.7 GiB (2.1 GiB idle); the load average
 was 43 during make, with a peak of 56. The WAN's extra cost over the LAN is in the
 single-threaded config step (about 395 s) and about 190 s in make.
