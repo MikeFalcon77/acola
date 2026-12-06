@@ -1730,7 +1730,7 @@ impl State {
         self.dir_wait.entry(ino).or_default().push(Box::new(retry));
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the FUSE rename arguments, the upstream and the continuation"
     )]

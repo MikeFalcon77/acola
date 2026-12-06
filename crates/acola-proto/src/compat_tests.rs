@@ -1,7 +1,7 @@
 //! Two-way compatibility (D5, task 2.5): three releases of one message table, as an older, a
 //! middle and a newer peer would build it, exchange messages in both directions.
 
-#![allow(dead_code, reason = "each generated release is used only in part")]
+#![expect(dead_code, reason = "each generated release is used only in part")]
 
 use crate::wire::{Reader, Wire, for_each_tagged, put_tagged, put_varint, tagged_len};
 use crate::{Error, Message};

@@ -19,6 +19,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
 
 defaults:
   run:
@@ -35,17 +36,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain
+        id: toolchain
         run: |
           rustup update stable --no-self-update
           rustup default stable
           rustup component add clippy rustfmt
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          echo "rustc=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      # Only pushes save the cache; pull requests restore main's.
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cargo/registry
+          path: &cache-path |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
             target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-stable-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-stable-
+          key: &cache-key cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.rustc }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.rustc }}-
       # Ubuntu 24.04 blocks unprivileged user namespaces through AppArmor; acola-remote's Linux platform code creates one.
       - if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -56,4 +62,9 @@ jobs:
       # The fuzz crate is outside the workspace. Not --locked: its checked-in Cargo.lock records an
       # older acola-proto version (it goes stale at each version bump), so --locked fails.
       - if: matrix.runner == 'ubuntu-24.04'
-        run: cargo check --manifest-path tests/fuzz/Cargo.toml
+        run: cargo check --manifest-path tests/fuzz/Cargo.toml --target-dir target/fuzz
+      - if: github.event_name != 'pull_request' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *cache-path
+          key: *cache-key

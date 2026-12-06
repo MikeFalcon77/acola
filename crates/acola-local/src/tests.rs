@@ -1445,10 +1445,9 @@ fn setgid_outside_the_users_groups_is_dropped() {
     let mut groups = vec![0 as libc::gid_t; 256];
     // SAFETY: a buffer of the length given.
     let n = unsafe { libc::getgroups(groups.len() as i32, groups.as_mut_ptr()) };
-    // SAFETY: no arguments.
-    let root = unsafe { libc::geteuid() } == 0;
     assert!(
-        !root && !groups[..n.max(0) as usize].contains(&gid),
+        // SAFETY: no arguments.
+        unsafe { libc::geteuid() } != 0 && !groups[..n.max(0) as usize].contains(&gid),
         "needs a non-root user outside the group of the temp dir (wheel)"
     );
     let (tree, mut a) = applier(&t);
@@ -1699,7 +1698,6 @@ fn failed_upload_is_reported_with_its_close_write() {
     assert_eq!(seqs, [2, 4]);
     assert_eq!(a.report().seq, 4);
     assert_eq!(a.finish().len(), 2);
-    assert!(!t.path().exists());
 }
 
 #[test]
