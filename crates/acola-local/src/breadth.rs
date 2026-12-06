@@ -302,6 +302,9 @@ impl Walk {
                 return Some(next);
             }
             if q.active == 0 {
+                // Every listing is sent: the tap need not note any more.
+                drop(q);
+                self.end();
                 return None;
             }
             q = self.cv.wait(q).unwrap_or_else(PoisonError::into_inner);

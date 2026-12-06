@@ -692,7 +692,9 @@ Sources, highest confidence first:
    temporary files. When an I/O thread answers a GETDIR, that directory counts as sent and its
    subdirectories go to the front of the walk; a LOOKUP that finds a directory puts it there too.
    A listing is pushed only after its parent's, which the remote needs to place it (the pushes
-   keep their order in C3; an answer in C1 always leaves first). Until the watcher (task 6.3), a
+   keep their order in C3; an answer in C1 always leaves first). The agent keeps the pages of
+   one listing at one version: when a push and an answer of the same directory cross a local
+   change, the answer's version wins. Until the watcher (task 6.3), a
    pushed listing is the tree as of its push, as an answered one is as of its answer.
    - [?] (task 7.8): on a cold Linux `defconfig` over a WAN link, directory requests fall to
      near none, and the config step loses its listing round trips, about half of its ~400 s

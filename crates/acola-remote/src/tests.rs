@@ -940,7 +940,52 @@ fn a_push_racing_a_getdir_completes_the_listing_once() {
     assert_eq!(now(&lookup(&t.fs, d, "g")).unwrap(), None);
     assert!(t.up.take().is_empty());
     let s = t.fs.stats();
-    assert_eq!((s.dir_pages, s.dir_pushed, s.dir_ahead), (2, 1, 0));
+    assert_eq!((s.dir_pages, s.dir_pushed, s.dir_ahead), (1, 1, 0));
+}
+
+/// Page `page` of `dir`'s listing at `version`, answering `req` or pushed.
+fn page_of(
+    t: &T,
+    req: Option<u64>,
+    version: u64,
+    page: u32,
+    last: bool,
+    name: &'static [u8],
+    node: u64,
+) {
+    t.fs.on_msg(&LocalMsg::Dir(Dir {
+        req,
+        dir: NodeRef(10),
+        version,
+        page,
+        last,
+        entries: vec![Entry {
+            name,
+            node: NodeRef(node),
+            attr: attr(Kind::File, 1),
+        }],
+    }));
+}
+
+#[test]
+fn pages_of_another_version_are_not_mixed_into_a_listing() {
+    let t = setup();
+    listed(&t, &[(b"d", 10, Kind::Dir, 0)]);
+    let d = ino(&t, ROOT, "d");
+    // A push's first page, then the build asks: the answer is of a newer version.
+    page_of(&t, None, 1, 0, false, b"a", 11);
+    let rx = lookup(&t.fs, d, "z");
+    let req = req_of(&t.up.take(), "GETDIR");
+    page_of(&t, Some(req), 2, 0, false, b"b", 12);
+    // The push's last page, of the old version, is not taken.
+    page_of(&t, None, 1, 1, true, b"y", 13);
+    pending(&rx);
+    page_of(&t, Some(req), 2, 1, true, b"z", 14);
+    assert!(now(&rx).unwrap().is_some());
+    // Only the answer's entries: `a` came with the old version.
+    assert_eq!(now(&lookup(&t.fs, d, "a")).unwrap(), None);
+    assert!(now(&lookup(&t.fs, d, "b")).unwrap().is_some());
+    assert!(t.up.take().is_empty());
 }
 
 #[test]

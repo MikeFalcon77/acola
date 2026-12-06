@@ -83,9 +83,10 @@ pub struct DirItem {
 #[derive(Debug, Default, Clone)]
 pub struct Counters {
     pub dir_requests: u64,
+    /// Pages answering requests, and pages pushed (D12).
     pub dir_pages: u64,
-    /// Pages pushed (D12), and listings a push completed before the build asked for them.
     pub dir_pushed: u64,
+    /// Listings a push completed while no request for them was in flight.
     pub dir_ahead: u64,
     pub read_requests: u64,
     pub copy_requests: u64,
@@ -139,6 +140,8 @@ struct Listing {
     entries: BTreeMap<Box<[u8]>, Ino>,
     pages: BTreeSet<u32>,
     last: Option<u32>,
+    /// The directory's version the pages are of.
+    version: u64,
 }
 
 impl Listing {
@@ -756,6 +759,19 @@ impl State {
     }
 
     fn dir_page(&mut self, up: &dyn Upstream, ino: Ino, d: &acola_proto::Dir<'_>) {
+        let pushed = d.req.is_none();
+        // Pages of one listing are of one version: a push and an answer of the same directory
+        // may cross a local change. The answer's version wins.
+        if let Some(l) = &mut self.nodes.get_mut(&ino).unwrap().listing
+            && !l.pages.is_empty()
+            && !l.is_complete()
+            && l.version != d.version
+        {
+            if pushed {
+                return;
+            }
+            *l = Listing::default();
+        }
         let complete = match &self.nodes[&ino].listing {
             Some(l) => l.is_complete() || l.pages.contains(&d.page),
             None => false,
@@ -764,9 +780,11 @@ impl State {
         if complete || self.nodes[&ino].kind != Kind::Dir {
             return;
         }
-        self.stats.dir_pages += 1;
-        let pushed = d.req.is_none();
-        self.stats.dir_pushed += u64::from(pushed);
+        if pushed {
+            self.stats.dir_pushed += 1;
+        } else {
+            self.stats.dir_pages += 1;
+        }
         let mut learned = Vec::with_capacity(d.entries.len());
         for e in &d.entries {
             let child = self.learn(e.node, &e.attr);
@@ -778,6 +796,7 @@ impl State {
         }
         let n = self.nodes.get_mut(&ino).unwrap();
         let l = n.listing.get_or_insert_with(Listing::default);
+        l.version = d.version;
         l.entries.extend(learned);
         l.pages.insert(d.page);
         if d.last {
