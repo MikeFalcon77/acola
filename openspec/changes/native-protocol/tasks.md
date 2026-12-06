@@ -77,9 +77,10 @@ When this change is archived, its open group-11 tasks move to
 - [ ] 7.2 PLAN, HAVE, PROMOTE and DECLINE; verify that an item the remote holds is not sent, and that a queued item the build requests is sent once at demand priority
 - [ ] 7.3 Trace replay: alignment τ, horizon H, order within the horizon. M3 gate: on every corpus project, a repeated run with metadata cached and no content on the host pushes ≥ 80% of the files it reads before their first read; record stall time against M2 in design.md
 - [ ] 7.4 Changed files first after CACHE_DELTA; verify that 3 edited files are pushed before any other predicted content
-- [ ] 7.5 Structure predictors: subdirectory listings, same-extension siblings, idle breadth; gate: on a first build without a trace, directory misses are at most half of M1's on every corpus project
+- [ ] 7.5 Structure predictors: subdirectory listings, same-extension siblings; gate: on a first build without a trace, directory misses are at most half of M1's on every corpus project
 - [ ] 7.6 Reference scanners: C/C++ includes using the observed search order first, then Rust `mod`, Java/Kotlin and Go imports, TS/JS relative imports and build manifests; verify for each language on its corpus project that misses drop against 7.5
 - [ ] 7.7 Precision per source, demotion to C5, waste cap, stop while the content store is full; verify that a diverging build keeps unused pushed bytes within 30%
+- [ ] 7.8 Metadata breadth (design.md D12, source 5); needs only M1: the background walk from RUN, C3 after the other C3 items, the pause while requests wait for the local side's I/O threads, `.git` internals last; unit tests with a fake tree and transport for the order, for no listing sent twice and for the pause. Gate, from an older Intel Mac client to a many-core Linux build host over a WAN link, on Linux `defconfig` from a cold start: directory requests fall below 5% of those of a run without it (counter: directory requests in `--stats`), and the config step's time goes into tests/bench/linux-wan.md; the corpus run waits for the user's confirmation
 
 ## 8. Socket transports, trusted mode and LAN profile (M5)
 

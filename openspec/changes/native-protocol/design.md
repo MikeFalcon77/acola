@@ -681,7 +681,15 @@ Sources, highest confidence first:
 4. Structure. On first use of a directory, its subdirectories' listings: breadth-first,
    source-like names first, `.git` internals last. On first read of a file, the small files of the
    same directory with the same extension.
-5. Idle breadth: the remaining listings, breadth-first (C5).
+5. Metadata breadth: from RUN, background threads on the local side walk the tree breadth-first,
+   the working directory's subtree first, then the rest from the root, `.git` internals last, and
+   push every listing not yet sent, in C3 after the other C3 items. It needs no trace, so a first
+   build gets it too. Listings are small (D2: about 1 MB compressed per 100k entries, est.), so
+   this source is not subject to the waste cap; it never pushes content. The walk pauses while
+   requests wait for the local side's I/O threads, and stops when every listing is sent.
+   - [?] (task 7.8): on a cold Linux `defconfig` over a WAN link, directory requests fall to
+     near none, and the config step loses its listing round trips, about half of its ~400 s
+     (tests/bench/linux-wan.md).
 
 Scheduling:
 
