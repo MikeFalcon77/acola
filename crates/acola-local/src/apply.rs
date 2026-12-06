@@ -1139,10 +1139,9 @@ impl Applier {
         }
         let p = self.take_pending(obj).unwrap();
         match self.place(&p, c) {
+            // Also when the new inode reuses obj's number: obj may map to an earlier one.
             Ok(node) => {
-                if node != obj {
-                    self.objects.insert(obj, Object::Local(node));
-                }
+                self.objects.insert(obj, Object::Local(node));
             }
             Err(f) => {
                 self.mark_failed(obj);

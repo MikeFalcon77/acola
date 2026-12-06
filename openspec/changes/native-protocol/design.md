@@ -155,6 +155,11 @@ background and in predicted order (D12).
 - APFS does not reuse inode numbers [v] (`tests/checks/fsevents/macos`, 2026-12-04: 40,000
   files created and deleted, singly and in batches, got 40,000 distinct numbers, and numbering
   continued after a remount). Birth time detects reuse where freed numbers come back (Linux).
+- ext4 can give a file placed by the applier the freed inode number of the file it replaced, so
+  a journal id can name an object whose current inode has the id's own number. [v] Before the
+  applier recorded that mapping too, a file placed twice in one session failed its next
+  operation with ESTALE on ext4 (unit test `a_rewritten_file_is_found_again_after_it_was_placed`
+  with an ext4 TMPDIR, 2026-12-06); tmpfs does not reuse numbers that soon.
 - macOS moves a file's birth time back when its mtime is set earlier than it, so the applier
   records the birth time again after it sets a file's times. [v] Before that fix, every output
   that got the build host's mtime after it was placed failed its next operation with ESTALE:

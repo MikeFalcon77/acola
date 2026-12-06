@@ -28,7 +28,8 @@ context: |
   - the development host (since 2026-12-05): a VM on the performance host (Ubuntu 26.04, 16
     unpinned vCPUs, 32 GB, root in the guest, sshfs installed) for native development, unit
     tests, functional checks of the native version and checks that need root (netem, user
-    namespaces); never for timed runs;
+    namespaces); never for timed runs; its /tmp is tmpfs, so its toolchain profile sets TMPDIR to
+    a directory on ext4, where unit tests see the inode reuse CI runners have;
   - the performance host runs a client VM and a builder VM, linked by SR-IOV VFs (a LAN link,
     ~0.1 ms); netem in the VMs (root there) emulates a WAN link (~100 ms, ~6 MB/s), and a 2-CPU
     VM can stand in for a 2-CPU build host. sshfs may be installed in the VMs, so the smoke suite
