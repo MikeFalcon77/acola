@@ -42,7 +42,7 @@ jobs:
           rustup default stable
           rustup component add clippy rustfmt
           echo "rustc=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
-      # Only pushes save the cache; pull requests restore main's.
+      # Only main saves the cache; pull requests and tags restore it.
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -63,7 +63,7 @@ jobs:
       # older acola-proto version (it goes stale at each version bump), so --locked fails.
       - if: matrix.runner == 'ubuntu-24.04'
         run: cargo check --manifest-path tests/fuzz/Cargo.toml --target-dir target/fuzz
-      - if: github.event_name != 'pull_request' && steps.cache.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *cache-path
