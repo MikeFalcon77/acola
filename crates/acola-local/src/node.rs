@@ -72,18 +72,27 @@ enum Record {
     Moved,
 }
 
+impl Seen {
+    fn same_content(&self, o: &Seen) -> bool {
+        (self.mtime, self.size) == (o.mtime, o.size)
+    }
+}
+
 impl Record {
-    fn update(self, seen: &mut Option<Seen>, st: &Stat) {
+    /// `seen` after a record of `st`.
+    fn updated(self, seen: Option<Seen>, st: &Stat) -> Option<Seen> {
         let new = seen_of(st);
-        match (self, *seen, new) {
-            (Record::Applied, _, _) | (Record::Shown, None, _) => *seen = new,
-            (Record::Shown, Some(old), Some(new))
-                if (new.mtime, new.size) == (old.mtime, old.size) && new.ctime >= old.ctime =>
-            {
-                *seen = Some(new);
+        match (self, seen, new) {
+            (Record::Applied, _, _) | (Record::Shown, None, _) => new,
+            (Record::Shown, Some(old), Some(n)) if n.same_content(&old) && n.ctime >= old.ctime => {
+                new
             }
-            (Record::Shown | Record::Moved, _, _) => {}
+            (Record::Shown | Record::Moved, _, _) => seen,
         }
+    }
+
+    fn update(self, seen: &mut Option<Seen>, st: &Stat) {
+        *seen = self.updated(*seen, st);
     }
 }
 
@@ -273,9 +282,22 @@ impl Tree {
     }
 
     fn record(&self, node: NodeRef, st: &Stat, record: Record) {
-        if st.ino == node.0
-            && let Some(n) = self.nodes.write().unwrap().map.get_mut(&node)
+        if st.ino != node.0 {
+            return;
+        }
+        // Request threads show unchanged files most of the time: no write lock then.
+        let changes = |n: &Node| record.updated(n.seen, st) != n.seen;
+        if !self
+            .nodes
+            .read()
+            .unwrap()
+            .map
+            .get(&node)
+            .is_some_and(changes)
         {
+            return;
+        }
+        if let Some(n) = self.nodes.write().unwrap().map.get_mut(&node) {
             record.update(&mut n.seen, st);
         }
     }
@@ -286,15 +308,10 @@ impl Tree {
     pub fn unchanged(&self, st: &Stat) -> bool {
         let nodes = self.nodes.read().unwrap();
         nodes.map.get(&NodeRef(st.ino)).is_some_and(|n| {
-            let same_birth = match (n.birth, st.birth) {
-                (Some(a), Some(b)) => a == b,
-                _ => true,
-            };
-            let now = seen_of(st);
-            same_birth
+            same_birth(n.birth, st.birth)
                 && n.seen
-                    .zip(now)
-                    .is_some_and(|(a, b)| (a.mtime, a.size) == (b.mtime, b.size))
+                    .zip(seen_of(st))
+                    .is_some_and(|(a, b)| a.same_content(&b))
         })
     }
 
@@ -323,6 +340,11 @@ impl Tree {
     }
 
     /// The names from the root to `node`, through each object's most recent name.
+    /// How many names lead from the root to `node`; 0 for one not reachable.
+    pub fn depth(&self, node: NodeRef) -> usize {
+        self.path(node).map_or(0, |p| p.len())
+    }
+
     fn path(&self, node: NodeRef) -> io::Result<Vec<Box<[u8]>>> {
         let nodes = self.nodes.read().unwrap();
         let mut path = Vec::new();
@@ -473,13 +495,14 @@ pub fn mount_shown(st: Stat) -> Stat {
     }
 }
 
+/// Whether two birth times are the same, where both are known.
+fn same_birth(a: Option<i64>, b: Option<i64>) -> bool {
+    a.zip(b).is_none_or(|(a, b)| a == b)
+}
+
 /// (file id, birth time) identity (D3): a reused file id is another object.
 pub fn check(node: NodeRef, birth: Option<i64>, st: &Stat) -> io::Result<()> {
-    let same_birth = match (birth, st.birth) {
-        (Some(a), Some(b)) => a == b,
-        _ => true,
-    };
-    if st.ino != node.0 || !same_birth {
+    if st.ino != node.0 || !same_birth(birth, st.birth) {
         return Err(err(libc::ESTALE));
     }
     Ok(())

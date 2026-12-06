@@ -542,15 +542,10 @@ impl Applier {
     /// Sets the modes held for directories, deepest first: a parent that loses its search
     /// permission would hide the directories below it.
     fn release_modes(&mut self) {
-        let mut held: Vec<(usize, NodeRef, u32, u64)> = std::mem::take(&mut self.held_modes)
-            .into_iter()
-            .map(|(node, (mode, seq))| {
-                let depth = self.tree.display(node).matches('/').count();
-                (depth, node, mode, seq)
-            })
-            .collect();
-        held.sort_unstable_by_key(|h| std::cmp::Reverse(h.0));
-        for (_, node, mode, seq) in held {
+        let mut held: Vec<(NodeRef, (u32, u64))> =
+            std::mem::take(&mut self.held_modes).into_iter().collect();
+        held.sort_by_cached_key(|(node, _)| std::cmp::Reverse(self.tree.depth(*node)));
+        for (node, (mode, seq)) in held {
             let set = self.locate(node).and_then(|l| {
                 platform::set_mode_at(l.dir.as_fd(), &l.name, mode).at(|| self.tree.display(node))
             });
@@ -584,16 +579,19 @@ impl Applier {
         st.kind == Kind::File && !self.tree.unchanged(st)
     }
 
-    /// The failure for a file changed here, kept as it is; `build` says where the build's file
-    /// stays, if anywhere.
-    fn kept_here(&self, parent: NodeRef, name: &[u8], build: Option<String>) -> Fail {
+    /// The failure for a file changed here, kept as it is; `then` says what became of the
+    /// build's file, if anything.
+    fn kept_here(&self, parent: NodeRef, name: &[u8], then: Option<String>) -> Fail {
         let path = self.tree.display_in(parent, name);
-        Fail::Kept(match build {
-            Some(b) => format!(
-                "{path}: changed here during the build; kept; the build's file stays at {b}"
-            ),
+        Fail::Kept(match then {
+            Some(t) => format!("{path}: changed here during the build; kept; {t}"),
             None => format!("{path}: changed here during the build; kept"),
         })
+    }
+
+    /// Whether `name` in `dir` holds a file changed here.
+    fn changed_at(&self, dir: BorrowedFd, name: &[u8]) -> bool {
+        platform::stat_at(dir, name).is_ok_and(|st| self.changed_here(&st))
     }
 
     /// Puts the build's version of `name` in `dir` beside the file changed here, as
@@ -624,32 +622,26 @@ impl Applier {
         };
         // Content ids start again each session: a name an earlier run set aside gets a random
         // part.
-        let mut aside = name.to_vec();
-        aside.extend_from_slice(format!(".acola-build-{content:x}").as_bytes());
+        let named = |suffix: String| [name, suffix.as_bytes()].concat();
+        let mut aside = named(format!(".acola-build-{content:x}"));
         let mut put = put_at(&aside);
         while put
             .as_ref()
             .is_err_and(|e| e.raw_os_error() == Some(libc::EEXIST))
         {
-            let mut r = [0u8; 6];
-            put = platform::random_bytes(&mut r).and_then(|()| {
-                aside = name.to_vec();
-                aside.extend_from_slice(
-                    format!(".acola-build-{content:x}-{}", acola_proto::hex(&r)).as_bytes(),
-                );
+            put = random_part().and_then(|r| {
+                aside = named(format!(".acola-build-{content:x}-{r}"));
                 put_at(&aside)
             });
         }
-        let path = self.tree.display_in(parent, name);
-        Fail::Kept(match put {
+        let then = match put {
             Ok(()) => format!(
-                "{path}: changed here during the build; kept; the build's version is in {}",
+                "the build's version is in {}",
                 self.tree.display_in(parent, &aside)
             ),
-            Err(e) => format!(
-                "{path}: changed here during the build; kept; the build's version is lost: {e}"
-            ),
-        })
+            Err(e) => format!("the build's version is lost: {e}"),
+        };
+        self.kept_here(parent, name, Some(then))
     }
 
     /// A temporary file in directory `parent`.
@@ -1077,7 +1069,8 @@ impl Applier {
             && self.changed_here(t)
         {
             let from = self.tree.display_in(parent, name);
-            return Err(self.kept_here(new_parent, new_name, Some(from)));
+            let then = format!("the build's file stays at {from}");
+            return Err(self.kept_here(new_parent, new_name, Some(then)));
         }
         if let Some(ino) = source_ino {
             platform::rename_at(from_dir.as_fd(), name, to_dir.as_fd(), new_name, flags)
@@ -1202,7 +1195,7 @@ impl Applier {
         if atime.is_some() || mtime.is_some() {
             platform::set_times_at(l.dir.as_fd(), &l.name, atime, mtime).at(path)?;
         }
-        if size.is_some() || atime.is_some() || mtime.is_some() {
+        if touches {
             // macOS moves the birth time back to an earlier mtime: the same object still (D3).
             let st = self.stat_in(l.dir.as_fd(), l.parent, &l.name)?;
             if st.ino == obj.0 {
@@ -1431,14 +1424,12 @@ impl Applier {
         let node = node.at(|| self.tree.display_in(parent, &name))?;
         for n @ (lp, ln) in &p.names[1..] {
             let linked = self.dir(*lp).and_then(|ldir| {
-                if p.replaced.contains(n)
-                    && let Ok(st) = platform::stat_at(ldir.as_fd(), ln)
-                    && self.changed_here(&st)
-                {
-                    let first = self.tree.display_in(parent, &name);
-                    return Err(self.kept_here(*lp, ln, Some(first)));
-                }
                 if p.replaced.contains(n) {
+                    if self.changed_at(ldir.as_fd(), ln) {
+                        let first = self.tree.display_in(parent, &name);
+                        let then = format!("the build's file stays at {first}");
+                        return Err(self.kept_here(*lp, ln, Some(then)));
+                    }
                     link_over(dir.as_fd(), &name, ldir.as_fd(), ln, c.id)
                         .at(|| self.tree.display_in(*lp, ln))?;
                 } else {
@@ -1515,12 +1506,17 @@ impl Applier {
             restore(&made_writable);
             fail_at(e, path())
         })?;
-        let (mut truncated, mut changed) = (false, false);
+        // Writing may clear set-id bits: the mode is set whether or not it changed, and also
+        // after a failure, as the file may have been made writable. Set-id bits the file had go
+        // too, unless kept: its content is the build's now. A failure before the content changed
+        // puts the file's own mode back.
+        let mode = self.allowed(p.mode.unwrap_or(l.stat.mode), Kind::File);
+        if self.changed_here(&st) {
+            drop(f.set_permissions(Permissions::from_mode(l.stat.mode)));
+            return Err(self.set_aside(p, up, Some(mode), d, l.parent, &l.name));
+        }
+        let mut truncated = false;
         let written = (|| {
-            if self.changed_here(&st) {
-                changed = true;
-                return Err(err(libc::ESTALE));
-            }
             // Root's writes keep set-id bits: they go before the build's content comes in.
             if !self.keep_setid && l.stat.mode & (S_ISUID | S_ISGID) != 0 {
                 let mode = self.allowed(l.stat.mode, Kind::File);
@@ -1538,20 +1534,9 @@ impl Applier {
             }
             Ok(())
         })();
-        // Writing may clear set-id bits: the mode is set whether or not it changed, and also
-        // after a failure, as the file may have been made writable. Set-id bits the file had go
-        // too, unless kept: its content is the build's now. A failure before the content changed
-        // puts the file's own mode back.
-        let mode = self.allowed(p.mode.unwrap_or(l.stat.mode), Kind::File);
-        written.at(path).map_err(|e| {
+        written.at(path).inspect_err(|_| {
             let back = if truncated { mode } else { l.stat.mode };
             drop(f.set_permissions(Permissions::from_mode(back)));
-            if changed {
-                let dir = l.dir.as_fd();
-                self.set_aside(p, up, Some(mode), dir, l.parent, &l.name)
-            } else {
-                e
-            }
         })?;
         set_attrs(&f, p.truncate, Some(mode), p.atime, p.mtime)
             .inspect_err(|_| drop(f.set_permissions(Permissions::from_mode(mode))))
@@ -1600,10 +1585,7 @@ impl Applier {
         set_attrs(f, p.truncate, mode, p.atime, p.mtime).at(path)?;
         let dir = self.dir(parent)?;
         let replaces = p.replaced.contains(&(parent, name.into()));
-        if replaces
-            && let Ok(st) = platform::stat_at(dir.as_fd(), name)
-            && self.changed_here(&st)
-        {
+        if replaces && self.changed_at(dir.as_fd(), name) {
             return Err(self.set_aside(p, Some(up), mode, dir.as_fd(), parent, name));
         }
         let flags = if replaces { 0 } else { rename_flags::NOREPLACE };
@@ -1622,11 +1604,16 @@ enum Writable {
     Name(u32),
 }
 
-/// A name for a temporary file of content `content`, `.acola-<content id>-<12 hex>.tmp`.
-fn temp_name(content: u64) -> io::Result<Box<[u8]>> {
+/// 12 random hex digits, to make a name unique.
+fn random_part() -> io::Result<String> {
     let mut r = [0u8; 6];
     platform::random_bytes(&mut r)?;
-    Ok(format!(".acola-{content:x}-{}.tmp", acola_proto::hex(&r))
+    Ok(acola_proto::hex(&r))
+}
+
+/// A name for a temporary file of content `content`, `.acola-<content id>-<12 hex>.tmp`.
+fn temp_name(content: u64) -> io::Result<Box<[u8]>> {
+    Ok(format!(".acola-{content:x}-{}.tmp", random_part()?)
         .into_bytes()
         .into())
 }

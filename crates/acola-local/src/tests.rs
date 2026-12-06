@@ -5,7 +5,7 @@ use std::ffi::CString;
 use std::fs;
 use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1168,7 +1168,6 @@ fn rewrite_with_the_same_content_keeps_the_file() {
     let t = TempDir::new();
     write(&t.path().join("same"), "unchanged");
     write(&t.path().join("other"), "old stuff");
-    use std::os::unix::fs::MetadataExt;
     let ino = fs::metadata(t.path().join("same")).unwrap().ino();
     let (tree, mut a) = applier(&t);
     let hashed = |obj, content, text: &str| {
@@ -1422,7 +1421,6 @@ fn a_panicking_applier_still_sets_held_modes() {
 /// first name goes before the content arrives, so c is the one the content is renamed to.
 #[test]
 fn a_link_renamed_over_an_existing_file_replaces_it() {
-    use std::os::unix::fs::MetadataExt;
     let t = TempDir::new();
     let p = t.path();
     fs::create_dir(p.join("d")).unwrap();
@@ -1459,7 +1457,6 @@ fn a_link_renamed_over_an_existing_file_replaces_it() {
 /// content, then with other content: c gets it, z keeps its own.
 #[test]
 fn a_link_renamed_over_a_linked_file_does_not_take_its_links() {
-    use std::os::unix::fs::MetadataExt;
     let t = TempDir::new();
     let p = t.path();
     write(&p.join("c"), "same");
@@ -1533,15 +1530,13 @@ fn set_mtime(seq: u64, obj: NodeRef) -> Op {
 
 /// The one failure of `a`: a file changed here, with its detail.
 fn kept_failure(a: &Applier) -> String {
-    let f = a.failures();
-    assert_eq!(f.len(), 1, "{f:?}");
-    assert_eq!(f[0].errno, ESTALE);
+    let (errno, detail) = only_failure(a);
+    assert_eq!(errno, ESTALE);
     assert!(
-        f[0].detail.contains("changed here during the build; kept"),
-        "{}",
-        f[0].detail
+        detail.contains("changed here during the build; kept"),
+        "{detail}"
     );
-    f[0].detail.clone()
+    detail
 }
 
 /// Edited here, then `touch f` and a rewrite by the build: the touch is refused, and the rewrite
@@ -1872,13 +1867,13 @@ fn an_in_place_rewrite_of_a_changed_linked_file_is_refused() {
     let p = t.path();
     write(&p.join("a"), "old");
     fs::hard_link(p.join("a"), p.join("b")).unwrap();
-    fs::set_permissions(p.join("a"), fs::Permissions::from_mode(0o444)).unwrap();
+    set_mode(&p.join("a"), 0o444);
     let (tree, mut a) = applier(&t);
     let f = node(&tree, tree.root(), "a");
     a.journal(close(1, f, 1, 3));
-    fs::set_permissions(p.join("a"), fs::Permissions::from_mode(0o644)).unwrap();
+    set_mode(&p.join("a"), 0o644);
     write(&p.join("a"), "mine");
-    fs::set_permissions(p.join("a"), fs::Permissions::from_mode(0o444)).unwrap();
+    set_mode(&p.join("a"), 0o444);
     a.data(1, 0, b"new");
     // Named by either of its names.
     let detail = kept_failure(&a);
@@ -2256,7 +2251,6 @@ fn a_rewrite_of_a_linked_file_reaches_the_name_written() {
 
 #[test]
 fn a_rewrite_of_a_hard_linked_file_reaches_every_name() {
-    use std::os::unix::fs::MetadataExt;
     let t = TempDir::new();
     let (d1, d2) = (t.path().join("d1"), t.path().join("d2"));
     fs::create_dir(&d1).unwrap();
@@ -2386,7 +2380,6 @@ fn a_failure_on_a_file_gone_from_disk_names_its_path() {
 /// them.
 #[test]
 fn set_id_bits_are_dropped_unless_kept() {
-    use std::os::unix::fs::MetadataExt;
     let run = |keep: bool, chmod_mode: u32| {
         let t = TempDir::new();
         let p = t.path();
@@ -2405,9 +2398,9 @@ fn set_id_bits_are_dropped_unless_kept() {
         }
         fs::hard_link(p.join("linked"), p.join("link2")).unwrap();
         for n in ["replaced", "linked", "had", "truncated", "cut"] {
-            fs::set_permissions(p.join(n), fs::Permissions::from_mode(0o4755)).unwrap();
+            set_mode(&p.join(n), 0o4755);
         }
-        fs::set_permissions(p.join("x"), fs::Permissions::from_mode(0o4644)).unwrap();
+        set_mode(&p.join("x"), 0o4644);
         let (tree, a) = applier(&t);
         let mut a = a.keep_setid(keep);
         let root = tree.root();
@@ -2497,9 +2490,8 @@ fn set_id_bits_are_dropped_unless_kept() {
 /// Setgid on a directory only gives new files its group: it stays, setuid goes.
 #[test]
 fn setgid_stays_on_a_directory() {
-    use std::os::unix::fs::MetadataExt;
     let t = TempDir::new();
-    let mode = |n| fs::metadata(t.path().join(n)).unwrap().mode() & 0o7777;
+    let mode = |n| mode_of(&t.path().join(n));
     // Setgid sticks only where the directory's group is one of the user's.
     fs::create_dir(t.path().join("probe")).unwrap();
     let sticks = fs::set_permissions(t.path().join("probe"), fs::Permissions::from_mode(0o2755))
@@ -2525,7 +2517,6 @@ fn setgid_stays_on_a_directory() {
 #[cfg(target_os = "macos")]
 #[test]
 fn setgid_outside_the_users_groups_is_dropped() {
-    use std::os::unix::fs::MetadataExt;
     // /private/tmp's group is wheel, which new files there get.
     let t = TempDir(
         tempfile::Builder::new()
@@ -2543,7 +2534,7 @@ fn setgid_outside_the_users_groups_is_dropped() {
         unsafe { libc::geteuid() } != 0 && !groups[..n.max(0) as usize].contains(&gid),
         "needs a non-root user outside the group of the temp dir (wheel)"
     );
-    let mode = |n| fs::metadata(t.path().join(n)).unwrap().mode() & 0o7777;
+    let mode = |n| mode_of(&t.path().join(n));
     let (tree, mut a) = applier(&t);
     let root = tree.root();
     let pre = node(&tree, root, "pre");
@@ -2652,7 +2643,6 @@ fn namespace_operations_apply_in_order() {
             & 0o777,
         0o700
     );
-    use std::os::unix::fs::MetadataExt;
     assert_eq!(
         fs::metadata(t.path().join("dir/f")).unwrap().ino(),
         fs::metadata(t.path().join("f-link")).unwrap().ino()
@@ -2980,7 +2970,6 @@ fn an_earlier_mtime_keeps_a_placed_file_known() {
     a.journal(close(10, NodeRef(R | 2), 3, 1));
     a.data(3, 0, b"2");
     assert!(a.finish().is_empty(), "{:?}", a.finish());
-    use std::os::unix::fs::MetadataExt;
     let ino = |n| fs::metadata(t.path().join(n)).unwrap().ino();
     assert_eq!(ino("git"), ino("git-add"));
     assert_eq!(fs::read(t.path().join("lock")).unwrap(), b"2");

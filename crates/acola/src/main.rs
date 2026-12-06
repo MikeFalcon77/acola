@@ -361,14 +361,13 @@ fn run_build(
     host: &str,
     reach: &Reach,
     argv: &[OsString],
-    opts: RunOptions,
-) -> Result<u8, Box<dyn std::error::Error>> {
-    let RunOptions {
+    RunOptions {
         stats,
         trace,
         read_only,
         keep_setid,
-    } = opts;
+    }: RunOptions,
+) -> Result<u8, Box<dyn std::error::Error>> {
     let umask = umask();
     let cwd = std::env::current_dir()?;
     let root = tree_root(&cwd);
