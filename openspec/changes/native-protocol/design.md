@@ -481,7 +481,9 @@ Remote → local:
   keeps the pieces from the last offset 0). A new size at the same version, a change within one
   tick of the ctime, fails with EAGAIN at once: the remote tells a restart only by its new
   version. After 4 pieces a whole READ waits while 4 MiB of DATA replies are queued ahead of
-  the link, so whole READs hold up to those 4 MiB plus about 1 MiB each, not their files.
+  the link, so whole READs hold up to those 4 MiB plus about 1 MiB each, not their files. At
+  most half the pool's threads wait at once, so LOOKUP and GETATTR always find a free one; a
+  whole READ past that sends on without waiting, as all of them did before.
   Ranges never wait: they are as long as the remote's readahead (8 MiB at most), and a thread
   held by one would keep LOOKUP and GETATTR waiting behind it. Their replies are bounded only by
   the size the remote asks for, with no bound across requests.
