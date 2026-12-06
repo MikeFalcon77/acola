@@ -49,9 +49,25 @@ The client serves requests with 16 I/O threads on the Mac (2 × its 8 hardware t
 ssh runs as its own process. During the config step only one request is in flight, so the
 thread count does not matter; during make, 16 threads are enough.
 
+## Where the round trip is
+
+Each read crosses two hops: the kernel to the agent through FUSE, on the builder, and the agent
+to the client over the link, only when the agent does not yet hold the listing or the content.
+The first costs tens of microseconds, so the ~3,500 FUSE requests of the config step add well
+under a second; the time is in the second. A FUSE change would not help: FUSE notify store
+already puts pushed content into the page cache, and a notify that added directory entries
+before a LOOKUP would save only the local hop. The protocol can already push listings and
+contents to the agent unasked (native-protocol D12); what is missing is the client knowing what
+to push.
+
+Pushing the whole tree would remove the waits too, but the build reads only part of the tree,
+it would copy the tree to the builder's memory, which acola avoids, and the agent's store is
+bounded (native-protocol D10). Names and attributes alone are small next to the contents, so
+pushing every listing is the cheaper half.
+
 ## What would shorten it
 
-These are in native-protocol's design and tasks:
+These are in native-protocol's design and tasks, and none needs a kernel change:
 
 1. A reference scanner for Kconfig (task 7.6, predictive push): when the client sends a Kconfig
    file, it parses its `source` lines and pushes the files they name, recursively. The whole
