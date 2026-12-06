@@ -1903,9 +1903,12 @@ fn an_in_place_rewrite_of_a_changed_linked_file_is_refused() {
 
 /// Both names saved over after a read-only file was made writable, before it is opened: the
 /// user's files, read-only or not, keep their mode, and the object, still linked at d/c, gets
-/// its own back.
+/// its own back. Root opens the file for writing as it is, so it is rewritten in place and every
+/// name gets the content.
 #[test]
 fn a_file_replaced_after_it_was_made_writable_keeps_its_mode() {
+    // SAFETY: no arguments.
+    let root = unsafe { libc::geteuid() } == 0;
     for theirs in [0o400, 0o640] {
         let t = TempDir::new();
         let p = t.path();
@@ -1920,6 +1923,14 @@ fn a_file_replaced_after_it_was_made_writable_keeps_its_mode() {
         let dir = p.to_path_buf();
         a.on_writable = Some(Box::new(move || replace_both(&dir, theirs)));
         a.data(1, 0, b"new");
+        if root {
+            assert!(a.finish().is_empty(), "{:?}", a.failures());
+            for n in ["a", "b", "d/c"] {
+                assert_eq!(fs::read(p.join(n)).unwrap(), b"new", "{n}");
+                assert_eq!(mode_of(&p.join(n)), 0o444, "{n}");
+            }
+            continue;
+        }
         assert_eq!(a.finish().len(), 1, "{:?}", a.failures());
         for n in ["a", "b"] {
             assert_eq!(fs::read(p.join(n)).unwrap(), b"mine", "{n}");
