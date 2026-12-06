@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use acola_link::bench;
 use acola_link::cipher::HostCpus;
-use acola_link::settings::{self, Sources};
+use acola_link::settings;
 use acola_link::ssh::{self, Launcher};
 use acola_link::words;
 use acola_local::{Registry, Tree, tree_root};
@@ -219,7 +219,7 @@ impl Reach {
         self.launcher_with(home, host, &cpus)
     }
 
-    /// Resolves how to reach `host` (`--ssh`/`--connect`, the environment, the configuration).
+    /// Resolves how to reach `host` (`--ssh`/`--connect`, else the configuration).
     fn launcher_with(
         &self,
         home: &Path,
@@ -231,14 +231,12 @@ impl Reach {
         for key in &config.unknown {
             eprintln!("acola: {}: unknown key {key} (ignored)", path.display());
         }
-        let env = |k: &str| std::env::var(k).ok();
-        let via = Sources::new(
-            self.ssh.clone(),
-            self.connect.clone(),
-            env,
-            config.host(host),
-        )
-        .resolve(home.to_str())?;
+        let via = settings::via(
+            self.ssh.as_deref(),
+            self.connect.as_deref(),
+            &config.host(host),
+            home.to_str(),
+        )?;
         Launcher::new(via, host, home, cpus.aes(host))
     }
 }

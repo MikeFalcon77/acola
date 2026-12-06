@@ -1,6 +1,5 @@
 //! How to reach a host (D26): the ssh command or a connect command, from `--ssh` / `--connect`,
-//! `ACOLA_SSH` / `ACOLA_CONNECT`, or the host's entry in `~/.config/acola/config.toml`, in that
-//! order of precedence.
+//! else the host's entry in `~/.config/acola/config.toml`.
 //!
 //! ```toml
 //! [hosts.vm1]
@@ -143,60 +142,33 @@ pub enum Via {
     Connect(Vec<String>),
 }
 
-/// The values each source gives.
-#[derive(Debug, Clone, Default)]
-pub struct Sources {
-    pub cli: HostSettings,
-    pub env: HostSettings,
-    pub host: HostSettings,
-}
-
-impl Sources {
-    /// The command line's values, the environment's (`ACOLA_SSH`, `ACOLA_CONNECT`, empty counts
-    /// as unset), and the host's entry.
-    pub fn new(
-        cli_ssh: Option<String>,
-        cli_connect: Option<String>,
-        env: impl Fn(&str) -> Option<String>,
-        host: HostSettings,
-    ) -> Sources {
-        let var = |k| {
-            env(k)
-                .filter(|v: &String| !v.trim().is_empty())
-                .map(Command::Line)
-        };
-        Sources {
-            cli: HostSettings {
-                ssh_command: cli_ssh.map(Command::Line),
-                connect: cli_connect.map(Command::Line),
-            },
-            env: HostSettings {
-                ssh_command: var("ACOLA_SSH"),
-                connect: var("ACOLA_CONNECT"),
-            },
-            host,
-        }
-    }
-
-    /// The first source that sets either command wins; one source setting both is an error.
-    pub fn resolve(&self, home: Option<&str>) -> Result<Via> {
-        let levels = [
-            ("the command line", &self.cli, "--ssh", "--connect"),
-            ("the environment", &self.env, "ACOLA_SSH", "ACOLA_CONNECT"),
-            ("the host's settings", &self.host, "ssh_command", "connect"),
-        ];
-        for (from, s, a, b) in levels {
-            match (&s.ssh_command, &s.connect) {
-                (Some(_), Some(_)) => {
-                    return Err(Error::Launch(format!("{from} sets both {a} and {b}")));
-                }
-                (Some(c), None) => return Ok(Via::Ssh(c.words(home)?)),
-                (None, Some(c)) => return Ok(Via::Connect(c.words(home)?)),
-                (None, None) => {}
+/// How to reach the host: the first of the command line (`--ssh`, `--connect`) and the host's
+/// entry that sets either command wins; one source setting both is an error.
+pub fn via(
+    cli_ssh: Option<&str>,
+    cli_connect: Option<&str>,
+    host: &HostSettings,
+    home: Option<&str>,
+) -> Result<Via> {
+    let cli = HostSettings {
+        ssh_command: cli_ssh.map(|c| Command::Line(c.into())),
+        connect: cli_connect.map(|c| Command::Line(c.into())),
+    };
+    let levels = [
+        ("the command line", &cli, "--ssh", "--connect"),
+        ("the host's settings", host, "ssh_command", "connect"),
+    ];
+    for (from, s, a, b) in levels {
+        match (&s.ssh_command, &s.connect) {
+            (Some(_), Some(_)) => {
+                return Err(Error::Launch(format!("{from} sets both {a} and {b}")));
             }
+            (Some(c), None) => return Ok(Via::Ssh(c.words(home)?)),
+            (None, Some(c)) => return Ok(Via::Connect(c.words(home)?)),
+            (None, None) => {}
         }
-        Ok(Via::Ssh(vec!["ssh".into()]))
     }
+    Ok(Via::Ssh(vec!["ssh".into()]))
 }
 
 #[cfg(test)]
@@ -207,40 +179,28 @@ mod tests {
         Config::parse(toml).unwrap().host("h")
     }
 
-    fn s(v: &str) -> Option<String> {
-        Some(v.into())
-    }
-
     #[test]
-    fn precedence_cli_then_env_then_host() {
+    fn precedence_cli_then_host() {
         let h = host("[hosts.h]\nssh_command = [\"ssh\", \"-F\", \"host_config\"]\n");
-        let env = |k: &str| (k == "ACOLA_SSH").then(|| "ssh -F env_config".to_string());
-        let all = Sources::new(s("ssh -F cli_config"), None, env, h.clone());
         assert_eq!(
-            all.resolve(None).unwrap(),
+            via(Some("ssh -F cli_config"), None, &h, None).unwrap(),
             Via::Ssh(vec!["ssh".into(), "-F".into(), "cli_config".into()])
         );
-        let no_cli = Sources::new(None, None, env, h.clone());
         assert_eq!(
-            no_cli.resolve(None).unwrap(),
-            Via::Ssh(vec!["ssh".into(), "-F".into(), "env_config".into()])
-        );
-        let only_host = Sources::new(None, None, |_| None, h);
-        assert_eq!(
-            only_host.resolve(None).unwrap(),
+            via(None, None, &h, None).unwrap(),
             Via::Ssh(vec!["ssh".into(), "-F".into(), "host_config".into()])
         );
-        let none = Sources::new(None, None, |_| None, HostSettings::default());
-        assert_eq!(none.resolve(None).unwrap(), Via::Ssh(vec!["ssh".into()]));
+        assert_eq!(
+            via(None, None, &HostSettings::default(), None).unwrap(),
+            Via::Ssh(vec!["ssh".into()])
+        );
     }
 
     #[test]
-    fn connect_at_a_higher_level_wins_over_ssh_below() {
+    fn cli_connect_wins_over_host_ssh() {
         let h = host("[hosts.h]\nssh_command = \"ssh -p 2222\"\n");
-        let env = |k: &str| (k == "ACOLA_CONNECT").then(|| "kubectl exec -i pod --".to_string());
-        let src = Sources::new(None, None, env, h.clone());
         assert_eq!(
-            src.resolve(None).unwrap(),
+            via(None, Some("kubectl exec -i pod --"), &h, None).unwrap(),
             Via::Connect(vec![
                 "kubectl".into(),
                 "exec".into(),
@@ -249,15 +209,22 @@ mod tests {
                 "--".into()
             ])
         );
-        let src = Sources::new(s("ssh"), None, env, h);
-        assert_eq!(src.resolve(None).unwrap(), Via::Ssh(vec!["ssh".into()]));
-        let both = Sources::new(s("ssh"), s("sh -c"), |_| None, HostSettings::default());
-        assert!(both.resolve(None).is_err());
-        let empty_env = Sources::new(None, None, |_| Some(" ".into()), HostSettings::default());
+    }
+
+    #[test]
+    fn cli_ssh_wins_over_host_connect() {
+        let h = host("[hosts.h]\nconnect = \"sh -c\"\n");
         assert_eq!(
-            empty_env.resolve(None).unwrap(),
+            via(Some("ssh"), None, &h, None).unwrap(),
             Via::Ssh(vec!["ssh".into()])
         );
+    }
+
+    #[test]
+    fn both_at_one_level_is_an_error() {
+        assert!(via(Some("ssh"), Some("sh -c"), &HostSettings::default(), None).is_err());
+        let h = host("[hosts.h]\nssh_command = \"ssh\"\nconnect = \"sh -c\"\n");
+        assert!(via(None, None, &h, None).is_err());
     }
 
     #[test]
@@ -300,9 +267,8 @@ mod tests {
                 "--command".into()
             ]))
         );
-        let b = Sources::new(None, None, |_| None, c.host("b"));
         assert_eq!(
-            b.resolve(Some("/h")).unwrap(),
+            via(None, None, &c.host("b"), Some("/h")).unwrap(),
             Via::Ssh(vec!["ssh".into(), "-i".into(), "/h/k".into()])
         );
         assert_eq!(c.host("unknown"), HostSettings::default());

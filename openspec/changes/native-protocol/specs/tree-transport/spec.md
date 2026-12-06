@@ -225,9 +225,9 @@ tag the receiver does not know is not malformed: the receiver skips it.
   with a non-zero code
 
 ### Requirement: Custom connection commands
-The `--ssh` option, the `ACOLA_SSH` variable or a host's settings SHALL replace `ssh` with
+The `--ssh` option or a host's settings SHALL replace `ssh` with
 another ssh-compatible command and its arguments, to which acola still passes its ssh options.
-`--connect`, `ACOLA_CONNECT` or a host's settings SHALL replace it with any command that connects
+`--connect` or a host's settings SHALL replace it with any command that connects
 its standard input and output to a shell on the host, to which acola appends the agent's command
 line.
 
@@ -238,9 +238,8 @@ line.
   and acola's master socket and cipher options
 
 #### Scenario: Precedence
-- **WHEN** a host sets `ssh_command`, `ACOLA_SSH` is set, and acola runs with `--ssh`
-- **THEN** the `--ssh` command is used; without `--ssh`, `ACOLA_SSH`; without both, the host's
-  setting
+- **WHEN** a host sets `ssh_command` and acola runs with `--ssh`
+- **THEN** the `--ssh` command is used; without `--ssh`, the host's setting
 
 #### Scenario: Connect command
 - **WHEN** acola runs with `--connect "virtctl ssh -n builds vmi/vm1 --command"` against a

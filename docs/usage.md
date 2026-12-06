@@ -103,8 +103,8 @@ acola [--stats] [--trace-out FILE] [-R] [--keep-setid] [--ssh CMD | --connect CM
 ### Reaching the host
 
 ssh is used as `ssh HOST`, with your ssh configuration. A different ssh command, or a command
-that gives a shell on the host, comes from `--ssh CMD` / `--connect CMD`, `ACOLA_SSH` /
-`ACOLA_CONNECT`, or the host's entry in `~/.config/acola/config.toml`, in that order:
+that gives a shell on the host, comes from `--ssh CMD` / `--connect CMD`, else from the host's
+entry in `~/.config/acola/config.toml`:
 
 ```toml
 [hosts.buildhost]

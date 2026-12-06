@@ -1469,20 +1469,25 @@ has is a fast path behind this layer, never something the protocol depends on.
 
 ### D26. Custom connection commands and forwarded ports
 
+- None of the environment variables is an acola setting, for this or any other setting: settings
+  come only from the command line, `.acola` in the tree and `~/.config/acola/config.toml`. The
+  exceptions only locate files: `HOME`, and on Linux `XDG_DATA_HOME` for the client's data
+  directory (D24's registry), as the XDG convention says. `ACOLA_BLESS` and `ACOLA_TEST_DIR` are
+  read by tests, never by acola. The client's variables that RUN carries to the build (D21) are
+  the build's, not acola's.
 - The ssh command is a setting from the first milestone (M1), as rsync's `-e` is: the
-  `--ssh CMD` option, the `ACOLA_SSH` variable, or `ssh_command` per host in the configuration,
-  in that order of precedence; the default is `ssh`. CMD is split into words like a shell would,
-  without running a shell. It names any ssh-compatible client and its own options
-  (`--ssh "ssh -F ~/.ssh/build_config -i ~/.ssh/build_key"`, Teleport's `tsh ssh`). acola still adds
-  its options (master socket, cipher order, `Compression=no`), so every ssh feature stays.
+  `--ssh CMD` option, else `ssh_command` per host in the configuration; the default is `ssh`.
+  CMD is split into words like a shell would, without running a shell. It names any
+  ssh-compatible client and its own options
+  (`--ssh "ssh -F ~/.ssh/build_config -i ~/.ssh/build_key"`, Teleport's `tsh ssh`). acola still
+  adds its options (master socket, cipher order, `Compression=no`), so every ssh feature stays.
 - Word splitting follows the POSIX shell's quoting: blanks separate words, single quotes keep
   everything, double quotes keep everything but `\"`, `\\`, `\$` and `` \` ``, a backslash
   outside quotes keeps the next character, and an unquoted `~` or `~/` at a word's start is the
   home directory; nothing else is expanded. In `~/.config/acola/config.toml`, `ssh_command` and
   `connect` take a list of words or a string split the same way. The first source that sets
-  either command decides between ssh and connect; one source setting both is an error, and an
-  empty variable counts as unset.
-- `--connect CMD`, `ACOLA_CONNECT` or `connect` per host names a command that gives a byte stream to a shell on the host on its
+  either command decides between ssh and connect; one source setting both is an error.
+- `--connect CMD` or `connect` per host names a command that gives a byte stream to a shell on the host on its
   stdin and stdout, such as `virtctl ssh --command`, `kubectl exec -i` or `docker exec -i`. acola
   appends the agent's command line as the last argument. Nothing ssh-specific applies: no master,
   no cipher choice; each lane runs the command again.
