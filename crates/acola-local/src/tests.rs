@@ -1353,8 +1353,8 @@ fn a_directory_made_read_only_gets_its_files_first() {
 
 /// A directory made without the owner's write permission (`mkdir -m 555`), without search
 /// permission, or with none, gets its files; nested ones get their modes deepest first. One
-/// removed before the end has no mode to set, and a later mode with all the owner's bits
-/// replaces a held one.
+/// removed before the end, by the build or here, has no mode to set, and a later mode with all
+/// the owner's bits replaces a held one.
 #[test]
 fn a_read_only_new_directory_gets_its_files() {
     let t = TempDir::new();
@@ -1379,6 +1379,8 @@ fn a_read_only_new_directory_gets_its_files() {
     a.journal(close(9, NodeRef(R | 6), 2, 3));
     a.journal(mkdir(10, root, "later", 7, 0o555));
     a.journal(chmod(11, NodeRef(R | 7), 0o751));
+    a.journal(mkdir(12, root, "here", 8, 0o555));
+    fs::remove_dir(p.join("here")).unwrap();
     a.data(1, 0, b"abc");
     a.data(2, 0, b"xyz");
     assert!(a.finish().is_empty(), "{:?}", a.failures());
