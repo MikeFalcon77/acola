@@ -112,6 +112,10 @@ build over a WAN link waits on the network as little as possible.
   by a local id, not its path.
 - 🗓️ **Direct sockets** (M5): TLS sockets without ssh (keys added once on both sides), an
   explicit trusted mode, a LAN profile, and direct sessions through forwarded ports.
+- ✅ **Metadata breadth** (D12, 7.8): from the build's start, every directory listing is pushed
+  in the background, the working directory's first, so a first build waits for no listing. Over
+  a WAN link Linux's config step takes half as long (209 s against 440 s); `breadth = false` in
+  `.acola` or per host turns it off.
 - 🗓️ **Predictive push** (D12, M3–M4): changed files first, then previous runs' access traces,
   references in the sources and directory structure, filling bandwidth the build does not use.
 

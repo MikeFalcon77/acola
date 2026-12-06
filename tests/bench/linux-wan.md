@@ -68,8 +68,8 @@ pushing every listing is the cheaper half.
 ## Metadata breadth (native-protocol 7.8)
 
 From the start of the build, the client pushes every directory listing of the tree in the
-background (metadata-breadth change). Cold start, the Mac to the builder, about 110 ms round
-trip, commit 29051a0 (seconds). That commit switched the walk with a variable; later commits
+background (the metadata-breadth change, archived as `2026-12-06-metadata-breadth`). Cold
+start, the Mac to the builder, about 110 ms round trip, commit 29051a0 (seconds). That commit switched the walk with a variable; later commits
 switch it with `breadth` in `.acola` and `config.toml` and leave the walk as it was.
 
 | | config | make | total | directory requests |

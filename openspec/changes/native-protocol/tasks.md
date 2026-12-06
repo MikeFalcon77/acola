@@ -80,7 +80,7 @@ When this change is archived, its open group-11 tasks move to
 - [ ] 7.5 Structure predictors: subdirectory listings, same-extension siblings; gate: on a first build without a trace, directory misses are at most half of M1's on every corpus project
 - [ ] 7.6 Reference scanners: C/C++ includes using the observed search order first, then Rust `mod`, Java/Kotlin and Go imports, TS/JS relative imports and build manifests; verify for each language on its corpus project that misses drop against 7.5
 - [ ] 7.7 Precision per source, demotion to C5, waste cap, stop while the content store is full; verify that a diverging build keeps unused pushed bytes within 30%
-- [x] 7.8 Metadata breadth (design.md D12, source 5): the tasks of the metadata-breadth change; done when they are (2026-12-06)
+- [x] 7.8 Metadata breadth (design.md D12, source 5): the tasks of the metadata-breadth change, archived as `2026-12-06-metadata-breadth` (2026-12-06)
 
 ## 8. Socket transports, trusted mode and LAN profile (M5)
 

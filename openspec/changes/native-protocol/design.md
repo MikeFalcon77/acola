@@ -683,8 +683,9 @@ Sources, highest confidence first:
    same directory with the same extension.
 5. Metadata breadth: from RUN, background threads on the local side walk the tree breadth-first
    and push every listing not yet sent, in C3 after the other C3 items, so a first build gets it
-   too. It never pushes content and is not subject to the waste cap. The metadata-breadth change
-   holds its design, settings and gate.
+   too. It never pushes content and is not subject to the waste cap. The archived change
+   `2026-12-06-metadata-breadth` holds its design, settings and gate; its requirements are in the main
+   `predictive-push` spec.
 
 Scheduling:
 
