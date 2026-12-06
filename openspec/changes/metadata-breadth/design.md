@@ -96,6 +96,6 @@ forbids prepopulating); following local changes during the walk (the watcher, ta
   4 threads: unit tests with a fake tree and transport (2026-12-06).
 - [v] A push racing a GETDIR, a listing pushed ahead, pages of another version: agent unit tests
   (2026-12-06).
-- [?] (task 2.1): on a cold Linux `defconfig` over a WAN link, directory requests fall below 5%
-  of those of a run without the walk, and the config step loses its listing round trips, about
-  half of its ~400 s (tests/bench/linux-wan.md).
+- [v] On a cold Linux `defconfig` over a WAN link, directory requests fall from 2062 to 0, and
+  the config step from 440 s to 209 s; `allmodconfig`'s config step takes 212 s, against 402 s
+  before (task 2.1, 2026-12-06, tests/bench/linux-wan.md).

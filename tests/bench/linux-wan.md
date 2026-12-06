@@ -65,6 +65,24 @@ it would copy the tree to the builder's memory, which acola avoids, and the agen
 bounded (native-protocol D10). Names and attributes alone are small next to the contents, so
 pushing every listing is the cheaper half.
 
+## Metadata breadth (native-protocol 7.8)
+
+From the start of the build, the client pushes every directory listing of the tree in the
+background (metadata-breadth change). Cold start, the Mac to the builder, about 110 ms round
+trip, commit 29051a0 (seconds). That commit switched the walk with a variable; later commits
+switch it with `breadth` in `.acola` and `config.toml` and leave the walk as it was.
+
+| | config | make | total | directory requests |
+|---|---:|---:|---:|---:|
+| `defconfig`, walk on | 209.0 | 234.0 | 443.0 | 0 |
+| `defconfig`, walk off | 440.1 | 233.9 | 674.0 | 2062 |
+| `allmodconfig`, config step only, walk on | 212.0 | — | — | 0 |
+
+- The walk pushed 6,287 listings (about 103,000 entries, 2 MB in C3); the agent had every listing
+  whole before the build asked for it. Both `defconfig` rows read the same 9,979 files (118 MB).
+- The config step's remaining wait is file reads: in the `allmodconfig` row, 1,756 reads stalled
+  205 s of the 212 s, about one round trip each. Item 1 below is what remains for it.
+
 ## What would shorten it
 
 These are in native-protocol's design and tasks, and none needs a kernel change:
