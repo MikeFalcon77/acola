@@ -986,6 +986,12 @@ fn pages_of_another_version_are_not_mixed_into_a_listing() {
     assert_eq!(now(&lookup(&t.fs, d, "a")).unwrap(), None);
     assert!(now(&lookup(&t.fs, d, "b")).unwrap().is_some());
     assert!(t.up.take().is_empty());
+    // `a`'s node no longer has the name of the dropped page.
+    assert_eq!(t.fs.path_of(NodeRef(11)), None);
+    assert_eq!(
+        t.fs.path_of(NodeRef(12)),
+        Some(vec![b"d".to_vec().into(), b"b".to_vec().into()])
+    );
 }
 
 #[test]

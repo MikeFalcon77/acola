@@ -770,7 +770,12 @@ impl State {
             if pushed {
                 return;
             }
-            *l = Listing::default();
+            let dropped = std::mem::take(l).entries;
+            for (name, child) in dropped {
+                if let Some(c) = self.nodes.get_mut(&child) {
+                    c.names.retain(|(p, n)| (*p, &**n) != (ino, &*name));
+                }
+            }
         }
         let complete = match &self.nodes[&ino].listing {
             Some(l) => l.is_complete() || l.pages.contains(&d.page),

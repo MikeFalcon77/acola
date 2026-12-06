@@ -524,7 +524,7 @@ fn print_stats(o: &session::Outcome, launcher: &Launcher) {
     ));
     lines.push(match &o.breadth {
         Some(b) => format!(
-            "push: {} listings, {} entries, {} pauses; agent: {} pages taken, {} listings whole before asked",
+            "push: {} listings, {} entries, {} pauses; agent: {} pages received, {} listings whole before asked",
             b.listings,
             b.entries,
             b.pauses,
