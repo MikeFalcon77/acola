@@ -64,6 +64,7 @@ keep = ["tmp/**"]
 fetch = [{ from = "linux/arch/x86/boot/bzImage", to = "out/" }]
 push = [{ from = "kernel.config", to = "linux/.config" }]
 vars = { CFLAGS = "-O2" }
+breadth = false                     # no listings pushed ahead (native-protocol D12)
 
 [preset.cargo]                       # each key replaces the preset's own; vars merge
 output_dirs = ["target", "target-alt"]

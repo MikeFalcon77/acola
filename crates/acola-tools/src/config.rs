@@ -12,6 +12,7 @@
 //! fetch = [{ from = "linux/arch/x86/boot/bzImage", to = "out/" }]
 //! push = [{ from = "kernel.config", to = "linux/.config" }]
 //! vars = { CFLAGS = "-O2" }
+//! breadth = false                     # no listings pushed ahead (native-protocol D12)
 //!
 //! [preset.cargo]                       # each key replaces the preset's own; vars merge
 //! output_dirs = ["target", "target-alt"]
@@ -70,6 +71,8 @@ pub struct Config {
     pub preset: BTreeMap<String, PresetOverride>,
     /// The build environment (change build-environments); not read here.
     pub env: Option<toml::Table>,
+    /// `false`: the client pushes no listings ahead of the build (native-protocol D12).
+    pub breadth: Option<bool>,
 }
 
 /// Replaces items of one preset's rules; an absent key keeps the preset's default. `vars`

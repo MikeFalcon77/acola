@@ -110,10 +110,17 @@ fn agent_output_dirs(src: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
 /// The in-tree output directories of `root/.acola` the agent mounts; none without one.
 fn output_dirs(root: &Path) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
-    let Some(config) = acola_tools::Config::load(root)? else {
-        return Ok(Vec::new());
-    };
-    Ok(acola_tools::Plan::without_presets(root, &config)?.output_dirs)
+    match acola_tools::Config::load(root)? {
+        Some(config) => tree_output_dirs(root, &config),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn tree_output_dirs(
+    root: &Path,
+    config: &acola_tools::Config,
+) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
+    Ok(acola_tools::Plan::without_presets(root, config)?.output_dirs)
 }
 
 /// One line per directory; a name that is not one line of UTF-8 is an error.
@@ -378,13 +385,18 @@ fn run_build(
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let entry = Registry::at(Registry::default_dir()?).identify(&root, now)?;
     let tree = Arc::new(Tree::open(&root)?);
-    let breadth = breadth_threads(std::env::var("ACOLA_BREADTH").ok().as_deref())?;
-    // The agent reports an invalid `.acola`; the walk then skips nothing.
+    let launcher = reach.launcher(home, host)?;
+    // The agent reports an invalid `.acola`; here it only means the defaults.
+    let tree_config = acola_tools::Config::load(&root)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let host_config = settings::Config::load(&settings::config_path(home))?.host(host);
+    let breadth = breadth_threads(tree_config.breadth, host_config.breadth_threads)?;
     let output_dirs = match breadth {
         0 => Vec::new(),
-        _ => output_dirs(&root).unwrap_or_default(),
+        _ => tree_output_dirs(&root, &tree_config).unwrap_or_default(),
     };
-    let launcher = reach.launcher(home, host)?;
     let env = std::env::vars_os()
         .filter(|(k, _)| {
             k.to_str()
@@ -449,15 +461,14 @@ fn run_build(
     Ok(outcome.code())
 }
 
-/// `ACOLA_BREADTH`: the breadth walk's threads, 0 for none; 1 when unset.
-fn breadth_threads(v: Option<&str>) -> Result<usize, String> {
+/// The breadth walk's threads: none when `.acola` says `breadth = false`, else the host's
+/// `breadth_threads`, else 1.
+fn breadth_threads(tree: Option<bool>, host: Option<usize>) -> Result<usize, String> {
     let max = acola_local::breadth::MAX_THREADS;
-    match v.map(str::parse::<usize>) {
-        None => Ok(1),
-        Some(Ok(n)) if n <= max => Ok(n),
-        Some(_) => Err(format!(
-            "ACOLA_BREADTH: a number of threads from 0 to {max}"
-        )),
+    match (tree, host) {
+        (Some(false), _) => Ok(0),
+        (_, Some(n)) if n > max => Err(format!("breadth_threads: 0 to {max}, not {n}")),
+        (_, n) => Ok(n.unwrap_or(1)),
     }
 }
 
@@ -900,11 +911,11 @@ mod tests {
 
     #[test]
     fn breadth_threads_from_the_setting() {
-        assert_eq!(breadth_threads(None), Ok(1));
-        assert_eq!(breadth_threads(Some("0")), Ok(0));
-        assert_eq!(breadth_threads(Some("4")), Ok(4));
-        assert!(breadth_threads(Some("5")).is_err());
-        assert!(breadth_threads(Some("on")).is_err());
+        assert_eq!(breadth_threads(None, None), Ok(1));
+        assert_eq!(breadth_threads(Some(true), Some(0)), Ok(0));
+        assert_eq!(breadth_threads(None, Some(4)), Ok(4));
+        assert_eq!(breadth_threads(Some(false), Some(4)), Ok(0));
+        assert!(breadth_threads(None, Some(5)).is_err());
     }
 
     #[test]

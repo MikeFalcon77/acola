@@ -359,6 +359,7 @@ keep = ["bin/tmp*"]
 fetch = [{ from = "obj/kernel", to = "out/" }]
 push = [{ from = "kernel.config", to = "linux/.config" }]
 vars = { CFLAGS = "-O2" }
+breadth = false
 
 [preset.cargo]
 output_dirs = ["target", "target-alt"]
@@ -401,6 +402,7 @@ fn config_parses() {
     );
     assert_eq!(c.push[0].to, "linux/.config");
     assert!(c.env.is_some());
+    assert_eq!(c.breadth, Some(false));
 
     let t = tree(&["Cargo.toml", "Makefile", "crates/a/Cargo.toml"]);
     let p = plan_with(&t, FULL);

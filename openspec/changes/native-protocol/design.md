@@ -682,20 +682,22 @@ Sources, highest confidence first:
    source-like names first, `.git` internals last. On first read of a file, the small files of the
    same directory with the same extension.
 5. Metadata breadth: from RUN, background threads on the local side walk the tree breadth-first,
-   the working directory's subtree first, then the rest from the root, `.git` internals last, and
-   push every listing not yet sent, in C3 after the other C3 items. It needs no trace, so a first
-   build gets it too. Listings are small (D2: about 1 MB compressed per 100k entries, est.), so
-   this source is not subject to the waste cap; it never pushes content. The walk pauses while
-   requests wait for the local side's I/O threads, and stops when every listing is sent or after
-   1M entries. One thread by default, up to 4 (`ACOLA_BREADTH`, 0 turns it off). It skips the
-   output directories the agent mounts (from the same `.acola`, read locally) and never lists
-   temporary files. When an I/O thread answers a GETDIR, that directory counts as sent and its
-   subdirectories go to the front of the walk; a LOOKUP that finds a directory puts it there too.
-   A listing is pushed only after its parent's, which the remote needs to place it (the pushes
-   keep their order in C3; an answer in C1 always leaves first). The agent keeps the pages of
-   one listing at one version: when a push and an answer of the same directory cross a local
-   change, the answer's version wins. Until the watcher (task 6.3), a
-   pushed listing is the tree as of its push, as an answered one is as of its answer.
+   the working directory's subtree first, then the rest from the root, `.git` internals last,
+   and push every listing not yet sent, in C3 after the other C3 items. It needs no trace, so a
+   first build gets it too. Listings are small (D2: about 1 MB compressed per 100k entries,
+   est.), so this source is not subject to the waste cap; it never pushes content. The walk
+   pauses while requests wait for the local side's I/O threads, and stops when every listing is
+   sent or after 1M entries. One thread by default, up to 4 (`breadth_threads` per host in the
+   client's configuration, as it depends on the client and the link); `breadth = false` in
+   `.acola` turns it off for a tree. It skips the output directories the agent mounts (from the
+   same `.acola`, read locally) and never lists temporary files. When an I/O thread answers a
+   GETDIR, that directory counts as sent and its subdirectories go to the front of the walk; a
+   LOOKUP that finds a directory puts it there too. A listing is pushed only after its parent's,
+   which the remote needs to place it (the pushes keep their order in C3; an answer in C1 always
+   leaves first). The agent keeps the pages of one listing at one version: when a push and an
+   answer of the same directory cross a local change, the answer's version wins. Until the
+   watcher (task 6.3), a pushed listing is the tree as of its push, as an answered one is as of
+   its answer.
    - [?] (task 7.8): on a cold Linux `defconfig` over a WAN link, directory requests fall to
      near none, and the config step loses its listing round trips, about half of its ~400 s
      (tests/bench/linux-wan.md).
