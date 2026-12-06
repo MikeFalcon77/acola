@@ -16,6 +16,3 @@ workspace = true
 acola.workspace = true
 acola-local.workspace = true
 acola-tools.workspace = true
-
-[dev-dependencies]
-tempfile = "3"

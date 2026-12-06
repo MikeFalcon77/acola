@@ -1,5 +1,5 @@
 //! The acola client and agent: the `acola` binary runs [`main`]; `cargo-acola` runs the client
-//! in-process with [`run`].
+//! in-process with [`run_on`].
 
 mod queue;
 mod release;
@@ -53,8 +53,9 @@ fn usage() -> ExitCode {
     ExitCode::from(64)
 }
 
-/// Reports `e`; written as in `run_build`, so a closed stderr does not panic.
-fn fail(prog: &str, e: impl std::fmt::Display) -> ExitCode {
+/// Reports `e` as `prog: e` and returns exit code 255; written as in `run_build`, so a closed
+/// stderr does not panic.
+pub fn fail(prog: &str, e: impl std::fmt::Display) -> ExitCode {
     let _ = writeln!(std::io::stderr(), "{prog}: {e}");
     ExitCode::from(255)
 }
@@ -324,9 +325,8 @@ struct RunOptions {
     keep_setid: bool,
 }
 
-/// `acola [OPTION...] HOST [--] CMD [ARG...]`, without the program name. Options and HOST are
-/// text; CMD goes to the host as it is.
-pub fn run(args: &[OsString]) -> ExitCode {
+/// `acola HOST CMD`. Options and HOST are text; CMD goes to the host as it is.
+fn run(args: &[OsString]) -> ExitCode {
     let text: Vec<String> = args
         .iter()
         .map_while(|a| a.to_str().map(str::to_string))
@@ -362,10 +362,19 @@ pub fn run(args: &[OsString]) -> ExitCode {
     if argv.is_empty() {
         return usage();
     }
+    build(&host, &reach, argv, opts)
+}
+
+/// `acola HOST -- CMD [ARG...]` without options: runs `argv` on `host`.
+pub fn run_on(host: &str, argv: &[OsString]) -> ExitCode {
+    build(host, &Reach::default(), argv, RunOptions::default())
+}
+
+fn build(host: &str, reach: &Reach, argv: &[OsString], opts: RunOptions) -> ExitCode {
     let Some(home) = home() else {
         return fail("acola", "HOME is not set");
     };
-    match run_build(&home, &host, &reach, argv, opts) {
+    match run_build(&home, host, reach, argv, opts) {
         Ok(code) => ExitCode::from(code),
         Err(e) => fail("acola", e),
     }
@@ -610,13 +619,7 @@ fn linux_agent(arch: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let version = env!("CARGO_PKG_VERSION");
     let home = home().ok_or("HOME is not set")?;
     let base = release::release_url(env!("CARGO_PKG_REPOSITORY"), version);
-    release::agent(
-        &release::cache_dir(&home, version),
-        &base,
-        version,
-        arch,
-        &release::Curl,
-    )
+    release::agent(&home, &base, version, arch, &release::Curl)
     .map_err(|e| {
         format!(
             "no acola-linux-{arch} beside {} or in dist/linux-{arch}/, and none from release v{version} ({e}): name the agent binary",

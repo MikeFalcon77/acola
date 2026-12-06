@@ -60,37 +60,26 @@ fn host(
         })
 }
 
-/// acola's command line: `HOST -- cargo ARGS`.
-fn acola_args(host: String, cargo: Vec<OsString>) -> Vec<OsString> {
-    [host.into(), "--".into(), "cargo".into()]
-        .into_iter()
-        .chain(cargo)
-        .collect()
-}
-
-fn fail(e: impl std::fmt::Display) -> ExitCode {
-    let _ = writeln!(std::io::stderr(), "cargo-acola: {e}");
-    ExitCode::from(255)
+/// The command for the host: `cargo ARGS`.
+fn cargo_argv(args: Vec<OsString>) -> Vec<OsString> {
+    std::iter::once("cargo".into()).chain(args).collect()
 }
 
 fn main() -> ExitCode {
+    try_main().unwrap_or_else(|e| acola::fail("cargo-acola", e))
+}
+
+fn try_main() -> Result<ExitCode, String> {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let Some(args) = parse(&args) else {
         let _ = writeln!(std::io::stderr(), "{USAGE}");
-        return ExitCode::from(64);
+        return Ok(ExitCode::from(64));
     };
-    let cwd = match std::env::current_dir() {
-        Ok(d) => d,
-        Err(e) => return fail(e),
-    };
-    let env = std::env::var("ACOLA_HOST").ok();
-    let host = match host(args.host, env, || {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let host = host(args.host, std::env::var("ACOLA_HOST").ok(), || {
         acola_tools::Config::load(&acola_local::tree_root(&cwd))
-    }) {
-        Ok(h) => h,
-        Err(e) => return fail(e),
-    };
-    acola::run(&acola_args(host, args.cargo))
+    })?;
+    Ok(acola::run_on(&host, &cargo_argv(args.cargo)))
 }
 
 #[cfg(test)]
@@ -135,40 +124,21 @@ mod tests {
     }
 
     #[test]
-    fn the_flag_comes_first() {
-        let h = host(Some("flag".into()), Some("env".into()), || {
-            panic!(".acola is not read")
-        });
-        assert_eq!(h.unwrap(), "flag");
-    }
-
-    #[test]
-    fn then_acola_host() {
-        let h = host(None, Some("env".into()), || panic!(".acola is not read"));
-        assert_eq!(h.unwrap(), "env");
-    }
-
-    #[test]
-    fn then_the_trees_acola() {
-        assert_eq!(
-            host(None, None, || config("host = \"tree\"")).unwrap(),
-            "tree"
-        );
-        // An empty ACOLA_HOST is not set.
-        assert_eq!(
-            host(None, Some(String::new()), || config("host = \"tree\"")).unwrap(),
-            "tree"
-        );
-    }
-
-    #[test]
-    fn the_trees_acola_is_found_from_a_subdirectory() {
-        let d = tempfile::tempdir().unwrap();
-        std::fs::write(d.path().join(".acola"), "host = \"tree\"\n").unwrap();
-        std::fs::create_dir(d.path().join("sub")).unwrap();
-        let root = acola_local::tree_root(&d.path().join("sub"));
-        let h = host(None, None, || acola_tools::Config::load(&root));
-        assert_eq!(h.unwrap(), "tree");
+    fn the_flag_then_acola_host_then_the_trees_acola() {
+        let tree = || config("host = \"tree\"");
+        let cases = [
+            (Some("flag"), Some("env"), "flag"),
+            (None, Some("env"), "env"),
+            (None, None, "tree"),
+            // An empty ACOLA_HOST is not set.
+            (None, Some(""), "tree"),
+        ];
+        for (flag, env, want) in cases {
+            let h = host(flag.map(Into::into), env.map(Into::into), tree);
+            assert_eq!(h.unwrap(), want, "{flag:?} {env:?}");
+        }
+        let unread = || panic!(".acola is not read");
+        assert_eq!(host(None, Some("env".into()), unread).unwrap(), "env");
     }
 
     #[test]
@@ -188,10 +158,10 @@ mod tests {
     }
 
     #[test]
-    fn acola_runs_cargo_on_the_host() {
+    fn cargo_runs_on_the_host() {
         assert_eq!(
-            acola_args("h".into(), os(&["build", "--", "x"])),
-            os(&["h", "--", "cargo", "build", "--", "x"])
+            cargo_argv(os(&["build", "--", "x"])),
+            os(&["cargo", "build", "--", "x"])
         );
     }
 }

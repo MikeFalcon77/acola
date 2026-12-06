@@ -155,7 +155,6 @@ dependencies = [
  "acola",
  "acola-local",
  "acola-tools",
- "tempfile",
 ]
 
 [[package]]

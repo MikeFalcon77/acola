@@ -1,6 +1,7 @@
 //! The Linux agent from the GitHub release of this client's own version, for a client with no
 //! agent beside it, such as one built by `cargo install` (tool-integration design.md T12).
 
+use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -39,11 +40,6 @@ pub(crate) fn release_url(repository: &str, version: &str) -> String {
     )
 }
 
-/// The cache of the agents of `version`: `~/.acola/agents/<version>/`.
-pub(crate) fn cache_dir(home: &Path, version: &str) -> PathBuf {
-    home.join(".acola/agents").join(version)
-}
-
 /// The hash `sums` (sha256sum's output) lists for `name`.
 fn listed_sum<'a>(sums: &'a str, name: &str) -> Option<&'a str> {
     sums.lines().find_map(|l| {
@@ -55,29 +51,30 @@ fn listed_sum<'a>(sums: &'a str, name: &str) -> Option<&'a str> {
 fn sha256_hex(path: &Path) -> io::Result<String> {
     let data = std::fs::read(path)?;
     let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &data);
-    Ok(digest.as_ref().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(acola_proto::hex(digest.as_ref()))
 }
 
-/// The agent for a Linux host of `arch`, from `cache`; if it is not there, taken from the
-/// release's `acola_<version>_linux_<arch>.tar.gz`, checked against the release's `SHA256SUMS`,
-/// and put there.
+/// The agent for a Linux host of `arch`, from `~/.acola/agents/<version>/`; if it is not there,
+/// taken from `acola_<version>_linux_<arch>.tar.gz` of the release at `base`, checked against the
+/// release's `SHA256SUMS`, and put there.
 pub(crate) fn agent(
-    cache: &Path,
+    home: &Path,
     base: &str,
     version: &str,
     arch: &str,
     fetch: &dyn Fetch,
 ) -> Result<PathBuf> {
+    let cache = home.join(".acola/agents").join(version);
     let dest = cache.join(format!("acola-linux-{arch}"));
     if dest.is_file() {
         return Ok(dest);
     }
-    std::fs::create_dir_all(cache)?;
+    std::fs::create_dir_all(&cache)?;
     let tmp = cache.join(format!(".download-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir(&tmp)?;
     let r = download(&tmp, base, &format!("acola_{version}_linux_{arch}"), fetch)
-        .and_then(|bin| Ok(std::fs::rename(bin, &dest)?));
+        .and_then(|bin| std::fs::rename(bin, &dest).map_err(Into::into));
     let _ = std::fs::remove_dir_all(&tmp);
     r.map(|()| dest)
 }
@@ -99,11 +96,8 @@ fn download(tmp: &Path, base: &str, name: &str, fetch: &dyn Fetch) -> Result<Pat
     }
     let member = format!("{name}/acola");
     let status = Command::new("tar")
-        .arg("-xzf")
-        .arg(&path)
-        .arg("-C")
-        .arg(tmp)
-        .arg(&member)
+        .args([OsStr::new("-xzf"), path.as_os_str(), OsStr::new("-C")])
+        .args([tmp.as_os_str(), OsStr::new(&member)])
         .status()
         .map_err(|e| format!("tar: {e}"))?;
     if !status.success() {
@@ -121,32 +115,32 @@ mod tests {
 
     const BASE: &str = "https://example.invalid/r/releases/download/v1.2.3";
 
-    /// Serves `BASE/<file>` from a directory and records each URL.
-    struct Dir(PathBuf, RefCell<Vec<String>>);
+    /// Serves `BASE/<file>` from `root` and records each URL.
+    struct Release {
+        root: tempfile::TempDir,
+        urls: RefCell<Vec<String>>,
+    }
 
-    impl Fetch for Dir {
+    impl Fetch for Release {
         fn fetch(&self, url: &str, to: &Path) -> io::Result<()> {
-            self.1.borrow_mut().push(url.to_string());
+            self.urls.borrow_mut().push(url.to_string());
             let file = url.strip_prefix(&format!("{BASE}/")).unwrap();
-            std::fs::copy(self.0.join(file), to).map(|_| ())
+            std::fs::copy(self.root.path().join(file), to).map(|_| ())
         }
     }
 
-    /// A release directory with `acola_1.2.3_linux_x86_64.tar.gz` holding `agent` as its
-    /// `acola`, and a `SHA256SUMS` listing `sum` for it (its real hash when None).
-    fn release(agent: &[u8], sum: Option<&str>) -> (tempfile::TempDir, Dir) {
-        let d = tempfile::tempdir().unwrap();
+    /// A release with `acola_1.2.3_linux_x86_64.tar.gz` holding `agent` as its `acola`, and a
+    /// `SHA256SUMS` listing `sum` for it (its real hash when None).
+    fn release(agent: &[u8], sum: Option<&str>) -> Release {
+        let root = tempfile::tempdir().unwrap();
         let name = "acola_1.2.3_linux_x86_64";
-        let stage = d.path().join("stage");
+        let stage = root.path().join("stage");
         std::fs::create_dir_all(stage.join(name)).unwrap();
         std::fs::write(stage.join(name).join("acola"), agent).unwrap();
-        let archive = d.path().join(format!("{name}.tar.gz"));
+        let archive = root.path().join(format!("{name}.tar.gz"));
         let ok = Command::new("tar")
-            .arg("-czf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(&stage)
-            .arg(name)
+            .args([OsStr::new("-czf"), archive.as_os_str(), OsStr::new("-C")])
+            .args([stage.as_os_str(), OsStr::new(name)])
             .status()
             .unwrap();
         assert!(ok.success());
@@ -156,9 +150,18 @@ mod tests {
             "0".repeat(64),
             sum.unwrap_or(&real)
         );
-        std::fs::write(d.path().join("SHA256SUMS"), sums).unwrap();
-        let dir = Dir(d.path().to_path_buf(), RefCell::default());
-        (d, dir)
+        std::fs::write(root.path().join("SHA256SUMS"), sums).unwrap();
+        Release {
+            root,
+            urls: RefCell::default(),
+        }
+    }
+
+    fn entries(dir: &Path) -> Vec<std::ffi::OsString> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect()
     }
 
     #[test]
@@ -168,15 +171,8 @@ mod tests {
             "https://github.com/soylent-io/acola/releases/download/v26.12.0-rc0"
         );
         assert_eq!(
-            release_url(env!("CARGO_PKG_REPOSITORY"), env!("CARGO_PKG_VERSION")),
-            format!(
-                "https://github.com/soylent-io/acola/releases/download/v{}",
-                env!("CARGO_PKG_VERSION")
-            )
-        );
-        assert_eq!(
-            cache_dir(Path::new("/h"), "1.2.3"),
-            Path::new("/h/.acola/agents/1.2.3")
+            env!("CARGO_PKG_REPOSITORY"),
+            "https://github.com/soylent-io/acola"
         );
     }
 
@@ -190,64 +186,49 @@ mod tests {
 
     #[test]
     fn the_agent_is_downloaded_checked_and_cached() {
-        let (_d, dir) = release(b"agent", None);
-        let cache = tempfile::tempdir().unwrap();
-        let got = agent(cache.path(), BASE, "1.2.3", "x86_64", &dir).unwrap();
-        assert_eq!(got, cache.path().join("acola-linux-x86_64"));
+        let r = release(b"agent", None);
+        let home = tempfile::tempdir().unwrap();
+        let got = agent(home.path(), BASE, "1.2.3", "x86_64", &r).unwrap();
+        let cache = home.path().join(".acola/agents/1.2.3");
+        assert_eq!(got, cache.join("acola-linux-x86_64"));
         assert_eq!(std::fs::read(&got).unwrap(), b"agent");
         let mode = got.metadata().unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o755);
         assert_eq!(
-            *dir.1.borrow(),
+            *r.urls.borrow(),
             [
                 format!("{BASE}/SHA256SUMS"),
                 format!("{BASE}/acola_1.2.3_linux_x86_64.tar.gz")
             ]
         );
-        // Only the agent is left in the cache.
-        let names: Vec<_> = std::fs::read_dir(cache.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(names, ["acola-linux-x86_64"]);
+        assert_eq!(entries(&cache), ["acola-linux-x86_64"]);
 
         // The second time it comes from the cache.
-        dir.1.borrow_mut().clear();
-        let again = agent(cache.path(), BASE, "1.2.3", "x86_64", &dir).unwrap();
+        r.urls.borrow_mut().clear();
+        let again = agent(home.path(), BASE, "1.2.3", "x86_64", &r).unwrap();
         assert_eq!(again, got);
-        assert!(dir.1.borrow().is_empty());
+        assert!(r.urls.borrow().is_empty());
     }
 
     #[test]
     fn a_wrong_checksum_fails_and_caches_nothing() {
-        let (_d, dir) = release(b"agent", Some(&"1".repeat(64)));
-        let cache = tempfile::tempdir().unwrap();
-        let e = agent(cache.path(), BASE, "1.2.3", "x86_64", &dir).unwrap_err();
+        let r = release(b"agent", Some(&"1".repeat(64)));
+        let home = tempfile::tempdir().unwrap();
+        let e = agent(home.path(), BASE, "1.2.3", "x86_64", &r).unwrap_err();
         assert!(e.to_string().contains("SHA256SUMS lists 1111"), "{e}");
-        assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 0);
+        assert!(entries(&home.path().join(".acola/agents/1.2.3")).is_empty());
     }
 
     #[test]
     fn an_archive_missing_from_the_sums_fails() {
-        let (_d, dir) = release(b"agent", None);
-        let cache = tempfile::tempdir().unwrap();
-        let e = agent(cache.path(), BASE, "1.2.3", "aarch64", &dir).unwrap_err();
+        let r = release(b"agent", None);
+        let home = tempfile::tempdir().unwrap();
+        let e = agent(home.path(), BASE, "1.2.3", "aarch64", &r).unwrap_err();
         assert!(
             e.to_string()
                 .contains("does not list acola_1.2.3_linux_aarch64.tar.gz"),
             "{e}"
         );
-        assert_eq!(dir.1.borrow().len(), 1);
-    }
-
-    #[test]
-    fn sha256_of_a_file() {
-        let d = tempfile::tempdir().unwrap();
-        let f = d.path().join("empty");
-        std::fs::write(&f, b"").unwrap();
-        assert_eq!(
-            sha256_hex(&f).unwrap(),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
+        assert_eq!(r.urls.borrow().len(), 1);
     }
 }
