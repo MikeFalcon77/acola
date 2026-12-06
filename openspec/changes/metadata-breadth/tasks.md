@@ -7,7 +7,7 @@ agent; the gate from an older Intel Mac client to a many-core Linux build host o
 
 - [x] 1.1 The walk (design.md B1–B3): queues, the tap, the bump, the pause, the room in C3, the cap, skipped output directories, 1–4 threads; verify with unit tests with a fake tree and transport for the order, the bump, no listing sent twice, a listing after its parent's, skipped output directories, the pause and the cap (2026-12-06)
 - [x] 1.2 One version per listing on the agent (B4); verify with agent tests for a push racing a GETDIR, a listing pushed ahead and pages of another version (2026-12-06)
-- [x] 1.3 Settings (B5): `breadth` in `.acola`, `breadth_threads` per host; verify the "Breadth settings" scenarios with unit tests of the resolution and of both parsers (2026-12-06)
+- [x] 1.3 Settings (B5): `breadth` in `.acola` and per host, `breadth_threads` per host; verify the "Breadth settings" scenarios with unit tests of the resolution and of both parsers (2026-12-06)
 - [x] 1.4 `--stats` (B6) and `docs/usage.md`; verify with a session test that counts listings and entries pushed after RUN (2026-12-06)
 
 ## 2. Gate

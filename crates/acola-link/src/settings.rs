@@ -8,6 +8,9 @@
 //! [hosts.build]
 //! ssh_command = "ssh -F ~/.ssh/build_config"   # a string is split into words
 //! breadth_threads = 2                           # listings pushed ahead (native-protocol D12)
+//!
+//! [hosts.slow]
+//! breadth = false                               # none pushed ahead to this host
 //! ```
 
 use std::collections::BTreeMap;
@@ -41,7 +44,9 @@ impl Command {
 pub struct HostSettings {
     pub ssh_command: Option<Command>,
     pub connect: Option<Command>,
-    /// Threads of the walk that pushes listings ahead of the build; 0 turns it off.
+    /// `false` turns off the walk that pushes listings ahead of the build.
+    pub breadth: Option<bool>,
+    /// Threads of that walk; 0 turns it off.
     pub breadth_threads: Option<usize>,
 }
 
@@ -70,7 +75,7 @@ fn segment(k: &str) -> String {
 }
 
 /// The key paths of `table` other than the top-level `hosts` and, inside it, each host's
-/// `ssh_command`, `connect` and `breadth_threads`. An unknown table is named once, not walked.
+/// `ssh_command`, `connect`, `breadth` and `breadth_threads`. An unknown table is named once, not walked.
 fn unknown_keys(table: &toml::Table) -> Vec<String> {
     let mut out = Vec::new();
     for (k, v) in table {
@@ -81,7 +86,10 @@ fn unknown_keys(table: &toml::Table) -> Vec<String> {
                         continue;
                     };
                     for key in host.keys().filter(|k| {
-                        !matches!(k.as_str(), "ssh_command" | "connect" | "breadth_threads")
+                        !matches!(
+                            k.as_str(),
+                            "ssh_command" | "connect" | "breadth" | "breadth_threads"
+                        )
                     }) {
                         out.push(format!("hosts.{}.{}", segment(name), segment(key)));
                     }
@@ -155,7 +163,7 @@ pub fn via(
     let cli = HostSettings {
         ssh_command: cli_ssh.map(|c| Command::Line(c.into())),
         connect: cli_connect.map(|c| Command::Line(c.into())),
-        breadth_threads: None,
+        ..Default::default()
     };
     let levels = [
         ("the command line", &cli, "--ssh", "--connect"),
@@ -239,8 +247,9 @@ mod tests {
         assert_eq!(c.unknown, ["daemon", "hosts.h.extra", "hosts.h.ssh_comand"]);
         assert_eq!(c.host("h").ssh_command, Some(Command::Line("ssh".into())));
         assert!(Config::parse("").unwrap().unknown.is_empty());
-        let b = Config::parse("[hosts.h]\nbreadth_threads = 2\n").unwrap();
+        let b = Config::parse("[hosts.h]\nbreadth = false\nbreadth_threads = 2\n").unwrap();
         assert!(b.unknown.is_empty());
+        assert_eq!(b.host("h").breadth, Some(false));
         assert_eq!(b.host("h").breadth_threads, Some(2));
         let odd = Config::parse("[hosts.\"my.host\"]\n\"a b\" = 1\n\"q\\\"\" = 2\n").unwrap();
         assert_eq!(

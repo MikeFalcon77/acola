@@ -24,13 +24,18 @@ A directory the build asks for SHALL move its subdirectories to the front.
 
 ### Requirement: Breadth settings
 The walk SHALL run with the threads `breadth_threads` sets in the host's entry of the client's
-configuration (0 to 4, 1 when absent, 0 for none), and SHALL NOT run in a tree whose `.acola`
-sets `breadth = false`. A `breadth_threads` above 4 SHALL fail before acola connects, naming the
+configuration (0 to 4, 1 when absent, 0 for none), and SHALL NOT run when the tree's `.acola` or
+the host's entry sets `breadth = false`. A `breadth_threads` above 4 SHALL fail before acola connects, naming the
 key. No environment variable SHALL change the walk.
 
 #### Scenario: Turned off by the tree
 - **WHEN** `.acola` sets `breadth = false`, the host's entry sets `breadth_threads = 2`, and a
   build runs with `--stats`
+- **THEN** `--stats` reports the push as off
+
+#### Scenario: Turned off for a host
+- **WHEN** the host's entry sets `breadth = false`, `.acola` sets `breadth = true`, and a build
+  runs with `--stats`
 - **THEN** `--stats` reports the push as off
 
 #### Scenario: Threads per host

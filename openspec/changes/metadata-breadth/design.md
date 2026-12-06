@@ -63,9 +63,13 @@ forbids prepopulating); following local changes during the walk (the watcher, ta
 
 - `breadth = false` in `.acola` turns the walk off for a tree: a project that knows the walk
   does not pay off says so once, for everyone.
-- `breadth_threads = N` per host in `~/.config/acola/config.toml`: 0 to 4, 0 turning it off,
-  1 by default. Threads depend on the client and the link, not the project.
-- `.acola` wins. A value above 4 fails before acola connects, naming the key.
+- `breadth = false` in a host's entry of `~/.config/acola/config.toml` turns it off for that
+  host: a client or link where the walk does not pay off, for every tree.
+- `breadth_threads = N` in a host's entry: 0 to 4, 0 turning it off, 1 by default. Threads depend
+  on the client and the link, not the project.
+- Off wins: either `breadth = false` turns the walk off, whatever the other file says. A
+  `breadth_threads` above 4 fails before acola connects, naming the key, even when the walk is
+  off.
 - No environment variable: settings are read back from files and a bug report can name them.
 - An `.acola` the client cannot read leaves the defaults on the client; the agent reports the
   error, as for output directories.

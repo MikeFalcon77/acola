@@ -392,7 +392,7 @@ fn run_build(
         .flatten()
         .unwrap_or_default();
     let host_config = settings::Config::load(&settings::config_path(home))?.host(host);
-    let breadth = breadth_threads(tree_config.breadth, host_config.breadth_threads)?;
+    let breadth = breadth_threads(tree_config.breadth, &host_config)?;
     let output_dirs = match breadth {
         0 => Vec::new(),
         _ => tree_output_dirs(&root, &tree_config).unwrap_or_default(),
@@ -461,14 +461,14 @@ fn run_build(
     Ok(outcome.code())
 }
 
-/// The breadth walk's threads: none when `.acola` says `breadth = false`, else the host's
-/// `breadth_threads`, else 1.
-fn breadth_threads(tree: Option<bool>, host: Option<usize>) -> Result<usize, String> {
+/// The breadth walk's threads: none when `.acola` or the host's entry says `breadth = false`,
+/// else the host's `breadth_threads`, else 1.
+fn breadth_threads(tree: Option<bool>, host: &settings::HostSettings) -> Result<usize, String> {
     let max = acola_local::breadth::MAX_THREADS;
-    match (tree, host) {
-        (Some(false), _) => Ok(0),
-        (_, Some(n)) if n > max => Err(format!("breadth_threads: 0 to {max}, not {n}")),
-        (_, n) => Ok(n.unwrap_or(1)),
+    match host.breadth_threads {
+        Some(n) if n > max => Err(format!("breadth_threads: 0 to {max}, not {n}")),
+        _ if tree == Some(false) || host.breadth == Some(false) => Ok(0),
+        n => Ok(n.unwrap_or(1)),
     }
 }
 
@@ -911,11 +911,21 @@ mod tests {
 
     #[test]
     fn breadth_threads_from_the_setting() {
-        assert_eq!(breadth_threads(None, None), Ok(1));
-        assert_eq!(breadth_threads(Some(true), Some(0)), Ok(0));
-        assert_eq!(breadth_threads(None, Some(4)), Ok(4));
-        assert_eq!(breadth_threads(Some(false), Some(4)), Ok(0));
-        assert!(breadth_threads(None, Some(5)).is_err());
+        let host = |breadth, threads| acola_link::settings::HostSettings {
+            breadth,
+            breadth_threads: threads,
+            ..Default::default()
+        };
+        assert_eq!(breadth_threads(None, &host(None, None)), Ok(1));
+        assert_eq!(breadth_threads(Some(true), &host(None, Some(0))), Ok(0));
+        assert_eq!(breadth_threads(None, &host(Some(true), Some(4))), Ok(4));
+        assert_eq!(breadth_threads(Some(false), &host(None, Some(4))), Ok(0));
+        assert_eq!(
+            breadth_threads(Some(true), &host(Some(false), Some(4))),
+            Ok(0)
+        );
+        assert!(breadth_threads(None, &host(None, Some(5))).is_err());
+        assert!(breadth_threads(Some(false), &host(None, Some(5))).is_err());
     }
 
     #[test]

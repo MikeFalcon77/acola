@@ -171,9 +171,9 @@ only when there are some), and messages and bytes per priority class each way.
 - Every run lists the directories it uses again: there is no metadata cache across runs yet.
   From the start of the build, acola pushes every directory listing of the tree to the host in
   the background (the working directory's first, output directories skipped), so the build
-  rarely waits for one. `breadth = false` in `.acola` turns this off for a tree;
-  `breadth_threads = N` in a host's entry of `~/.config/acola/config.toml` walks with N threads
-  (0 to 4, default 1; 0 turns it off). A listing is the tree as of when it was sent. Contents are
+  rarely waits for one. `breadth = false` turns this off: in `.acola` for a tree, in a host's
+  entry of `~/.config/acola/config.toml` for that host. `breadth_threads = N` in a host's entry
+  walks with N threads (0 to 4, default 1; 0 turns it off). A listing is the tree as of when it was sent. Contents are
   not pushed. Content read in a run is cached in the agent's RAM for that run.
 - Standard input is `/dev/null`.
 

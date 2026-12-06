@@ -20,8 +20,9 @@ est.): the client can send them all, ahead of the build, at a cost a WAN link ca
   and waits while pushes already queued fill the link.
 - The agent keeps the pages of one listing at one version, so a push and an answer of the same
   directory that cross a local change do not mix.
-- Settings: `breadth = false` in `.acola` turns it off for a tree; `breadth_threads` per host in
-  `~/.config/acola/config.toml` sets its threads (0 to 4, 1 by default). No environment variable.
+- Settings: `breadth = false` turns it off, in `.acola` for a tree or in a host's entry of
+  `~/.config/acola/config.toml` for that host; `breadth_threads` per host sets its threads (0 to
+  4, 1 by default). No environment variable.
 - `--stats` reports what was pushed and what the agent received before the build asked.
 
 ## Capabilities
