@@ -13,4 +13,4 @@ agent; the gate from an older Intel Mac client to a many-core Linux build host o
 ## 2. Gate
 
 - [x] 2.1 On Linux `defconfig` from a cold start over a WAN link, with and without the walk: directory requests fall below 5% (counter: directory requests in `--stats`); record the config and make steps in tests/bench/linux-wan.md and check design.md's [?]; the corpus run waits for the user's confirmation (2026-12-06, 29051a0: 0 directory requests against 2062; config step 209 s against 440 s)
-- [x] 2.2 The smoke suite with the walk on, against a Linux build host (2026-12-06, 29051a0: 23 ok, 0 failed)
+- [x] 2.2 The smoke suite with the walk on, against a Linux build host (2026-12-06: 23 ok, 0 failed on 29051a0 and on 238dfd3)
