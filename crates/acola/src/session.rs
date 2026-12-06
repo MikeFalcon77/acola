@@ -8,7 +8,7 @@ use std::io::{self, LineWriter, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -189,6 +189,20 @@ enum Work {
     },
 }
 
+impl Work {
+    /// The result `msg` carries: a journal operation or WDATA.
+    fn from_msg(msg: &RemoteMsg<'_>) -> Option<Work> {
+        match msg {
+            RemoteMsg::WData(w) => Some(Work::Data {
+                content: w.content,
+                offset: w.offset,
+                bytes: w.bytes.to_vec(),
+            }),
+            m => Op::from_msg(m).map(Work::Op),
+        }
+    }
+}
+
 /// The applier thread (D13): applies the results in the order they arrived, so journal
 /// operations keep their sequence, and reports progress as it goes. Hashing a large output or
 /// rewriting a file in place happens here, not on the lane's reader, so the build's requests
@@ -296,6 +310,24 @@ fn write_fully(w: &mut dyn Write, mut buf: &[u8]) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Waits until `done` disconnects, as its thread ends. A signal meanwhile is not forwarded (the
+/// build is gone or has had one) but counts: true, to give up, for one after `forwarded`.
+fn interrupted_before(
+    done: &Receiver<()>,
+    signal: &impl Fn() -> Option<SigNum>,
+    forwarded: &mut bool,
+) -> bool {
+    while let Err(RecvTimeoutError::Timeout) = done.recv_timeout(Duration::from_millis(20)) {
+        if signal().is_some() {
+            if *forwarded {
+                return true;
+            }
+            *forwarded = true;
+        }
+    }
+    false
 }
 
 /// Runs a session over `reader` and `writer` (the agent's stdout and stdin). `signal` is polled
@@ -436,13 +468,11 @@ fn run_with(
             .unwrap_or_else(PoisonError::into_inner)
             .0;
     }
+    // A second signal makes it "interrupted twice", below.
     let (mut end, stats) = g.exit.take().unwrap_or_else(|| {
-        let why = match gave_up {
-            true => "interrupted twice".into(),
-            false => link
-                .error()
-                .unwrap_or_else(|| "the connection ended".into()),
-        };
+        let why = link
+            .error()
+            .unwrap_or_else(|| "the connection ended".into());
         (End::Lost(why), Vec::new())
     });
     drop(g);
@@ -452,16 +482,7 @@ fn run_with(
     // the session ends as interrupted, not with the build's status.
     if !gave_up {
         shared.output.close();
-        while let Err(RecvTimeoutError::Timeout) = written.recv_timeout(Duration::from_millis(20)) {
-            if signal().is_some() {
-                if forwarded {
-                    gave_up = true;
-                    end = End::Lost("interrupted twice".into());
-                    break;
-                }
-                forwarded = true;
-            }
-        }
+        gave_up = interrupted_before(&written, &signal, &mut forwarded);
     }
     let output_error = if gave_up {
         // The thread may be stuck in a write; it is left behind.
@@ -478,20 +499,12 @@ fn run_with(
     // finish(), and the session ends as interrupted.
     if !gave_up {
         shared.apply.close();
-        while let Err(RecvTimeoutError::Timeout) = applied.recv_timeout(Duration::from_millis(20)) {
-            if signal().is_some() {
-                if forwarded {
-                    gave_up = true;
-                    end = End::Lost("interrupted twice".into());
-                    break;
-                }
-                forwarded = true;
-            }
-        }
+        gave_up = interrupted_before(&applied, &signal, &mut forwarded);
     }
     if gave_up {
         stop_applying.store(true, Ordering::Relaxed);
         shared.apply.abandon();
+        end = End::Lost("interrupted twice".into());
     }
     let mut applier = applying.join().ok();
     let failures = match &mut applier {
@@ -580,36 +593,27 @@ fn frame(out: &Out, s: &Shared, pool: &Mutex<Option<Pool>>, ty: u8, body: &[u8])
         s.output.push((io.stream, io.bytes.to_vec()), cost);
         return Ok(());
     }
-    let op = Op::from_msg(&msg);
-    // A read-only session has no results: whatever the agent sends, nothing is applied. The
-    // error ends the lane, and the session as lost.
-    if s.read_only && (op.is_some() || matches!(msg, RemoteMsg::WData(_))) {
-        let why = format!(
-            "the agent sent a result ({}) in a read-only session",
-            msg.name()
-        );
-        lock(&s.state).refused.get_or_insert(why.clone());
-        return Err(Error::Peer(why));
-    }
-    // Results go to the applier thread, a full queue waits as output does (no lock held);
-    // after the end (a closed queue) they are dropped. Every item counts its owned form as well
-    // as its bytes, so a burst of operations (rm -rf of a large tree) or of empty WDATA is
-    // bounded too.
-    if let Some(op) = op {
-        s.apply.push(Work::Op(op), size_of::<Work>() + body.len());
+    if let Some(work) = Work::from_msg(&msg) {
+        // A read-only session has no results: whatever the agent sends, nothing is applied.
+        // The error ends the lane, and the session as lost.
+        if s.read_only {
+            let why = format!(
+                "the agent sent a result ({}) in a read-only session",
+                msg.name()
+            );
+            lock(&s.state).refused.get_or_insert(why.clone());
+            return Err(Error::Peer(why));
+        }
+        // Results go to the applier thread, a full queue waits as output does (no lock held);
+        // after the end (a closed queue) they are dropped. Every item counts its owned form as
+        // well as its bytes, so a burst of operations (rm -rf of a large tree) or of empty
+        // WDATA is bounded too.
+        s.apply.push(work, size_of::<Work>() + body.len());
         return Ok(());
     }
     match msg {
         RemoteMsg::Hello(hello) => {
             acola_proto::hello::settle::<LocalMsg>(&hello.head, hello.decodes)?;
-        }
-        RemoteMsg::WData(w) => {
-            let data = Work::Data {
-                content: w.content,
-                offset: w.offset,
-                bytes: w.bytes.to_vec(),
-            };
-            s.apply.push(data, size_of::<Work>() + w.bytes.len());
         }
         RemoteMsg::Exit(e) => {
             let mut g = lock(&s.state);
@@ -821,6 +825,20 @@ mod tests {
             }));
         }
 
+        /// For a client that ends on its own (a second Ctrl-C): its outcome and the names of
+        /// the messages it sent that were not read yet. Closes the agent's side.
+        fn give_up(self) -> (Outcome, Vec<&'static str>) {
+            let outcome = self.client.join().unwrap();
+            let sent = self
+                .rx
+                .try_iter()
+                .map(|(ty, body)| LocalMsg::decode(ty, &body).unwrap().name())
+                .collect();
+            self.h.close();
+            let _ = self.link.join();
+            (outcome, sent)
+        }
+
         /// Closes the agent's side and waits for the client.
         fn end(self) -> Outcome {
             self.h.close();
@@ -828,6 +846,13 @@ mod tests {
             let _ = self.link.join();
             outcome
         }
+    }
+
+    /// A tree with the working directory `sub`.
+    fn tree() -> tempfile::TempDir {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("sub")).unwrap();
+        t
     }
 
     /// The parameters for a session in `tree` that runs `make` in `sub`.
@@ -919,8 +944,7 @@ mod tests {
 
     #[test]
     fn a_build_runs_reads_writes_and_exits() {
-        let t = tempfile::tempdir().unwrap();
-        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let t = tree();
         std::fs::write(t.path().join("sub/f"), "source").unwrap();
         let (stdout, stderr) = (Sink::default(), Sink::default());
         let a = start(
@@ -1005,8 +1029,7 @@ mod tests {
     fn a_read_only_session_refuses_results() {
         // Results before EXIT, and results after it.
         for exit_first in [false, true] {
-            let t = tempfile::tempdir().unwrap();
-            std::fs::create_dir(t.path().join("sub")).unwrap();
+            let t = tree();
             // A stdout that blocks keeps the client from ending the session after EXIT, as the
             // agent stops sending once the client closes its side.
             let stdout = Blocking::default();
@@ -1077,8 +1100,7 @@ mod tests {
     /// still goes to the agent, and once stdout drains every byte comes out before the exit.
     #[test]
     fn ctrl_c_is_forwarded_while_stdout_is_blocked() {
-        let t = tempfile::tempdir().unwrap();
-        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let t = tree();
         let (stdout, stderr) = (Blocking::default(), Sink::default());
         let signals = Arc::new(AtomicU32::new(0));
         let a = start(
@@ -1113,15 +1135,14 @@ mod tests {
         let outcome = a.end();
         assert_eq!(outcome.code(), 130);
         assert!(!outcome.gave_up);
-        assert_eq!(stdout.bytes(), out.concat_bytes());
+        assert_eq!(stdout.bytes(), concat(&out));
         assert!(stderr.bytes().is_empty());
     }
 
     /// A second Ctrl-C ends the session even though stdout never drains.
     #[test]
     fn a_second_ctrl_c_ends_the_session_while_stdout_is_blocked() {
-        let t = tempfile::tempdir().unwrap();
-        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let t = tree();
         let stdout = Blocking::default();
         let signals = Arc::new(AtomicU32::new(0));
         let a = start(
@@ -1139,27 +1160,22 @@ mod tests {
         stdout.wait_entered();
         signals.store(2, Ordering::SeqCst);
         next(&a.rx, "SIGNAL");
-        let outcome = a.client.join().unwrap();
+        let (outcome, _) = a.give_up();
         assert!(outcome.gave_up);
         assert_eq!(outcome.end, End::Lost("interrupted twice".into()));
         assert_eq!(outcome.code(), 255);
         stdout.release();
-        a.h.close();
-        let _ = a.link.join();
     }
 
     /// After EXIT, with stdout blocked: two Ctrl-Cs stop waiting for it. Output is lost, so
     /// the session ends as interrupted (255) without BYE, not with the build's status.
     #[test]
     fn two_ctrl_cs_after_exit_end_the_session_while_stdout_is_blocked() {
-        let t = tempfile::tempdir().unwrap();
-        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let t = tree();
         let stdout = Blocking::default();
         // The trace shows when the client has read EXIT.
         let traces = tempfile::tempdir().unwrap();
-        let trace = traces.path().join("trace");
-        let mut p = params(t.path(), false);
-        p.trace = Some(File::create(&trace).unwrap());
+        let (p, trace) = traced(t.path(), traces.path());
         let signals = Arc::new(AtomicU32::new(0));
         let a = start(
             p,
@@ -1174,36 +1190,25 @@ mod tests {
         stdout.wait_entered();
         a.exit(Some(0), None, vec![]);
         // Once the client has read EXIT, signals only count; none is forwarded.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !std::fs::read_to_string(&trace).unwrap().contains(" EXIT ") {
-            assert!(Instant::now() < deadline, "the client did not read EXIT");
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        wait_read(&trace, "EXIT");
         signals.store(2, Ordering::SeqCst);
-        let outcome = a.client.join().unwrap();
+        let (outcome, sent) = a.give_up();
         assert!(outcome.gave_up);
         assert_eq!(outcome.end, End::Lost("interrupted twice".into()));
         assert_eq!(outcome.code(), 255);
-        let sent: Vec<_> =
-            a.rx.try_iter()
-                .map(|(ty, body)| LocalMsg::decode(ty, &body).unwrap().name())
-                .collect();
         assert!(
             !sent.contains(&"SIGNAL"),
             "EXIT was not read first: {sent:?}"
         );
         assert!(!sent.contains(&"BYE"), "{sent:?}");
         stdout.release();
-        a.h.close();
-        let _ = a.link.join();
     }
 
     /// 4 MiB of interleaved stdout and stderr, four times the queue, to a stdout slower than
     /// the link: all of it is written, in the order sent, before the session returns.
     #[test]
     fn large_output_is_complete_and_in_order() {
-        let t = tempfile::tempdir().unwrap();
-        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let t = tree();
         let both = Sink::default();
         let a = start(
             params(t.path(), false),
@@ -1224,17 +1229,12 @@ mod tests {
         assert_eq!(outcome.code(), 0);
         let got = both.bytes();
         assert_eq!(got.len(), 4 << 20);
-        assert!(got == out.concat_bytes(), "output out of order");
+        assert!(got == concat(&out), "output out of order");
     }
 
-    trait ConcatBytes {
-        fn concat_bytes(&self) -> Vec<u8>;
-    }
-
-    impl ConcatBytes for Vec<(Stream, Vec<u8>)> {
-        fn concat_bytes(&self) -> Vec<u8> {
-            self.iter().flat_map(|(_, b)| b.iter().copied()).collect()
-        }
+    /// The bytes of `frames`, in order.
+    fn concat(frames: &[(Stream, Vec<u8>)]) -> Vec<u8> {
+        frames.iter().flat_map(|(_, b)| b.iter().copied()).collect()
     }
 
     /// A stream that fails every write with `errno`.
@@ -1256,8 +1256,7 @@ mod tests {
         frames: &[(Stream, &[u8])],
         code: i32,
     ) -> Outcome {
-        let t = tempfile::tempdir().unwrap();
-        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let t = tree();
         let a = start(params(t.path(), false), stdout, stderr, || None);
         for &(stream, bytes) in frames {
             a.send(RemoteMsg::Io(Io { stream, bytes }));
@@ -1315,8 +1314,7 @@ mod tests {
     #[test]
     fn a_read_is_answered_while_a_large_file_is_hashed() {
         const SIZE: usize = 64 << 20;
-        let t = tempfile::tempdir().unwrap();
-        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let t = tree();
         std::fs::write(t.path().join("sub/big"), vec![7u8; SIZE]).unwrap();
         let a = start(
             params(t.path(), false),
@@ -1406,8 +1404,7 @@ mod tests {
     /// waiting for the agent (no BYE), as interrupted.
     #[test]
     fn a_second_ctrl_c_ends_the_session() {
-        let t = tempfile::tempdir().unwrap();
-        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let t = tree();
         let signals = Arc::new(AtomicU32::new(0));
         let a = start(
             params(t.path(), false),
@@ -1416,26 +1413,19 @@ mod tests {
             ctrl_c(&signals),
         );
         signals.store(2, Ordering::SeqCst);
-        let outcome = a.client.join().unwrap();
+        let (outcome, sent) = a.give_up();
         assert!(outcome.gave_up);
         assert_eq!(outcome.end, End::Lost("interrupted twice".into()));
         assert_eq!(outcome.code(), 255);
-        let sent: Vec<_> =
-            a.rx.try_iter()
-                .map(|(ty, body)| LocalMsg::decode(ty, &body).unwrap().name())
-                .collect();
         assert!(sent.contains(&"SIGNAL"), "{sent:?}");
         assert!(!sent.contains(&"BYE"), "{sent:?}");
-        a.h.close();
-        let _ = a.link.join();
     }
 
     /// One Ctrl-C after EXIT, while the output is still being written, is not forwarded (the
     /// build is gone) and keeps the build's status.
     #[test]
     fn a_ctrl_c_after_exit_keeps_the_build_status() {
-        let t = tempfile::tempdir().unwrap();
-        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let t = tree();
         let traces = tempfile::tempdir().unwrap();
         let (p, trace) = traced(t.path(), traces.path());
         let stdout = Blocking::default();
@@ -1499,8 +1489,7 @@ mod tests {
     /// A second Ctrl-C while the applier is busy stops it and does not wait for it.
     #[test]
     fn a_second_ctrl_c_does_not_wait_for_the_applier() {
-        let t = tempfile::tempdir().unwrap();
-        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let t = tree();
         let traces = tempfile::tempdir().unwrap();
         let (p, trace) = traced(t.path(), traces.path());
         let signals = Arc::new(AtomicU32::new(0));
@@ -1515,7 +1504,7 @@ mod tests {
         create_new(&a);
         wait_read(&trace, "CREATE");
         signals.store(2, Ordering::SeqCst);
-        let outcome = a.client.join().unwrap();
+        let (outcome, _) = a.give_up();
         assert!(
             released.load(Ordering::SeqCst),
             "the applier was not stopped"
@@ -1523,16 +1512,13 @@ mod tests {
         assert!(outcome.gave_up);
         assert_eq!(outcome.code(), 255);
         assert!(!t.path().join("sub/new").exists());
-        a.h.close();
-        let _ = a.link.join();
     }
 
     /// The same once EXIT has come: Ctrl-C before it, a second one while the results before it
     /// are still being applied.
     #[test]
     fn a_second_ctrl_c_after_exit_does_not_wait_for_the_applier() {
-        let t = tempfile::tempdir().unwrap();
-        std::fs::create_dir(t.path().join("sub")).unwrap();
+        let t = tree();
         let traces = tempfile::tempdir().unwrap();
         let (p, trace) = traced(t.path(), traces.path());
         let signals = Arc::new(AtomicU32::new(0));
@@ -1550,7 +1536,7 @@ mod tests {
         a.exit(None, Some(2), vec![]);
         wait_read(&trace, "EXIT");
         signals.store(1, Ordering::SeqCst);
-        let outcome = a.client.join().unwrap();
+        let (outcome, sent) = a.give_up();
         assert!(
             released.load(Ordering::SeqCst),
             "the applier was not stopped"
@@ -1558,14 +1544,8 @@ mod tests {
         assert!(outcome.gave_up);
         assert_eq!(outcome.end, End::Lost("interrupted twice".into()));
         assert_eq!(outcome.code(), 255);
-        let sent: Vec<_> =
-            a.rx.try_iter()
-                .map(|(ty, body)| LocalMsg::decode(ty, &body).unwrap().name())
-                .collect();
         assert!(!sent.contains(&"BYE"), "{sent:?}");
         assert!(!t.path().join("sub/new").exists());
-        a.h.close();
-        let _ = a.link.join();
     }
 
     #[test]

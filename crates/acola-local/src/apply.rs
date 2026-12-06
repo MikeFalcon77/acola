@@ -1092,11 +1092,11 @@ impl Applier {
         true
     }
 
-    /// The BLAKE3 of `file`, read 1 MiB at a time; `None` once the applier is stopped, so a
+    /// The BLAKE3 of `file`, read 64 KiB at a time; `None` once the applier is stopped, so a
     /// second Ctrl-C does not wait for a large file.
     fn hash_unless_stopped(&mut self, mut file: &File) -> io::Result<Option<blake3::Hash>> {
         let mut h = blake3::Hasher::new();
-        let mut buf = vec![0; 1 << 20];
+        let mut buf = [0; 64 << 10];
         loop {
             #[cfg(test)]
             if let Some(f) = &mut self.on_hash {
@@ -1105,13 +1105,11 @@ impl Applier {
             if self.is_stopped() {
                 return Ok(None);
             }
-            match file.read(&mut buf) {
-                Ok(0) => return Ok(Some(h.finalize())),
-                Ok(n) => {
+            match platform::retry(|| file.read(&mut buf))? {
+                0 => return Ok(Some(h.finalize())),
+                n => {
                     h.update(&buf[..n]);
                 }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
             }
         }
     }

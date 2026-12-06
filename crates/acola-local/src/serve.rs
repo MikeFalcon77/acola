@@ -433,15 +433,16 @@ impl Pool {
         threads: usize,
         mut spawn: impl FnMut(usize, Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>>,
     ) -> io::Result<Pool> {
+        let threads = threads.max(1);
         let (tx, rx) = channel::<Request>();
         let rx = Arc::new(Mutex::new(rx));
         // Built first, so an early return drops it: that closes the channel and joins the
         // workers already started.
         let mut pool = Pool {
             tx: Some(tx),
-            threads: Vec::with_capacity(threads.max(1)),
+            threads: Vec::with_capacity(threads),
         };
-        for i in 0..threads.max(1) {
+        for i in 0..threads {
             let (tree, out, rx) = (tree.clone(), out.clone(), rx.clone());
             pool.threads
                 .push(spawn(i, Box::new(move || worker(&tree, &*out, &rx)))?);
