@@ -153,7 +153,8 @@ protocol! {
             /// Processes that touched it so far.
             procs: u32,
         }
-        /// A named counter in EXIT's statistics (D15).
+        /// A named counter in EXIT's statistics (D15). `fuse_skipped OPTION`, value 1, names a
+        /// FUSE option the agent's kernel did not grant (`FUSE_SKIPPED`).
         Stat<'a> {
             name: &'a [u8],
             value: u64,

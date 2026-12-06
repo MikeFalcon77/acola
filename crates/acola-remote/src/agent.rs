@@ -349,7 +349,7 @@ fn session(h: &Handle, s: &Arc<Shared>, opts: &Options) -> Result<()> {
         .lock()
         .unwrap()
         .iter()
-        .map(|s| format!("fuse_skipped {s}"))
+        .map(|s| format!("{}{s}", acola_proto::FUSE_SKIPPED))
         .collect();
     h.send(Job::message(&RemoteMsg::Exit(Exit {
         code: status.code(),

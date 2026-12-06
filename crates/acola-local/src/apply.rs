@@ -805,11 +805,16 @@ impl Applier {
         let dir = self.dir(parent)?;
         let stat = self.stat_in(dir.as_fd(), parent, name)?;
         platform::unlink_at(dir.as_fd(), name, is_dir).at(|| self.tree.display_in(parent, name))?;
-        if let Some(node) = NodeRef::local(stat.ino) {
-            self.tree.unlearn(node, parent, name);
-        }
+        self.unlearn(stat.ino, parent, name);
         self.unlinked(&stat);
         Ok(())
+    }
+
+    /// Forgets the link `parent`/`name` of the file with inode `ino`, if it can be a local id.
+    fn unlearn(&self, ino: u64, parent: NodeRef, name: &[u8]) {
+        if let Some(node) = NodeRef::local(ino) {
+            self.tree.unlearn(node, parent, name);
+        }
     }
 
     /// A name of `stat`'s object went from disk: with its last name, a rewrite in place goes too.
@@ -873,14 +878,10 @@ impl Applier {
         if let Some(ino) = source_ino {
             platform::rename_at(from_dir.as_fd(), name, to_dir.as_fd(), new_name, flags)
                 .at(to_path)?;
-            if let Some(node) = NodeRef::local(ino) {
-                self.tree.unlearn(node, parent, name);
-            }
+            self.unlearn(ino, parent, name);
             let _ = self.learn_at(new_parent, to_dir.as_fd(), new_name);
             if exchange && let Some(t) = &target {
-                if let Some(node) = NodeRef::local(t.ino) {
-                    self.tree.unlearn(node, new_parent, new_name);
-                }
+                self.unlearn(t.ino, new_parent, new_name);
                 let _ = self.learn_at(parent, from_dir.as_fd(), name);
             }
         }
@@ -1070,9 +1071,9 @@ impl Applier {
         };
         // An inode that reads as a remote or mount id cannot be reported: place it the long way,
         // which fails with EOVERFLOW.
-        if NodeRef::local(st.ino).is_none() {
+        let Some(node) = NodeRef::local(st.ino) else {
             return false;
-        }
+        };
         let p = self.take_pending(obj).unwrap();
         if let Some(mode) = p.mode
             && mode & 0o7777 != st.mode & 0o7777
@@ -1082,10 +1083,13 @@ impl Applier {
             self.report_fail(c.seq, Err(fail_at(e, path)));
         }
         self.dropped.insert(c.id);
-        let st = platform::stat_at(dir.as_fd(), &name).unwrap_or(st);
+        let st = platform::stat_at(dir.as_fd(), &name)
+            .ok()
+            .filter(|s| s.ino == st.ino)
+            .unwrap_or(st);
         self.outputs.push(AppliedOutput {
             content: c.id,
-            node: NodeRef(st.ino), // checked above; the inode is the same file's
+            node,
             version: st.version(),
         });
         let node = self.tree.learn(

@@ -31,6 +31,9 @@ pub use message::Message;
 pub use messages::*;
 pub use wire::{NodeRef, Secret};
 
+/// Prefix of the EXIT statistics that name a FUSE option the agent's kernel did not grant.
+pub const FUSE_SKIPPED: &str = "fuse_skipped ";
+
 /// The inverse of [`hex`] for `N` bytes.
 pub fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
     if s.len() != 2 * N {

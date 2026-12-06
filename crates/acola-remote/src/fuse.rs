@@ -98,10 +98,10 @@ fn time_or_now(t: Option<TimeOrNow>) -> Option<i64> {
     })
 }
 
-/// What `init` asked for and did not get: the options of `wanted` missing from `granted`, and
-/// each limit the kernel capped, as `(name, the kernel's limit)`.
-fn skipped(wanted: InitFlags, granted: InitFlags, limits: &[(&str, Option<u32>)]) -> Vec<String> {
-    let mut out: Vec<String> = (wanted - granted)
+/// What `init` asked for and did not get: the `OPTIONS` missing from `granted`, and each limit
+/// the kernel capped, as `(name, the kernel's limit)`.
+fn skipped(granted: InitFlags, limits: &[(&str, Option<u32>)]) -> Vec<String> {
+    let mut out: Vec<String> = (OPTIONS - granted)
         .iter_names()
         .map(|(n, _)| n.to_string())
         .collect();
@@ -126,7 +126,7 @@ impl Filesystem for Fuse {
             ("max_readahead", cfg.set_max_readahead(1 << 20).err()),
         ];
         let _ = cfg.set_max_background(64);
-        *self.skipped.lock().unwrap() = skipped(OPTIONS, ask, &limits);
+        *self.skipped.lock().unwrap() = skipped(ask, &limits);
         Ok(())
     }
 
@@ -544,7 +544,6 @@ mod tests {
         let granted = OPTIONS - InitFlags::FUSE_MAX_PAGES - InitFlags::FUSE_ASYNC_DIO;
         assert_eq!(
             skipped(
-                OPTIONS,
                 granted,
                 &[("max_write", None), ("max_readahead", Some(131072))]
             ),
@@ -554,6 +553,6 @@ mod tests {
                 "max_readahead (kernel limit 131072)"
             ]
         );
-        assert!(skipped(OPTIONS, OPTIONS, &[("max_write", None)]).is_empty());
+        assert!(skipped(OPTIONS, &[("max_write", None)]).is_empty());
     }
 }

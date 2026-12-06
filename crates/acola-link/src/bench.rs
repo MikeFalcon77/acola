@@ -329,11 +329,16 @@ struct AgentShared {
 /// The longest time any bench argument may name: a day. Longer values would overflow `Duration`.
 pub const MAX_SECS: f64 = 86_400.0;
 
-/// A bench duration from the command line: finite, above zero, at most `MAX_SECS`.
-pub fn secs_arg(s: &str) -> Option<f64> {
+/// Seconds from text: finite, `0..=MAX_SECS`.
+fn secs(s: &str) -> Option<f64> {
     s.parse::<f64>()
         .ok()
-        .filter(|v| v.is_finite() && *v > 0.0 && *v <= MAX_SECS)
+        .filter(|v| (0.0..=MAX_SECS).contains(v))
+}
+
+/// A bench duration from the command line: as [`secs`], above zero.
+pub fn secs_arg(s: &str) -> Option<f64> {
+    secs(s).filter(|v| *v > 0.0)
 }
 
 /// A `Duration` of `s` seconds, clamped to `0..=MAX_SECS` plus a minute (room for the wait
@@ -353,10 +358,7 @@ fn run_args(run: &Run) -> Result<(String, f64, f64, Duration)> {
     };
     let num = |i: usize| {
         let w = word(i)?;
-        w.parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite() && (0.0..=MAX_SECS).contains(v))
-            .ok_or_else(|| Error::Peer(format!("RUN argument {i}: `{w}`")))
+        secs(&w).ok_or_else(|| Error::Peer(format!("RUN argument {i}: `{w}`")))
     };
     Ok((word(0)?, num(1)?, num(2)?, dur(num(3)?.max(0.001))))
 }
@@ -776,15 +778,10 @@ fn cpu_secs(pid: u32) -> Option<f64> {
     Some(days * 86400.0 + secs)
 }
 
-/// The remote command line: the agent's path as one shell word, then `args`.
-fn agent_cmd(agent: &str, args: &str) -> String {
-    format!("{} {args}", words::quote(agent))
-}
-
 /// The whole benchmark against the host `launcher` reaches, with `agent` as the agent's path.
 pub fn run(launcher: &Launcher, agent: &str, opt: &Options) -> Result<Report> {
     let started = Instant::now();
-    let mut session = launcher.spawn(&agent_cmd(agent, "--bench-link"), Terminal::Shared)?;
+    let mut session = launcher.spawn(&words::command(agent, "--bench-link"), Terminal::Shared)?;
     // The master is up once the agent has answered.
     let (mut master, mut cpu0) = (None, None);
     let (mut report, link) = drive(session.stdout, session.stdin, opt, started, || {
@@ -809,7 +806,7 @@ pub fn run(launcher: &Launcher, agent: &str, opt: &Options) -> Result<Report> {
 
 /// ssh's rate to the host: random bytes into `--bench-sink` for `secs`.
 fn ssh_down(launcher: &Launcher, agent: &str, secs: f64) -> Result<f64> {
-    let mut s = launcher.spawn(&agent_cmd(agent, "--bench-sink"), Terminal::Shared)?;
+    let mut s = launcher.spawn(&words::command(agent, "--bench-sink"), Terminal::Shared)?;
     let block = random(CHUNK, 0x51);
     let end = Instant::now() + dur(secs);
     while Instant::now() < end {
@@ -829,7 +826,7 @@ fn ssh_down(launcher: &Launcher, agent: &str, secs: f64) -> Result<f64> {
 /// ssh's rate from the host: `--bench-source` for `secs`.
 fn ssh_up(launcher: &Launcher, agent: &str, secs: f64) -> Result<f64> {
     let mut s = launcher.spawn(
-        &agent_cmd(agent, &format!("--bench-source {secs}")),
+        &words::command(agent, &format!("--bench-source {secs}")),
         Terminal::Shared,
     )?;
     drop(s.stdin);
@@ -884,18 +881,6 @@ mod tests {
         let mut out = Vec::new();
         source(0.01, &mut out).unwrap();
         assert!(!out.is_empty());
-    }
-
-    #[test]
-    fn agent_cmd_quotes_the_path() {
-        assert_eq!(
-            agent_cmd("my dir/a", "--bench-sink"),
-            "'my dir/a' --bench-sink"
-        );
-        assert_eq!(
-            crate::words::split(&agent_cmd("it's", "--bench-link"), None).unwrap(),
-            ["it's", "--bench-link"]
-        );
     }
 
     #[test]

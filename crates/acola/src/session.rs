@@ -994,7 +994,7 @@ mod tests {
             stream: Stream::Stderr,
             bytes: b"err\n",
         }));
-        let obj = NodeRef(NodeRef::REMOTE | 1);
+        let obj = NodeRef::remote(1);
         send(RemoteMsg::Create(NewNode {
             seq: 1,
             parent: sub,

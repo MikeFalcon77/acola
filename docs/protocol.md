@@ -859,7 +859,7 @@ A first touch of an item by the build (D12).
 
 ### Stat
 
-A named counter in EXIT's statistics (D15).
+A named counter in EXIT's statistics (D15). `fuse_skipped OPTION`, value 1, names a FUSE option the agent's kernel did not grant (`FUSE_SKIPPED`).
 
 | Field | Encoding | Notes |
 |---|---|---|

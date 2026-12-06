@@ -10,6 +10,11 @@ pub fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// A command line for the host's shell: `path` quoted as one word, then `args` as written.
+pub fn command(path: &str, args: &str) -> String {
+    format!("{} {args}", quote(path))
+}
+
 pub fn split(s: &str, home: Option<&str>) -> Result<Vec<String>> {
     let mut words = Vec::new();
     let mut word = String::new();
@@ -114,6 +119,11 @@ mod tests {
         );
         assert_eq!(split("~/x", None).unwrap(), ["~/x"]);
         assert_eq!(w("a $HOME `id` ;|&"), ["a", "$HOME", "`id`", ";|&"]);
+    }
+
+    #[test]
+    fn command_quotes_only_the_path() {
+        assert_eq!(command("my dir/a", "--x 1"), "'my dir/a' --x 1");
     }
 
     #[test]

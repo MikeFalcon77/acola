@@ -228,13 +228,9 @@ impl Reach {
     ) -> acola_link::Result<Launcher> {
         let path = settings::config_path(home);
         let config = settings::Config::load(&path)?;
-        // One launcher per remote command, and some commands make two: warn once.
-        static WARNED: std::sync::Once = std::sync::Once::new();
-        WARNED.call_once(|| {
-            for key in &config.unknown {
-                eprintln!("acola: {}: unknown key {key} (ignored)", path.display());
-            }
-        });
+        for key in &config.unknown {
+            eprintln!("acola: {}: unknown key {key} (ignored)", path.display());
+        }
         let env = |k: &str| std::env::var(k).ok();
         let via = Sources::new(
             self.ssh.clone(),
@@ -245,41 +241,26 @@ impl Reach {
         .resolve(home.to_str())?;
         Launcher::new(via, host, home, cpus.aes(host))
     }
+}
 
-    /// Runs `remote` on `host`, with `input` as its stdin and its stdout copied to ours.
-    fn remote(
-        &self,
-        home: &Path,
-        host: &str,
-        remote: &str,
-        input: Option<std::fs::File>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        self.remote_to(home, host, remote, input, &mut std::io::stdout())
+/// Runs `remote` through `launcher`, with `input` as its stdin and its stdout written to `out`.
+fn run_remote(
+    launcher: &Launcher,
+    remote: &str,
+    input: Option<std::fs::File>,
+    out: &mut dyn Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut s = launcher.spawn(remote, ssh::Terminal::Shared)?;
+    if let Some(mut f) = input {
+        std::io::copy(&mut f, &mut s.stdin)?;
     }
-
-    /// As [`Reach::remote`], with the command's standard output written to `out`.
-    fn remote_to(
-        &self,
-        home: &Path,
-        host: &str,
-        remote: &str,
-        input: Option<std::fs::File>,
-        out: &mut dyn Write,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let mut s = self
-            .launcher(home, host)?
-            .spawn(remote, ssh::Terminal::Shared)?;
-        if let Some(mut f) = input {
-            std::io::copy(&mut f, &mut s.stdin)?;
-        }
-        drop(s.stdin);
-        std::io::copy(&mut s.stdout, out)?;
-        let status = s.child.wait()?;
-        if !status.success() {
-            return Err(format!("{host}: {status}").into());
-        }
-        Ok(())
+    drop(s.stdin);
+    std::io::copy(&mut s.stdout, out)?;
+    let status = s.child.wait()?;
+    if !status.success() {
+        return Err(format!("{}: {status}", launcher.host).into());
     }
+    Ok(())
 }
 
 static PENDING: AtomicI32 = AtomicI32::new(0);
@@ -385,10 +366,13 @@ fn run_build(
         })
         .collect();
     let trace = trace.map(std::fs::File::create).transpose()?;
-    let remote = format!(
-        "{} session{}",
-        words::quote(reach.agent()),
-        if read_only { " --read-only" } else { "" }
+    let remote = words::command(
+        reach.agent(),
+        if read_only {
+            "session --read-only"
+        } else {
+            "session"
+        },
     );
     let mut child = launcher.spawn(&remote, ssh::Terminal::Session)?;
     catch_signals();
@@ -526,7 +510,7 @@ fn print_stats(o: &session::Outcome, launcher: &Launcher) {
 fn fuse_line(stats: &[(String, u64)]) -> Option<String> {
     let items: Vec<&str> = stats
         .iter()
-        .filter_map(|(n, _)| n.strip_prefix("fuse_skipped "))
+        .filter_map(|(n, _)| n.strip_prefix(acola_proto::FUSE_SKIPPED))
         .collect();
     (!items.is_empty()).then(|| format!("fuse options skipped: {}", items.join(", ")))
 }
@@ -592,16 +576,22 @@ fn install(args: &[String]) -> ExitCode {
         return fail("acola", "HOME is not set");
     };
     let r = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let launcher = reach.launcher(&home, host)?;
         let file = match file {
             Some(f) => f,
             None => {
                 let mut uname = Vec::new();
-                reach.remote_to(&home, host, "uname -sm", None, &mut uname)?;
+                run_remote(&launcher, "uname -sm", None, &mut uname)?;
                 linux_agent(linux_arch(&String::from_utf8_lossy(&uname))?)?
             }
         };
         let src = std::fs::File::open(&file)?;
-        reach.remote(&home, host, &install_command(reach.agent()), Some(src))
+        run_remote(
+            &launcher,
+            &install_command(reach.agent()),
+            Some(src),
+            &mut std::io::stdout(),
+        )
     })();
     match r {
         Ok(()) => ExitCode::SUCCESS,
@@ -644,8 +634,13 @@ fn forget(args: &[String]) -> ExitCode {
             None => return Err(format!("{}: no tree known here", root.display()).into()),
         };
         if let Some(host) = host {
-            let remote = format!("{} forget {id}", words::quote(reach.agent()));
-            reach.remote(&home, &host, &remote, None)?;
+            let remote = words::command(reach.agent(), &format!("forget {id}"));
+            run_remote(
+                &reach.launcher(&home, &host)?,
+                &remote,
+                None,
+                &mut std::io::stdout(),
+            )?;
         }
         registry.forget(&root)?;
         println!("forgot tree {id} ({})", root.display());
