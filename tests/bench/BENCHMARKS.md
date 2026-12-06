@@ -48,7 +48,7 @@ The analysis is in [linux-wan.md](linux-wan.md).
 |---|---|
 | LAN sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.2p1 `sftp-server` |
 | WAN sshfs | sshfs 3.7.3 with libfuse 3.18.2<br>OpenSSH 10.5p1 `sftp-server` |
-| acola PoC | @ 7cbc3a2, 2026-12-04<br>@ 1a17134, 2026-12-05: LAN git, JUnit 5, Jellyfin and TypeScript with npm<br>@ 3bcc827, 2026-12-05: WAN git, Apache Maven, JUnit 5 and Jellyfin |
+| acola PoC | @ 7cbc3a2, 2026-12-04<br>@ 1a17134, 2026-12-05: LAN JUnit 5, Jellyfin and TypeScript with npm<br>@ 3bcc827, 2026-12-05: WAN Apache Maven, JUnit 5 and Jellyfin<br>@ cab9733, 2026-12-06: git |
 
 These commits precede release v26.12.0-rc0, which contains them all.
 
@@ -56,6 +56,8 @@ These commits precede release v26.12.0-rc0, which contains them all.
 |---|---|---|---|---|---|---|---|---|
 | acola PoC (its Cargo workspace) | `cargo build --release` | warm download | 96.8 s | 33.2 s | 34.1 s (+3%) | 54.0 s (+63%) | ✅ 33.3 s (+0%) | ✅ 38.0 s (+14%) |
 | curl (v8.23.0) | configure, make | — | — | 23.4 s | 31.5 s (+35%) | 750.0 s (+3105%) | ✅ 24.4 s (+4%) | ✅ 76.0 s (+225%) |
+| git (v2.56.1) | Meson, ninja | — | — | 6.6 s | 10.5 s (+59%) | — | ✅ 7.9 s (+20%) | ✅ 627.0 s (+9400%) |
+| git (v2.56.1, release tarball) | Meson, ninja | — | — | 6.0 s | 7.9 s (+32%) | — | ✅ 6.5 s (+8%) | ✅ 41.0 s (+583%) |
 | Protocol Buffers (v36.2) | CMake | — | — | 56.0 s | 78.6 s (+40%) | 1044.0 s (+1764%) | ✅ 56.9 s (+2%) | ✅ 72.0 s (+29%) |
 | Nushell (v0.117.0) | Cargo | warm download | — | 183.4 s | 185.5 s (+1%) | 1887.0 s (+929%) | ✅ 184.2 s (+0%) | ✅ 404.0 s (+120%) |
 | Prometheus (v3.16.0) | `go build` | warm download | — | 52.0 s | 55.3 s (+6%) | 1170.0 s (+2150%) | ✅ 54.5 s (+5%) | ✅ 296.0 s (+469%) |
@@ -63,7 +65,6 @@ These commits precede release v26.12.0-rc0, which contains them all.
 | TypeScript (v6.0.3) | npm, hereby | warm download | — | 18.5 s⁴ | 19.7 s (+6%)⁴ | 120.0 s (+549%) | ✅ 18.5 s (+0%)⁴ | ✅ 24.0 s (+30%) |
 | TypeScript (v6.0.3) | Bun, hereby | cold | — | 15.4 s | 16.6 s (+8%) | 109.0 s (+608%) | ✅ 15.6 s (+1%) | ✅ 22.0 s (+43%) |
 | **No output dirs on the host** |  |  |  |  |  |  |  |  |
-| git (v2.56.1) | make | — | — | 12.4 s | 21.9 s (+77%) | — | ✅ 14.6 s (+18%) | 409.0 s (+3198%) |
 | Apache Maven (v3.10.2) | Maven, `-T 1C` | warm download | — | 23.4 s | ❌ failed¹ | — | ❌ failed¹ | 430.0 s (+1738%) |
 | JUnit 5 (v5.14.5) | Gradle, `--parallel` | warm download | — | 123.3 s | 141.1 s (+14%) | — | ✅ 130.4 s (+6%) | 287.0 s (+133%) |
 | Jellyfin (v12.4) | .NET SDK 11 | warm download | — | 29.0 s⁵ | 41.3 s (+42%)⁵ | — | ❓ 42.6 s (+47%)⁵ | 493.0 s (+1600%)⁵ |
@@ -93,15 +94,47 @@ and acola PoC @ cab9733 took 402 + 1635 = 2037.0 s, against 416 + 1637 at
 was 43 during make, with a peak of 56. The WAN's extra cost over the LAN is in the
 single-threaded config step (about 395 s) and about 190 s in make.
 
+git splits into `meson setup`, which also runs git's version script (`git describe --dirty`),
+and the compile, as setup + compile in seconds. Setup ends at `build.ninja`'s mtime; each run's
+start is its total counted back from the last file it wrote:
+
+| git (v2.56.1) | Local | LAN reverse sshfs | LAN acola PoC | WAN acola PoC |
+|---|---|---|---|---|
+| Meson, ninja | 2.9 + 3.7 | 6.4 + 4.1 | 4.1 + 3.8 | 623.2 + 3.8 |
+| Meson, ninja, release tarball | 2.4 + 3.6 | 3.8 + 4.1 | 2.6 + 3.9 | 13.8 + 27.2 |
+
+Over the WAN, almost all of setup is git's version script: `git describe --dirty` refreshes the
+index and reads every tracked file again, one round trip at a time. Both links read the same
+~5,000 files (70 MB); over the WAN (110 ms) `--stats` counts a data stall of 609 s, about
+5,000 × 110 ms, while the compile then finds the files cached (3.8 s, as over the LAN). The
+index was written on the client, and its inode, device and ctime fields do not match the
+builder's, so every file looks changed; that is the likely cause, not yet confirmed.
+`core.checkStat=minimal` with `core.trustctime=false` compares only mtime, size and mode, which
+acola keeps.
+The release tarball has no `.git`: its version comes from the `version` file, so its setup runs
+no git. The build then reads 1,350 files (32.6 MB) instead of ~5,000, and setup over the WAN
+takes 13.8 s instead of 623.2 s. Its compile over the WAN takes 27.2 s against 3.8 s, because
+the sources are now read during the compile instead of during `git describe`.
+
 `make.py` builds its own bmake in each objdir, so `buildworld` (in `obj-world`) and
 `kernel-toolchain` (in `obj-GENERIC`) each include that bootstrap; `buildkernel` reuses
 `obj-GENERIC`'s.
 
-WAN reverse sshfs is skipped ("—") from git onward: at 20 to 30 times Local on the rows
-before it, the rest would have taken days.
+WAN reverse sshfs is skipped ("—") for git and from Apache Maven onward: at 20 to 30 times
+Local on the rows before them, the rest would have taken days.
 
 In the remote columns, `output_dirs` in `.acola` keeps build outputs and installed
 packages on the builder's disk: `node_modules/` and `built/` for TypeScript.
+
+The rows under "No output dirs on the host" ran without them, so everything they wrote crossed
+the link back to the client. What each writes, from a Local build's tree on the builder
+(`git clean -ndx` and `du`); the corpus now lists these directories for the next runs:
+
+| Project | Output directories | Count | Size |
+|---|---|---:|---:|
+| Apache Maven | `target/` at the root and in each module | 16 | 31 MiB |
+| JUnit 5 | `build/` in each project; `.gradle/` and `.kotlin/` in each of the 3 Gradle builds (the root, `gradle/base`, `gradle/plugins`) | 36 | 110 MiB |
+| Jellyfin | `bin/` and `obj/` beside each `.csproj` (41 of 43 projects build; `bin/` holds a copy of every dependency) | 82 | 5.6 GiB |
 
 1. apache-rat failed `maven-settings` with 4 unapproved files in its `target/`: `.plxarc`,
    `checkstyle-cachefile`, `checkstyle-result.xml` and `spotless-index` (native acola; the sshfs

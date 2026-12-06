@@ -16,21 +16,20 @@ commit = "3163ec065643ba20709f190111f42c3e1fe95273"
 clean = "git clean -fdxq && autoreconf -fi"
 build = "mkdir -p $obj && cd $obj && $OLDPWD/configure --with-openssl && make -j$jobs"
 
-[git]
-repo = "https://github.com/git/git"
-tag = "v2.56.1"
-commit = "03b41523c576f26ad34085378717a0c1b287470f"
-clean = "git clean -fdxq"
-build = "make -j$jobs"
-
-# git with Meson and ninja: the make row's checkout; the outputs go to $obj (make builds only in
-# the tree).
+# Meson and ninja, so the outputs go to $obj: git's Makefile builds only in the tree.
 [git-meson]
 repo = "https://github.com/git/git"
 src = "git"
 tag = "v2.56.1"
 commit = "03b41523c576f26ad34085378717a0c1b287470f"
 clean = "git clean -fdxq"
+build = "meson setup $obj && meson compile -C $obj -j $jobs"
+
+# The same release as a tarball (listed in kernel.org's sha256sums.asc): no .git, so the version
+# comes from its `version` file and setup runs no git.
+[git-tarball]
+tarball = "https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz"
+sha256 = "f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f"
 build = "meson setup $obj && meson compile -C $obj -j $jobs"
 
 [protobuf]
