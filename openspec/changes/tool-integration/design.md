@@ -518,8 +518,9 @@ lib.rs.
   (`=X.Y.Z`, which `scripts/version.sh` checks). Publishing uses crates.io trusted publishing
   from the release workflow (no stored token) and runs after the GitHub release is drafted, so a
   failed publish leaves the binaries released. The job stays off until the repository variable
-  `CRATES_IO_PUBLISH` is `true`; CI packages and builds every crate with
-  `cargo publish --workspace --dry-run`.
+  `CRATES_IO_PUBLISH` is `true`. CI packages every crate on each push
+  (`cargo package --workspace --no-verify`) and, on a tag, builds each from its package
+  (`cargo publish --workspace --dry-run`), so the publish job does not verify again.
 - crates.io configures trusted publishing only for a crate that exists, so the maintainer
   publishes the first version of each crate by hand with an API token, then adds the
   repository's release workflow as each crate's trusted publisher (docs/releasing.md).

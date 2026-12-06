@@ -34,6 +34,7 @@ to a Linux build host (`openspec/config.yaml` maps these kinds to what is availa
 - [x] 3.7 crates.io (design.md T12): package metadata for every crate, `cargo publish --workspace --dry-run` in the release workflow's test job, the publish job with trusted publishing (off until the first publish), and the agent download for a client without an agent beside it, with unit tests for the release URL, the checksum check (a wrong checksum fails) and the cache
 - [ ] 3.8 The first publish of each crate by the maintainer (docs/releasing.md), then trusted publishing for each and the publish job switched on; verify the "Installed from crates.io" scenario with a release candidate tag
 - [ ] 3.9 Install the agent on a run that finds none on the host, so that `cargo acola build` works without `acola --install HOST` first (a change to native-protocol D5's "a run installs nothing"); unit tests for the detection and the install, and verify from a macOS client against a Linux build host with no agent
+
 ## 4. Large source trees
 
 - [ ] 4.1 Count files, symlinks, hard links and case collisions in a Linux kernel and a FreeBSD src checkout; record in design.md T6
