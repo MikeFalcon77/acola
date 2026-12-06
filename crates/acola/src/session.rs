@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use acola_link::io::{Handle, Link};
 use acola_link::lane::Config;
 use acola_link::{Error, Job, Result, codec};
-use acola_local::{Applier, Failure, Op, Pool, Request, Transport, TreeEntry};
-use acola_local::{Tree, push_path, root_attr};
+use acola_local::{Applier, Breadth, Failure, Op, Pool, Request, Transport, TreeEntry};
+use acola_local::{Tree, breadth, push_path, root_attr};
 use acola_proto::Secret;
 use acola_proto::hello::OFFER;
 use acola_proto::{
@@ -36,6 +36,8 @@ const APPLY_QUEUE: usize = 64 << 20;
 const OUTPUT_QUEUE: usize = 1 << 20;
 /// DATA replies queued ahead of the link before a large read waits for room.
 const DATA_ROOM: usize = 4 << 20;
+/// Pushed listings queued ahead of the link before the breadth walk waits for room.
+const PUSH_ROOM: usize = 256 << 10;
 
 /// What to run where.
 pub struct Params {
@@ -53,6 +55,10 @@ pub struct Params {
     pub read_only: bool,
     /// `--keep-setid`: setuid and setgid in the build's modes are applied, not dropped.
     pub keep_setid: bool,
+    /// Threads of the breadth walk (D12, source 5); 0 turns it off.
+    pub breadth: usize,
+    /// In-tree output directories, relative to the tree root: the walk skips them.
+    pub output_dirs: Vec<PathBuf>,
 }
 
 /// How the build ended.
@@ -83,6 +89,8 @@ pub struct Outcome {
     pub gave_up: bool,
     /// The first error writing the build's output, other than a closed pipe.
     pub output_error: Option<String>,
+    /// The breadth walk's counters, when it ran.
+    pub breadth: Option<breadth::Stats>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,6 +196,14 @@ impl Out {
         self.counts.sent[msg.priority() as usize].fetch_add(1, Ordering::Relaxed);
         self.h.send(job_for(msg));
     }
+
+    fn ending(&self) -> bool {
+        self.h.stopped() || self.room.closing.load(Ordering::SeqCst)
+    }
+}
+
+fn session_ending() -> io::Error {
+    io::Error::other("the session is ending")
 }
 
 /// How a message is queued. Pushed listings keep their order: a directory's after its parent's
@@ -208,16 +224,15 @@ impl Transport for Out {
     }
 
     fn wait_room(&self) -> io::Result<()> {
-        let ending = || self.h.stopped() || self.room.closing.load(Ordering::SeqCst);
         if !self.room.enter() {
-            return match ending() {
-                true => Err(io::Error::other("the session is ending")),
+            return match self.ending() {
+                true => Err(session_ending()),
                 false => Ok(()),
             };
         }
         let r = loop {
-            if ending() {
-                break Err(io::Error::other("the session is ending"));
+            if self.ending() {
+                break Err(session_ending());
             }
             if self
                 .h
@@ -228,6 +243,13 @@ impl Transport for Out {
         };
         self.room.leave();
         r
+    }
+
+    fn push_room(&self, wait: Duration) -> io::Result<bool> {
+        if self.ending() {
+            return Err(session_ending());
+        }
+        Ok(self.h.wait_below(Class::C3, PUSH_ROOM, wait))
     }
 }
 
@@ -478,7 +500,16 @@ fn run_with(
         counts: counts.clone(),
         room: room.clone(),
     };
-    *lock(&pool) = Some(Pool::new(p.tree.clone(), Arc::new(out.clone()), threads)?);
+    let mut walk =
+        (p.breadth > 0).then(|| Breadth::new(p.tree.clone(), &p.cwd, p.output_dirs, breadth::CAP));
+    // The tree's answers and pushes go through the walk's tap, so it knows what the agent has.
+    let to_agent: Arc<dyn Transport> = Arc::new(out.clone());
+    let served = walk
+        .as_ref()
+        .map_or(to_agent.clone(), |w| w.tap(to_agent.clone()));
+    let new_pool = Pool::new(p.tree.clone(), served.clone(), threads)?;
+    let waiting = new_pool.waiting();
+    *lock(&pool) = Some(new_pool);
     let (s, o, applier) = (
         shared.clone(),
         out.clone(),
@@ -507,7 +538,7 @@ fn run_with(
         journal: None,
         decodes: acola_proto::hello::decodes::<RemoteMsg>(),
     }));
-    let cwd = push_path(&p.tree, &out, &p.cwd)?;
+    let cwd = push_path(&p.tree, &*served, &p.cwd)?;
     let argv: Vec<&[u8]> = p.argv.iter().map(|a| a.as_bytes()).collect();
     let env = p
         .env
@@ -523,6 +554,9 @@ fn run_with(
         env,
         umask: Some(p.umask),
     }));
+    if let Some(w) = &mut walk {
+        w.start(to_agent, waiting, p.breadth)?;
+    }
 
     // Until EXIT or the end of the link, forwarding signals. A second signal ends the session
     // here, for a link that no longer answers.
@@ -552,6 +586,8 @@ fn run_with(
         (End::Lost(why), Vec::new())
     });
     drop(g);
+    // Every listing the build could use has been asked for.
+    let breadth = walk.as_mut().map(Breadth::stop);
     // Every output frame before EXIT is queued (the reader handles frames in order): it is
     // written before the session goes on, so the output is complete before the exit code. A
     // second signal stops waiting for a stdout that does not drain; with output thrown away,
@@ -647,6 +683,7 @@ fn run_with(
         rate,
         gave_up,
         output_error,
+        breadth,
     })
 }
 
@@ -997,6 +1034,8 @@ mod tests {
             trace: None,
             read_only,
             keep_setid: false,
+            breadth: 0,
+            output_dirs: Vec::new(),
         }
     }
 
@@ -1150,6 +1189,35 @@ mod tests {
         assert_eq!(*stdout.0.lock().unwrap(), b"out\n");
         assert_eq!(*stderr.0.lock().unwrap(), b"err\n");
         assert_eq!(std::fs::read(t.path().join("sub/new")).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn the_walk_pushes_the_other_listings_after_run() {
+        let t = tree();
+        for d in ["sub/x", "other", "out"] {
+            std::fs::create_dir(t.path().join(d)).unwrap();
+        }
+        let mut p = params(t.path(), false);
+        (p.breadth, p.output_dirs) = (1, vec!["out".into()]);
+        let a = start(p, Box::new(io::sink()), Box::new(io::sink()), || None);
+        let pushed: Vec<NodeRef> = (0..2)
+            .map(|_| {
+                let body = next(&a.rx, "DIR");
+                let LocalMsg::Dir(d) = decode("DIR", &body) else {
+                    unreachable!()
+                };
+                assert_eq!(d.req, None);
+                d.dir
+            })
+            .collect();
+        // `sub/x`, in the working directory, before `other`.
+        assert_eq!(pushed[0], a.dirs[1].1[0]);
+        assert_ne!(pushed[1], pushed[0]);
+        a.exit(Some(0), None, vec![]);
+        let outcome = a.end();
+        let b = outcome.breadth.unwrap();
+        // The root's 3 entries and `sub`'s 1, pushed before RUN; `sub/x` and `other` are empty.
+        assert_eq!((b.listings, b.entries), (2, 4));
     }
 
     #[test]
@@ -1702,6 +1770,7 @@ mod tests {
             rate: None,
             gave_up: false,
             output_error: None,
+            breadth: None,
         };
         let exit = |code, signal| End::Exit { code, signal };
         assert_eq!(o(exit(Some(2), None), vec![]).code(), 2);

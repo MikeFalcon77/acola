@@ -103,12 +103,17 @@ fn agent(args: &[String]) -> ExitCode {
 /// `acola-agent --output-dirs SRC`: the in-tree output directories of `SRC/.acola`, one per
 /// line, for the namespace script to mount.
 fn agent_output_dirs(src: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(config) = acola_tools::Config::load(src)? else {
-        return Ok(());
-    };
-    let dirs = acola_tools::Plan::without_presets(src, &config)?.output_dirs;
+    let dirs = output_dirs(src)?;
     std::io::stdout().write_all(output_dir_lines(&dirs)?.as_bytes())?;
     Ok(())
+}
+
+/// The in-tree output directories of `root/.acola` the agent mounts; none without one.
+fn output_dirs(root: &Path) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
+    let Some(config) = acola_tools::Config::load(root)? else {
+        return Ok(Vec::new());
+    };
+    Ok(acola_tools::Plan::without_presets(root, &config)?.output_dirs)
 }
 
 /// One line per directory; a name that is not one line of UTF-8 is an error.
@@ -373,6 +378,12 @@ fn run_build(
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let entry = Registry::at(Registry::default_dir()?).identify(&root, now)?;
     let tree = Arc::new(Tree::open(&root)?);
+    let breadth = breadth_threads(std::env::var("ACOLA_BREADTH").ok().as_deref())?;
+    // The agent reports an invalid `.acola`; the walk then skips nothing.
+    let output_dirs = match breadth {
+        0 => Vec::new(),
+        _ => output_dirs(&root).unwrap_or_default(),
+    };
     let launcher = reach.launcher(home, host)?;
     let env = std::env::vars_os()
         .filter(|(k, _)| {
@@ -401,6 +412,8 @@ fn run_build(
         trace,
         read_only,
         keep_setid,
+        breadth,
+        output_dirs,
     };
     let outcome = session::run(
         params,
@@ -434,6 +447,18 @@ fn run_build(
         print_stats(&outcome, &launcher);
     }
     Ok(outcome.code())
+}
+
+/// `ACOLA_BREADTH`: the breadth walk's threads, 0 for none; 1 when unset.
+fn breadth_threads(v: Option<&str>) -> Result<usize, String> {
+    let max = acola_local::breadth::MAX_THREADS;
+    match v.map(str::parse::<usize>) {
+        None => Ok(1),
+        Some(Ok(n)) if n <= max => Ok(n),
+        Some(_) => Err(format!(
+            "ACOLA_BREADTH: a number of threads from 0 to {max}"
+        )),
+    }
 }
 
 /// How long ssh gets to pass on the agent's stderr after the lane ended.
@@ -497,7 +522,17 @@ fn print_stats(o: &session::Outcome, launcher: &Launcher) {
         "cache hits: content store {}; metadata cache - (M2)",
         stat("store_hits")
     ));
-    lines.push("push: none (M3)".into());
+    lines.push(match &o.breadth {
+        Some(b) => format!(
+            "push: {} listings, {} entries, {} pauses; {} pages arrived, {} listings ahead of the build",
+            b.listings,
+            b.entries,
+            b.pauses,
+            stat("dir_pushed"),
+            stat("dir_ahead")
+        ),
+        None => "push: off".into(),
+    });
     lines.push(format!(
         "results: {} journal ops, {} uploads, {} bytes, {} unchanged, {} cancelled, {} not applied, {} agent errors",
         stat("journal_ops"),
@@ -778,7 +813,10 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Instant, agent_candidates, exit_or_kill, fuse_line, install_command};
+    use super::{
+        Duration, Instant, agent_candidates, breadth_threads, exit_or_kill, fuse_line,
+        install_command,
+    };
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -858,6 +896,15 @@ mod tests {
         exit_or_kill(&mut stopped, Duration::from_secs(30), || true);
         assert!(!stopped.wait().unwrap().success());
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn breadth_threads_from_the_setting() {
+        assert_eq!(breadth_threads(None), Ok(1));
+        assert_eq!(breadth_threads(Some("0")), Ok(0));
+        assert_eq!(breadth_threads(Some("4")), Ok(4));
+        assert!(breadth_threads(Some("5")).is_err());
+        assert!(breadth_threads(Some("on")).is_err());
     }
 
     #[test]

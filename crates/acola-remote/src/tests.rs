@@ -137,6 +137,11 @@ fn req_of(msgs: &[(u8, Vec<u8>)], name: &str) -> u64 {
 }
 
 fn dir_reply(fs: &Fs, req: u64, dir: NodeRef, entries: &[(&[u8], u64, Kind, u64)]) {
+    dir_page(fs, Some(req), dir, entries);
+}
+
+/// One whole page of `dir`'s listing, answering `req` or pushed.
+fn dir_page(fs: &Fs, req: Option<u64>, dir: NodeRef, entries: &[(&[u8], u64, Kind, u64)]) {
     let entries = entries
         .iter()
         .map(|&(name, node, kind, size)| Entry {
@@ -148,9 +153,9 @@ fn dir_reply(fs: &Fs, req: u64, dir: NodeRef, entries: &[(&[u8], u64, Kind, u64)
     dir_entries(fs, req, dir, entries);
 }
 
-fn dir_entries(fs: &Fs, req: u64, dir: NodeRef, entries: Vec<Entry<'_>>) {
+fn dir_entries(fs: &Fs, req: Option<u64>, dir: NodeRef, entries: Vec<Entry<'_>>) {
     fs.on_msg(&LocalMsg::Dir(Dir {
-        req: Some(req),
+        req,
         dir,
         version: 1,
         page: 0,
@@ -818,7 +823,7 @@ fn nlink_is_the_objects_count() {
             attr: linked.clone(),
         })
         .to_vec();
-    dir_entries(&t.fs, req, NodeRef(2), entries);
+    dir_entries(&t.fs, Some(req), NodeRef(2), entries);
     now(&rx).unwrap();
     assert_eq!(attr_of(&t, ino(&t, ROOT, "a")).nlink, 3);
     let root = attr_of(&t, ROOT).nlink;
@@ -913,4 +918,39 @@ fn atime_is_kept() {
     let a = op(|d| t.fs.setattr(f, set, d)).unwrap();
     assert_eq!((a.atime, a.mtime), (1_000_000_000_000_000_000, 1_000));
     assert_eq!(attr_of(&t, f).atime, 1_000_000_000_000_000_000);
+}
+
+#[test]
+fn a_push_racing_a_getdir_completes_the_listing_once() {
+    let t = setup();
+    listed(&t, &[(b"d", 10, Kind::Dir, 0)]);
+    let d = ino(&t, ROOT, "d");
+    let rx = lookup(&t.fs, d, "f");
+    let req = req_of(&t.up.take(), "GETDIR");
+    dir_page(&t.fs, None, NodeRef(10), &[(b"f", 11, Kind::File, 3)]);
+    assert_eq!(now(&rx).unwrap().unwrap().size, 3);
+    // The answer arrives after the push: nothing changes, nobody is answered twice.
+    dir_reply(
+        &t.fs,
+        req,
+        NodeRef(10),
+        &[(b"f", 11, Kind::File, 3), (b"g", 12, Kind::File, 1)],
+    );
+    assert!(rx.try_recv().is_err());
+    assert_eq!(now(&lookup(&t.fs, d, "g")).unwrap(), None);
+    assert!(t.up.take().is_empty());
+    let s = t.fs.stats();
+    assert_eq!((s.dir_pages, s.dir_pushed, s.dir_ahead), (2, 1, 0));
+}
+
+#[test]
+fn a_listing_pushed_ahead_needs_no_request() {
+    let t = setup();
+    listed(&t, &[(b"d", 10, Kind::Dir, 0)]);
+    dir_page(&t.fs, None, NodeRef(10), &[(b"f", 11, Kind::File, 3)]);
+    let d = ino(&t, ROOT, "d");
+    assert!(now(&lookup(&t.fs, d, "f")).unwrap().is_some());
+    assert!(t.up.take().is_empty());
+    let s = t.fs.stats();
+    assert_eq!((s.dir_requests, s.dir_pushed, s.dir_ahead), (1, 1, 1));
 }

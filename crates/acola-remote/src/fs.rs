@@ -84,6 +84,9 @@ pub struct DirItem {
 pub struct Counters {
     pub dir_requests: u64,
     pub dir_pages: u64,
+    /// Pages pushed (D12), and listings a push completed before the build asked for them.
+    pub dir_pushed: u64,
+    pub dir_ahead: u64,
     pub read_requests: u64,
     pub copy_requests: u64,
     pub data_bytes: u64,
@@ -109,6 +112,8 @@ impl Counters {
         vec![
             ("dir_requests", self.dir_requests),
             ("dir_pages", self.dir_pages),
+            ("dir_pushed", self.dir_pushed),
+            ("dir_ahead", self.dir_ahead),
             ("read_requests", self.read_requests),
             ("copy_requests", self.copy_requests),
             ("data_bytes", self.data_bytes),
@@ -760,6 +765,8 @@ impl State {
             return;
         }
         self.stats.dir_pages += 1;
+        let pushed = d.req.is_none();
+        self.stats.dir_pushed += u64::from(pushed);
         let mut learned = Vec::with_capacity(d.entries.len());
         for e in &d.entries {
             let child = self.learn(e.node, &e.attr);
@@ -777,6 +784,7 @@ impl State {
             l.last = Some(d.page);
         }
         if l.is_complete() {
+            self.stats.dir_ahead += u64::from(pushed && !n.fetching);
             n.fetching = false;
         }
         self.wake_dir(up, ino);

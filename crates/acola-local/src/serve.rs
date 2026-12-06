@@ -6,9 +6,11 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use acola_proto::{
     Attr, AttrReply, Data, Dir, Entry, EntryReply, ErrReply, Kind, LocalMsg, NodeAttr, NodeRef,
@@ -37,6 +39,12 @@ pub trait Transport: Send + Sync {
     /// leaves. An error ends the read without a reply: the session is ending.
     fn wait_room(&self) -> io::Result<()> {
         Ok(())
+    }
+
+    /// Waits up to `wait` for room on the link for another pushed listing: true when there is.
+    /// An error ends the push: the session is ending.
+    fn push_room(&self, _wait: Duration) -> io::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -211,8 +219,13 @@ pub fn push_path(tree: &Tree, out: &dyn Transport, path: &Path) -> io::Result<No
             Err(Fail::Tree(e) | Fail::Link(e)) => return Err(e),
         };
     }
+    push_dir(tree, out, dir).map(|()| dir)
+}
+
+/// Pushes `dir`'s listing.
+pub(crate) fn push_dir(tree: &Tree, out: &dyn Transport, dir: NodeRef) -> io::Result<()> {
     match get_dir(tree, out, None, dir, None) {
-        Ok(_) => Ok(dir),
+        Ok(_) => Ok(()),
         Err(Fail::Tree(e) | Fail::Link(e)) => Err(e),
     }
 }
@@ -471,6 +484,8 @@ pub(crate) fn whole_next(first: (u64, u64), now: (u64, u64)) -> Whole {
 pub struct Pool {
     tx: Option<Sender<Request>>,
     threads: Vec<JoinHandle<()>>,
+    /// Requests submitted and not yet taken by a worker.
+    waiting: Arc<AtomicUsize>,
 }
 
 impl Pool {
@@ -504,20 +519,30 @@ impl Pool {
         let mut pool = Pool {
             tx: Some(tx),
             threads: Vec::with_capacity(threads),
+            waiting: Arc::default(),
         };
         for i in 0..threads {
             let (tree, out, rx) = (tree.clone(), out.clone(), rx.clone());
-            pool.threads
-                .push(spawn(i, Box::new(move || worker(&tree, &*out, &rx)))?);
+            let waiting = pool.waiting.clone();
+            pool.threads.push(spawn(
+                i,
+                Box::new(move || worker(&tree, &*out, &rx, &waiting)),
+            )?);
         }
         Ok(pool)
     }
 
     pub fn submit(&self, r: Request) {
         if let Some(tx) = &self.tx {
+            self.waiting.fetch_add(1, Ordering::Relaxed);
             // Workers only stop when the pool is dropped.
             let _ = tx.send(r);
         }
+    }
+
+    /// The count of requests waiting for a worker.
+    pub fn waiting(&self) -> Arc<AtomicUsize> {
+        self.waiting.clone()
     }
 }
 
@@ -530,10 +555,11 @@ impl Drop for Pool {
     }
 }
 
-fn worker(tree: &Tree, out: &dyn Transport, rx: &Mutex<Receiver<Request>>) {
+fn worker(tree: &Tree, out: &dyn Transport, rx: &Mutex<Receiver<Request>>, waiting: &AtomicUsize) {
     loop {
         let next = rx.lock().unwrap().recv();
         let Ok(r) = next else { return };
+        waiting.fetch_sub(1, Ordering::Relaxed);
         // A failed send means the link is gone; the session ends through it, not here.
         let _ = serve(tree, out, &r);
     }

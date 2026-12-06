@@ -1,6 +1,7 @@
 //! Tests on a real file system: the system's temporary directory, or `ACOLA_TEST_DIR` (for
 //! example a case-sensitive APFS volume).
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::fs;
 use std::os::fd::AsFd;
@@ -13,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use acola_proto::{Frame, Kind, LocalMsg, Message, NodeRef};
 
 use crate::apply::{Applier, Op, OpKind, is_temp};
+use crate::breadth::{self, Breadth};
 use crate::identity::{Registry, tree_root};
 use crate::node::Tree;
 use crate::platform;
@@ -1004,6 +1006,193 @@ fn a_failed_spawn_is_an_error_and_stops_the_others() {
     assert_eq!(e.to_string(), "no threads left");
     // Both workers started were stopped and joined before the error came back.
     assert_eq!(stopped.load(Ordering::SeqCst), 2);
+}
+
+// ---- 7.8 metadata breadth ----
+
+/// Every directory of the tree by node, as a path relative to the root ("" for the root).
+fn dir_paths(tree: &Tree) -> HashMap<NodeRef, String> {
+    let mut out = HashMap::from([(tree.root(), String::new())]);
+    let mut todo = vec![(tree.root(), String::new())];
+    while let Some((dir, path)) = todo.pop() {
+        for (name, node, kind) in getdir(tree, dir) {
+            if kind == Kind::Dir {
+                let name = String::from_utf8(name).unwrap();
+                let p = if path.is_empty() {
+                    name
+                } else {
+                    format!("{path}/{name}")
+                };
+                out.insert(node, p.clone());
+                todo.push((node, p));
+            }
+        }
+    }
+    out
+}
+
+/// The paths of the directories whose listings were pushed, in order; answers are left out.
+fn pushed_paths(rec: &Recorder, paths: &HashMap<NodeRef, String>) -> Vec<String> {
+    rec.take()
+        .iter()
+        .filter_map(|f| match decode(f) {
+            LocalMsg::Dir(d) if d.req.is_none() && d.page == 0 => Some(paths[&d.dir].clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A tree with a working directory `w`, output directories `out` and `w/w2`, and `.git`.
+fn breadth_tree(root: &Path) -> Arc<Tree> {
+    for d in [
+        "a/a1",
+        "a/a2/x",
+        "w/w1/w11",
+        "w/w2/y",
+        ".git/objects/00",
+        "out/o1",
+        "z",
+    ] {
+        fs::create_dir_all(root.join(d)).unwrap();
+    }
+    write(&root.join("a/f"), "");
+    Arc::new(Tree::open(root).unwrap())
+}
+
+/// A walk from `workdir` whose pushes `rec` records, after the listings down to `workdir`; the
+/// transport the I/O threads would use.
+fn walk(
+    tree: &Arc<Tree>,
+    workdir: &str,
+    cap: u64,
+    rec: &Arc<Recorder>,
+) -> (Breadth, Arc<dyn Transport>) {
+    let outputs = [PathBuf::from("out"), PathBuf::from("w/w2")];
+    let b = Breadth::new(tree.clone(), Path::new(workdir), outputs, cap);
+    let tap = b.tap(rec.clone());
+    push_path(tree, &*tap, Path::new(workdir)).unwrap();
+    rec.take();
+    (b, tap)
+}
+
+#[test]
+fn breadth_pushes_the_workdir_first_then_the_rest_and_git_last() {
+    let t = TempDir::new();
+    let tree = breadth_tree(t.path());
+    let paths = dir_paths(&tree);
+    let rec = Arc::new(Recorder::default());
+    let (mut b, _) = walk(&tree, "w", breadth::CAP, &rec);
+    b.start(rec.clone(), Arc::default(), 1).unwrap();
+    let stats = b.join();
+    assert_eq!(
+        pushed_paths(&rec, &paths),
+        [
+            "w/w1",
+            "w/w1/w11",
+            "a",
+            "z",
+            "a/a1",
+            "a/a2",
+            "a/a2/x",
+            ".git",
+            ".git/objects",
+            ".git/objects/00",
+        ]
+    );
+    assert_eq!(stats.listings, 10);
+    // Down to `w`: 5 + 2; then w1: w11; a: a1, a2, f; a/a2: x; .git: objects; objects: 00.
+    assert_eq!(stats.entries, 7 + 1 + 3 + 1 + 1 + 1);
+}
+
+#[test]
+fn breadth_puts_what_the_build_asks_for_first_and_pauses_for_requests() {
+    let t = TempDir::new();
+    let tree = breadth_tree(t.path());
+    let paths = dir_paths(&tree);
+    let rec = Arc::new(Recorder::default());
+    let (mut b, tap) = walk(&tree, "w", breadth::CAP, &rec);
+    // A request waits: the walk pauses before its first listing.
+    let waiting = Arc::new(AtomicUsize::new(1));
+    b.start(rec.clone(), waiting.clone(), 1).unwrap();
+    let a = *paths.iter().find(|(_, p)| *p == "a").unwrap().0;
+    // The build lists `a`, then looks `z` up: their subdirectories go first, the newest first.
+    let pool = Pool::new(tree.clone(), tap, 1).unwrap();
+    pool.submit(Request::GetDir {
+        req: 1,
+        dir: a,
+        wanted: None,
+    });
+    pool.submit(Request::Lookup {
+        req: 2,
+        dir: tree.root(),
+        name: b"z".to_vec(),
+    });
+    drop(pool);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert!(
+        pushed_paths(&rec, &paths).is_empty(),
+        "pushed while a request waited"
+    );
+    waiting.store(0, Ordering::SeqCst);
+    let stats = b.join();
+    // `a` itself went as the answer, not again.
+    assert_eq!(
+        pushed_paths(&rec, &paths),
+        [
+            "z",
+            "a/a1",
+            "a/a2",
+            "w/w1",
+            "w/w1/w11",
+            "a/a2/x",
+            ".git",
+            ".git/objects",
+            ".git/objects/00",
+        ]
+    );
+    assert_eq!(stats.pauses, 1);
+}
+
+#[test]
+fn breadth_stops_at_its_cap() {
+    let t = TempDir::new();
+    let tree = breadth_tree(t.path());
+    let paths = dir_paths(&tree);
+    let rec = Arc::new(Recorder::default());
+    // The root's 5 entries, then `a`'s 3 reach the cap.
+    let (mut b, _) = walk(&tree, "", 8, &rec);
+    b.start(rec.clone(), Arc::default(), 1).unwrap();
+    let stats = b.join();
+    assert_eq!(stats.listings, 1);
+    assert_eq!(pushed_paths(&rec, &paths), ["a"]);
+}
+
+#[test]
+fn breadth_threads_push_every_listing_once_after_its_parent() {
+    let t = TempDir::new();
+    for i in 0..8 {
+        for j in 0..8 {
+            fs::create_dir_all(t.path().join(format!("d{i}/e{j}/f"))).unwrap();
+        }
+    }
+    let tree = Arc::new(Tree::open(t.path()).unwrap());
+    let paths = dir_paths(&tree);
+    let rec = Arc::new(Recorder::default());
+    let (mut b, _) = walk(&tree, "", breadth::CAP, &rec);
+    b.start(rec.clone(), Arc::default(), 4).unwrap();
+    b.join();
+    let order = pushed_paths(&rec, &paths);
+    assert_eq!(
+        order.len(),
+        paths.len() - 1,
+        "every directory but the root, once"
+    );
+    let mut seen = HashSet::from([String::new()]);
+    for p in &order {
+        let parent = p.rsplit_once('/').map_or("", |(d, _)| d);
+        assert!(seen.contains(parent), "{p} before its parent");
+        assert!(seen.insert(p.clone()), "{p} twice");
+    }
 }
 
 // ---- 4.4 applier ----

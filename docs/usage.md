@@ -160,7 +160,7 @@ acola --forget buildhost
 
 `--stats` prints after the build's output: transport and cipher, round-trip time and rate, the
 time the build waited on the network (metadata and data), requests and misses, content-store
-hits, results sent and skipped, the FUSE options the build host's kernel did not grant (a line
+hits, listings pushed ahead of the build, results sent and skipped, the FUSE options the build host's kernel did not grant (a line
 only when there are some), and messages and bytes per priority class each way.
 `--trace-out FILE` writes a line per message: time, direction, type, name and body length.
 
@@ -168,8 +168,11 @@ only when there are some), and messages and bytes per priority class each way.
 
 - Build hosts run Linux on x86_64 or arm64 (aarch64); the client runs on macOS and Linux.
 - ssh or a connect command only; direct sockets come later.
-- Every run lists the directories it uses again: there is no metadata cache across runs yet,
-  and no predictive push. Content read in a run is cached in the agent's RAM for that run.
+- Every run lists the directories it uses again: there is no metadata cache across runs yet.
+  From the start of the build, acola pushes every directory listing of the tree to the host in
+  the background (the working directory's first, output directories skipped), so the build
+  rarely waits for one; `ACOLA_BREADTH=0` turns this off, `ACOLA_BREADTH=N` walks with N threads
+  (1 to 4, default 1). A listing is the tree as of when it was sent. Contents are not pushed. Content read in a run is cached in the agent's RAM for that run.
 - Standard input is `/dev/null`.
 
 ## Tests
