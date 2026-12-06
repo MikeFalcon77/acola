@@ -44,12 +44,13 @@ fn version() -> Option<String> {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("{USAGE}");
+    let _ = writeln!(std::io::stderr(), "{USAGE}");
     ExitCode::from(64)
 }
 
+/// Reports `e`; written as in `run_build`, so a closed stderr does not panic.
 fn fail(prog: &str, e: impl std::fmt::Display) -> ExitCode {
-    eprintln!("{prog}: {e}");
+    let _ = writeln!(std::io::stderr(), "{prog}: {e}");
     ExitCode::from(255)
 }
 
@@ -597,12 +598,13 @@ fn install(args: &[String]) -> ExitCode {
 }
 
 /// The host's side of `--install`: the agent arrives on stdin as `AGENT.new`, and replaces the
-/// installed one only once it runs and passes its self-test, so a binary for the wrong system
+/// installed one only once it runs and passes its self-test (`agent --version`, as its name
+/// is not `acola-agent`), so a binary for the wrong system
 /// or a broken one leaves the old agent in place.
 fn install_command(agent: &str) -> String {
     let agent = sh_quote(agent);
     format!(
-        "mkdir -p \"$(dirname {agent})\" && cat > {agent}.new && chmod 755 {agent}.new && {agent}.new --version && mv -f {agent}.new {agent}"
+        "mkdir -p \"$(dirname {agent})\" && cat > {agent}.new && chmod 755 {agent}.new && {agent}.new agent --version && mv -f {agent}.new {agent}"
     )
 }
 
@@ -767,7 +769,7 @@ mod tests {
                 "mkdir -p \"$(dirname '.acola/bin/acola-agent')\"",
                 "cat > '.acola/bin/acola-agent'.new",
                 "chmod 755 '.acola/bin/acola-agent'.new",
-                "'.acola/bin/acola-agent'.new --version",
+                "'.acola/bin/acola-agent'.new agent --version",
                 "mv -f '.acola/bin/acola-agent'.new '.acola/bin/acola-agent'",
             ]
         );

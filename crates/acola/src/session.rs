@@ -805,6 +805,17 @@ mod tests {
         /// As the agent does: EXIT once everything before it has left.
         /// The wait ends early when the lane stops, as it does when the client refuses a frame.
         fn exit(&self, code: Option<i32>, signal: Option<u32>, stats: Vec<acola_proto::Stat<'_>>) {
+            self.drained();
+            self.send(RemoteMsg::Exit(Exit {
+                code,
+                signal,
+                stats,
+                cache: None,
+            }));
+        }
+
+        /// Waits until what was sent has left the agent's queues, or the lane has stopped.
+        fn drained(&self) {
             let deadline = Instant::now() + Duration::from_secs(10);
             while !self.h.stopped()
                 && [Class::U1, Class::U3, Class::U4]
@@ -817,12 +828,6 @@ mod tests {
                 );
                 std::thread::sleep(Duration::from_millis(1));
             }
-            self.send(RemoteMsg::Exit(Exit {
-                code,
-                signal,
-                stats,
-                cache: None,
-            }));
         }
 
         /// For a client that ends on its own (a second Ctrl-C): its outcome and the names of
@@ -1072,7 +1077,7 @@ mod tests {
             }));
             if exit_first {
                 // The results reach the client before it sends BYE.
-                a.exit(Some(0), None, vec![]);
+                a.drained();
                 std::thread::sleep(Duration::from_millis(100));
                 stdout.release();
             } else {
@@ -1309,18 +1314,31 @@ mod tests {
         assert_eq!(stderr.bytes(), b"bd");
     }
 
-    /// The applier hashes a 64 MiB file the build announced, to see whether it may keep it; a
-    /// READ sent after that CLOSE_WRITE is answered before the hash is done.
+    /// The applier hashes a file the build announced, to see whether it may keep it; a READ
+    /// sent after that CLOSE_WRITE is answered while the applier is busy with it.
     #[test]
     fn a_read_is_answered_while_a_large_file_is_hashed() {
-        const SIZE: usize = 64 << 20;
+        const SIZE: usize = 4 << 20;
         let t = tree();
         std::fs::write(t.path().join("sub/big"), vec![7u8; SIZE]).unwrap();
-        let a = start(
+        // The applier is held on the CLOSE_WRITE, as a long hash would hold it, until the
+        // READ is answered (at most 10 s): the order does not depend on how fast it hashes.
+        let answered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ans = answered.clone();
+        let hooks = Hooks {
+            before_apply: Some(Box::new(move |_| {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !ans.load(Ordering::SeqCst) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })),
+        };
+        let a = start_with(
             params(t.path(), false),
             Box::new(Sink::default()),
             Box::new(Sink::default()),
             || None,
+            hooks,
         );
         let big = a.dirs[1].1[0];
         // The build rewrote big; its hash is not big's, so the whole file is hashed to find out.
@@ -1347,7 +1365,10 @@ mod tests {
         while seen.len() < 2 {
             let (ty, body) = a.rx.recv_timeout(Duration::from_secs(30)).unwrap();
             match LocalMsg::decode(ty, &body).unwrap() {
-                LocalMsg::Data(d) if d.req == Some(9) => seen.push("DATA"),
+                LocalMsg::Data(d) if d.req == Some(9) => {
+                    seen.push("DATA");
+                    answered.store(true, Ordering::SeqCst);
+                }
                 LocalMsg::Applied(r) if !r.hashed.is_empty() => {
                     assert!(!r.hashed[0].have);
                     seen.push("APPLIED");
