@@ -3,7 +3,7 @@
 # `clean` brings a warmed tree back to a fresh checkout (untimed); `build` is timed. Outputs that
 # can go outside the tree go to `$obj` on the build host, which every run starts empty.
 # `output_dirs` lists paths that a remote build keeps on the build host's disk (`output_dirs` in
-# `.acola`);
+# `.acola`), and `output_rules` adds `.acola` rules such as one directory beside each project file;
 # the clean step empties them without removing them, since they are mount points there.
 # `warm` fills the download caches once (registries, modules, ~/.m2, npm, NuGet); `clean` empties
 # the build caches (Go's build cache, Gradle's compiled caches) and Bun's cache. Every build
@@ -22,6 +22,16 @@ tag = "v2.56.1"
 commit = "03b41523c576f26ad34085378717a0c1b287470f"
 clean = "git clean -fdxq"
 build = "make -j$jobs"
+
+# git with Meson and ninja: the make row's checkout; the outputs go to $obj (make builds only in
+# the tree).
+[git-meson]
+repo = "https://github.com/git/git"
+src = "git"
+tag = "v2.56.1"
+commit = "03b41523c576f26ad34085378717a0c1b287470f"
+clean = "git clean -fdxq"
+build = "meson setup $obj && meson compile -C $obj -j $jobs"
 
 [protobuf]
 repo = "https://github.com/protocolbuffers/protobuf"
@@ -51,7 +61,9 @@ repo = "https://github.com/apache/maven"
 tag = "maven-3.10.2"
 commit = "61b8bc355f4c4325463c22aa9afe4e7811a290f8"
 warm = "mvn -q -T 1C -DskipTests package"
-clean = "git clean -fdxq"
+# Each module's target/ (not a rule: test resources hold hundreds of pom.xml files).
+clean = "s='target apache-maven/target maven-artifact/target maven-builder-support/target maven-compat/target maven-core/target maven-embedder/target maven-jline/target maven-model-builder/target maven-model/target maven-plugin-api/target maven-repository-metadata/target maven-resolver-provider/target maven-settings-builder/target maven-settings/target maven-slf4j-provider/target' && git clean -fdxq $(printf -- '-e /%s ' $s) && for d in $s; do [ ! -d $d ] || find $d -mindepth 1 -delete; done"
+output_dirs = "target apache-maven/target maven-artifact/target maven-builder-support/target maven-compat/target maven-core/target maven-embedder/target maven-jline/target maven-model-builder/target maven-model/target maven-plugin-api/target maven-repository-metadata/target maven-resolver-provider/target maven-settings-builder/target maven-settings/target maven-slf4j-provider/target"
 build = "mvn -T 1C -DskipTests package"
 
 [junit5]
@@ -59,7 +71,9 @@ repo = "https://github.com/junit-team/junit-framework"
 tag = "r5.14.5"
 commit = "ae19d8da8b5380ebe49c7630a21472c1e257ecab"
 warm = "./gradlew -q --parallel assemble"
-clean = "git clean -fdxq && ./gradlew -q --stop && cd $GRADLE_USER_HOME/caches && for d in *; do case $d in modules-2|journal-1) ;; *) find $d -delete ;; esac; done"
+# Each project's build/, .gradle/ and .kotlin/ (modules name their build files after themselves).
+clean = "s='.gradle .kotlin documentation/build gradle/base/.gradle gradle/base/.kotlin gradle/base/code-generator-model/build gradle/base/dsl-extensions/build gradle/plugins/.gradle gradle/plugins/.kotlin gradle/plugins/antora/build gradle/plugins/build-parameters/build gradle/plugins/code-generator/build gradle/plugins/common/build gradle/plugins/japicmp/build gradle/plugins/publishing/build junit-jupiter-api/build junit-jupiter-engine/build junit-jupiter-migrationsupport/build junit-jupiter-params/build junit-jupiter/build junit-platform-commons/build junit-platform-console-standalone/build junit-platform-console/build junit-platform-engine/build junit-platform-jfr/build junit-platform-launcher/build junit-platform-reporting/build junit-platform-runner/build junit-platform-suite-api/build junit-platform-suite-commons/build junit-platform-suite-engine/build junit-platform-suite/build junit-platform-testkit/build junit-vintage-engine/build platform-tests/build platform-tooling-support-tests/build' && git clean -fdxq $(printf -- '-e /%s ' $s) && for d in $s; do [ ! -d $d ] || find $d -mindepth 1 -delete; done && ./gradlew -q --stop && cd $GRADLE_USER_HOME/caches && for d in *; do case $d in modules-2|journal-1) ;; *) find $d -delete ;; esac; done"
+output_dirs = ".gradle .kotlin documentation/build gradle/base/.gradle gradle/base/.kotlin gradle/base/code-generator-model/build gradle/base/dsl-extensions/build gradle/plugins/.gradle gradle/plugins/.kotlin gradle/plugins/antora/build gradle/plugins/build-parameters/build gradle/plugins/code-generator/build gradle/plugins/common/build gradle/plugins/japicmp/build gradle/plugins/publishing/build junit-jupiter-api/build junit-jupiter-engine/build junit-jupiter-migrationsupport/build junit-jupiter-params/build junit-jupiter/build junit-platform-commons/build junit-platform-console-standalone/build junit-platform-console/build junit-platform-engine/build junit-platform-jfr/build junit-platform-launcher/build junit-platform-reporting/build junit-platform-runner/build junit-platform-suite-api/build junit-platform-suite-commons/build junit-platform-suite-engine/build junit-platform-suite/build junit-platform-testkit/build junit-vintage-engine/build platform-tests/build platform-tooling-support-tests/build"
 build = "./gradlew --parallel --no-build-cache --no-configuration-cache assemble"
 
 [typescript]
@@ -89,7 +103,9 @@ commit = "83d0d0e7f76e23e2e085c8ff67d28b772d35967d"
 # whose analyzer reports CA1860 (an error in .editorconfig) where SDK 10's did not: lowered to a
 # suggestion, so it still runs.
 warm = "sed -i 's/latestMinor/latestMajor/' global.json && dotnet restore"
-clean = "dotnet build-server shutdown >/dev/null && git clean -fdxq && git checkout -q . && sed -i 's/latestMinor/latestMajor/' global.json && sed -i 's/^dotnet_diagnostic.CA1860.severity = error/dotnet_diagnostic.CA1860.severity = suggestion/' .editorconfig"
+# bin/ and obj/ beside each project file: bin/ holds a copy of every dependency per project.
+clean = "dotnet build-server shutdown >/dev/null && git clean -fdxq -e bin -e obj && for f in $(git ls-files '*.csproj'); do for d in bin obj; do p=$(dirname $f)/$d; [ ! -d $p ] || find $p -mindepth 1 -delete; done; done && git checkout -q . && sed -i 's/latestMinor/latestMajor/' global.json && sed -i 's/^dotnet_diagnostic.CA1860.severity = error/dotnet_diagnostic.CA1860.severity = suggestion/' .editorconfig"
+output_rules = "{ marker = '*.csproj', dir = 'bin' }, { marker = '*.csproj', dir = 'obj' }"
 build = "dotnet build -c Release"
 
 [pydantic-core]
