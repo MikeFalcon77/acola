@@ -546,10 +546,15 @@ impl Applier {
             std::mem::take(&mut self.held_modes).into_iter().collect();
         held.sort_by_cached_key(|(node, _)| std::cmp::Reverse(self.tree.depth(*node)));
         for (node, (mode, seq)) in held {
-            let set = self.locate(node).and_then(|l| {
-                platform::set_mode_at(l.dir.as_fd(), &l.name, mode).at(|| self.tree.display(node))
-            });
-            self.report_fail(seq, set);
+            let set = self
+                .tree
+                .locate(node)
+                .and_then(|l| platform::set_mode_at(l.dir.as_fd(), &l.name, mode));
+            // A directory removed here meanwhile has no mode to get.
+            match set {
+                Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESTALE)) => {}
+                set => self.report_fail(seq, set.at(|| self.tree.display(node))),
+            }
         }
     }
 
@@ -1471,7 +1476,10 @@ impl Applier {
         let restore = |w: &Option<Writable>| match w {
             Some(Writable::Fd(ro, mode)) => drop(ro.set_permissions(Permissions::from_mode(*mode))),
             Some(Writable::Name(mode)) => {
-                if let Ok(ours) = self.tree.locate(inode) {
+                if let Ok(ours) = self.tree.locate(inode)
+                    && platform::stat_at(ours.dir.as_fd(), &ours.name)
+                        .is_ok_and(|st| st.ino == inode.0)
+                {
                     drop(platform::set_mode_at(ours.dir.as_fd(), &ours.name, *mode));
                 }
             }
@@ -1512,7 +1520,7 @@ impl Applier {
         // puts the file's own mode back.
         let mode = self.allowed(p.mode.unwrap_or(l.stat.mode), Kind::File);
         if self.changed_here(&st) {
-            drop(f.set_permissions(Permissions::from_mode(l.stat.mode)));
+            restore(&made_writable);
             return Err(self.set_aside(p, up, Some(mode), d, l.parent, &l.name));
         }
         let mut truncated = false;
