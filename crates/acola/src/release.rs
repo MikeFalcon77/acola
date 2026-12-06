@@ -103,7 +103,10 @@ fn download(tmp: &Path, base: &str, name: &str, fetch: &dyn Fetch) -> Result<Pat
     if !status.success() {
         return Err(format!("tar: {archive}: no {member} ({status})").into());
     }
-    let bin = tmp.join(member);
+    let bin = tmp.join(&member);
+    if !std::fs::symlink_metadata(&bin)?.is_file() {
+        return Err(format!("{archive}: {member} is not a regular file").into());
+    }
     std::fs::set_permissions(&bin, PermissionsExt::from_mode(0o755))?;
     Ok(bin)
 }
@@ -129,14 +132,19 @@ mod tests {
         }
     }
 
-    /// A release with `acola_1.2.3_linux_x86_64.tar.gz` holding `agent` as its `acola`, and a
-    /// `SHA256SUMS` listing `sum` for it (its real hash when None).
+    /// A release with `acola_1.2.3_linux_x86_64.tar.gz` holding `agent` as its `acola` (a
+    /// symlink when empty), and a `SHA256SUMS` listing `sum` for it (its real hash when None).
     fn release(agent: &[u8], sum: Option<&str>) -> Release {
         let root = tempfile::tempdir().unwrap();
         let name = "acola_1.2.3_linux_x86_64";
         let stage = root.path().join("stage");
         std::fs::create_dir_all(stage.join(name)).unwrap();
-        std::fs::write(stage.join(name).join("acola"), agent).unwrap();
+        let bin = stage.join(name).join("acola");
+        if agent.is_empty() {
+            std::os::unix::fs::symlink("/etc/hosts", bin).unwrap();
+        } else {
+            std::fs::write(bin, agent).unwrap();
+        }
         let archive = root.path().join(format!("{name}.tar.gz"));
         let ok = Command::new("tar")
             .args([OsStr::new("-czf"), archive.as_os_str(), OsStr::new("-C")])
@@ -216,6 +224,15 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let e = agent(home.path(), BASE, "1.2.3", "x86_64", &r).unwrap_err();
         assert!(e.to_string().contains("SHA256SUMS lists 1111"), "{e}");
+        assert!(entries(&home.path().join(".acola/agents/1.2.3")).is_empty());
+    }
+
+    #[test]
+    fn an_agent_that_is_not_a_regular_file_fails() {
+        let r = release(b"", None);
+        let home = tempfile::tempdir().unwrap();
+        let e = agent(home.path(), BASE, "1.2.3", "x86_64", &r).unwrap_err();
+        assert!(e.to_string().contains("not a regular file"), "{e}");
         assert!(entries(&home.path().join(".acola/agents/1.2.3")).is_empty());
     }
 

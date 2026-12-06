@@ -295,7 +295,12 @@ pub struct Launcher {
 impl Launcher {
     /// Resolves the ssh options for `host`: the effective ciphers from `ssh -G` reordered by
     /// D20's table and what is known of the host's CPU. A connect command needs nothing.
+    /// A host that starts with `-` is refused: ssh would take it as an option, and a host can
+    /// come from a tree's `.acola`.
     pub fn new(via: Via, host: &str, home: &Path, host_aes: bool) -> Result<Launcher> {
+        if host.is_empty() || host.starts_with('-') {
+            return Err(Error::Launch(format!("{host:?} is not a host name")));
+        }
         let (route, send_env) = match via {
             Via::Ssh(words) => {
                 let control = Control::new(&control_dir(home), &words, host);
@@ -470,5 +475,18 @@ mod tests {
         assert!(s.child.wait().unwrap().success());
         assert_eq!(l.cipher(), None);
         assert_eq!((l.transport(), l.ssh_version()), ("connect", None));
+    }
+
+    #[test]
+    fn a_host_that_looks_like_an_option_is_refused() {
+        for host in ["", "-oProxyCommand=touch x", "-F/dev/null"] {
+            for via in [
+                Via::Ssh(words(&["ssh"])),
+                Via::Connect(words(&["sh", "-c"])),
+            ] {
+                let e = Launcher::new(via, host, Path::new("/nonexistent"), false);
+                assert!(e.is_err(), "{host:?}");
+            }
+        }
     }
 }

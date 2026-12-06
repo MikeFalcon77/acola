@@ -501,7 +501,8 @@ lib.rs.
   in the local `target/release/`; with no host it exited 255 naming the three; `--host` and
   `ACOLA_HOST` worked, and cargo's exit code came back. The smoke workspace's checks through
   `cargo acola`: cold build, `target/` stays remote, the incremental build compiles only the
-  edited crate. smoke.sh's other checks run `make`, `go` and `sh`, which `cargo acola` cannot.)
+  edited crate. smoke.sh's other checks run `make`, `go` and `sh`, which `cargo acola` cannot;
+  smoke.sh itself passed with this change's client and agent.)
 - It has no logic of its own beyond that: presets, output directories and fetch rules are the
   `acola` client's (T3), so `cargo acola build` and `acola HOST -- cargo build` do the same.
 - Unlike the `cargo` shim (T2), it needs no PATH change and no `ACOLA=1`: the subcommand itself
