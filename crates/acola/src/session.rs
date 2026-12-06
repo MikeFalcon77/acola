@@ -274,7 +274,10 @@ impl Work {
 /// rewriting a file in place happens here, not on the lane's reader, so the build's requests
 /// and output are not held up behind it. Returns the applier once the queue is closed and
 /// empty.
-#[cfg_attr(not(test), allow(unused_variables))]
+#[cfg_attr(
+    not(test),
+    allow(unused_variables, reason = "`hooks` is read only by the test hooks")
+)]
 fn apply_results(q: &Bounded<Work>, mut applier: Applier, out: &Out, hooks: &Hooks) -> Applier {
     let _guard = q.abandon_on_panic();
     #[cfg(test)]
