@@ -206,11 +206,15 @@ impl Transport for Out {
     }
 
     fn wait_room(&self) -> io::Result<()> {
+        let ending = || self.h.stopped() || self.room.closing.load(Ordering::SeqCst);
         if !self.room.enter() {
-            return Ok(());
+            return match ending() {
+                true => Err(io::Error::other("the session is ending")),
+                false => Ok(()),
+            };
         }
         let r = loop {
-            if self.h.stopped() || self.room.closing.load(Ordering::SeqCst) {
+            if ending() {
                 break Err(io::Error::other("the session is ending"));
             }
             if self
