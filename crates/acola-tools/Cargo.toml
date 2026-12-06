@@ -1,10 +1,13 @@
 [package]
 name = "acola-tools"
-description = "Tool presets and the .acola model"
+description = "acola's tool presets and the .acola model"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [lints]
 workspace = true

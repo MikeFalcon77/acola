@@ -491,35 +491,56 @@ which copy the tree first) and install with `cargo install`. acola is on neither
 lib.rs.
 
 - `cargo-acola` is a crate in the workspace whose binary Cargo runs as `cargo acola <args>`. It
-  runs `acola <host> -- cargo <args>` in the current directory and exits with acola's code. The
-  host comes from `--host HOST` (before the cargo arguments), else `ACOLA_HOST`, else `host` in
-  the tree's `.acola` (T3); with none it fails before connecting and names all three. `acola` is
-  found beside `cargo-acola`'s own binary first, then on PATH.
+  does what `acola <host> -- cargo <args>` does in the current directory and exits with its code:
+  it links the `acola` crate's client as a library and runs it in-process, so it needs no `acola`
+  binary and cannot meet one of another version. The host comes from `--host HOST` (before the
+  cargo arguments), else `ACOLA_HOST`, else `host` in the tree's `.acola` (T3); with none it fails
+  before connecting and names all three.
+  [v] (task 3.6, 2026-12-06: from the Intel Mac client with only `cargo-acola` installed, to a
+  Linux build host: `cargo acola build --release` with `host` in `.acola` left the Linux binary
+  in the local `target/release/`; with no host it exited 255 naming the three; `--host` and
+  `ACOLA_HOST` worked, and cargo's exit code came back. The smoke workspace's checks through
+  `cargo acola`: cold build, `target/` stays remote, the incremental build compiles only the
+  edited crate. smoke.sh's other checks run `make`, `go` and `sh`, which `cargo acola` cannot.)
 - It has no logic of its own beyond that: presets, output directories and fetch rules are the
   `acola` client's (T3), so `cargo acola build` and `acola HOST -- cargo build` do the same.
 - Unlike the `cargo` shim (T2), it needs no PATH change and no `ACOLA=1`: the subcommand itself
   is the switch.
+- `cargo install` installs only the binaries of the package it names, never a dependency's, so
+  `cargo install cargo-acola` gives `cargo-acola` only; `acola` itself, for `acola --install HOST`
+  and plain runs, is `cargo install acola`. Rejected: a second `acola` binary in `cargo-acola`,
+  which collides with the `acola` package's own in the workspace's `target/` (Cargo warns, and
+  rust-lang/cargo#6313 may make it an error), and finding `acola` beside `cargo-acola` or on PATH.
 - Every workspace crate is published to crates.io at each release tag, in dependency order
   (`acola-proto`, `acola-link`, `acola-local`, `acola-tools`, `acola-remote`, `acola`,
-  `cargo-acola`), at the workspace version; `cargo-acola` depends on `acola`, so
-  `cargo install cargo-acola` installs both binaries. Publishing uses crates.io trusted
-  publishing from the release workflow (no stored token) and runs after the GitHub release is
-  drafted, so a failed publish leaves the binaries released.
+  `cargo-acola`), at the workspace version; internal dependencies ask for exactly that version
+  (`=X.Y.Z`, which `scripts/version.sh` checks). Publishing uses crates.io trusted publishing
+  from the release workflow (no stored token) and runs after the GitHub release is drafted, so a
+  failed publish leaves the binaries released. The job stays off until the repository variable
+  `CRATES_IO_PUBLISH` is `true`; CI packages and builds every crate with
+  `cargo publish --workspace --dry-run`.
 - crates.io configures trusted publishing only for a crate that exists, so the maintainer
   publishes the first version of each crate by hand with an API token, then adds the
-  repository's release workflow as each crate's trusted publisher.
+  repository's release workflow as each crate's trusted publisher (docs/releasing.md).
 - A client built by `cargo install` on macOS has no Linux agent beside it (`linux_agent` looks
-  only beside the client and in `dist/`). Such a client takes the agent for the host's
-  architecture from the GitHub release of its own version, checks it against that release's
-  `SHA256SUMS`, and keeps it in `~/.acola/agents/<version>/`. A client of an unreleased version
-  (a local build) still needs `--install HOST FILE` or a binary beside it, as now.
+  only beside the client and in `dist/`). For `acola --install HOST` such a client takes
+  `acola_<version>_linux_<arch>.tar.gz` for the host's architecture from the GitHub release of
+  its own version (curl, HTTPS only), checks it against that release's `SHA256SUMS`, unpacks its
+  `acola` with tar, and keeps it as `~/.acola/agents/<version>/acola-linux-<arch>`. A draft
+  release serves no files, so this works once the release is published. A client of an
+  unreleased version (a local build) still needs `--install HOST FILE` or a binary beside it, as
+  now. A run installs nothing (D5): the agent is installed with `acola --install HOST` first.
+  [v] (task 3.7, 2026-12-06: from the Intel Mac client, a client with no agent beside it took
+  the x86_64 agent from release v26.12.0-rc0, checked it and installed it; the second install
+  came from the cache.)
 - Rejected: `cargo acola` as an alias in each project's `.cargo/config.toml`. It needs a change
   to every project (T1's goal) and is not listed on crates.io.
 - [v] (crates.io API, 2026-12-06): `cargo-acola`, `acola`, `acola-proto`, `acola-link`,
   `acola-local`, `acola-remote` and `acola-tools` are free.
-- [?] (task 3.7): every crate packages with `cargo publish --dry-run` (path dependencies need a
-  version; `aws-lc-rs` needs a C compiler and CMake on the installing machine, which the crate's
-  README says).
+- [v] (task 3.7, 2026-12-06): every crate packages and builds with
+  `cargo publish --workspace --dry-run` (cargo 1.100, Linux), and `acola` and `cargo-acola`
+  cross-build for x86_64 macOS, where `acola-remote` and fuser are not built. `aws-lc-rs` needs a
+  C compiler on the installing machine, which docs/usage.md says.
 
 ## Risks / Trade-offs
 

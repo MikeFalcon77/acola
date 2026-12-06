@@ -1,10 +1,13 @@
 [package]
 name = "acola-link"
-description = "Lanes, priority scheduler, pacing, compression and the ssh launcher"
+description = "acola's link: lanes, priority scheduler, pacing, compression and the ssh launcher"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [lints]
 workspace = true

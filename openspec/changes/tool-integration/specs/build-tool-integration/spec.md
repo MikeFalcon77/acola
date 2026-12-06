@@ -28,8 +28,8 @@ not. A shim SHALL NOT call itself.
 ### Requirement: Cargo subcommand
 `cargo acola <args>` SHALL run `cargo <args>` on the build host as `acola HOST -- cargo <args>`
 does, with HOST from `--host`, `ACOLA_HOST` or `host` in `.acola`, in that order, and SHALL fail
-before connecting, naming those three, when none is set. acola and `cargo-acola` SHALL be
-installable with `cargo install cargo-acola`.
+before connecting, naming those three, when none is set. It SHALL need no `acola` binary, and
+acola and `cargo-acola` SHALL be installable from crates.io with `cargo install`.
 
 #### Scenario: Remote through the subcommand
 - **WHEN** `cargo acola build --release` runs in a Cargo project whose `.acola` sets `host`
@@ -41,10 +41,10 @@ installable with `cargo install cargo-acola`.
   host
 
 #### Scenario: Installed from crates.io
-- **WHEN** `cargo install cargo-acola` runs on a macOS client, and `cargo acola build` then runs
-  against a Linux build host that has no agent yet
+- **WHEN** `cargo install acola cargo-acola` runs on a macOS client, `acola --install HOST` then
+  runs against a Linux build host that has no agent yet, and `cargo acola build` after it
 - **THEN** the client takes the agent of its own version from the GitHub release, checks its
-  checksum, and the build succeeds
+  checksum, installs it, and the build succeeds
 
 ### Requirement: Checks and scans offloaded
 Linters, type checkers and security scanners (such as golangci-lint, govulncheck, clippy, tsc,

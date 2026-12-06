@@ -1,0 +1,21 @@
+[package]
+name = "cargo-acola"
+description = "`cargo acola build`: Cargo on a remote Linux host against the local tree, without copying it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+acola.workspace = true
+acola-local.workspace = true
+acola-tools.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

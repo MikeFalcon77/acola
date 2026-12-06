@@ -9,6 +9,10 @@ cd my-project
 acola buildhost -- make        # or cargo build, mvn package, npm run build, ./build.sh …
 ```
 
+Install from the [GitHub releases](https://github.com/soylent-io/acola/releases), or with
+`cargo install acola cargo-acola`, which adds `cargo acola build`; then `acola --install buildhost`
+puts the agent on the host. More in [docs/usage.md](docs/usage.md#install).
+
 ## How it compares
 
 Distributed compilers (distcc, icecream, sccache-dist) send compilation units one at a time, a
@@ -193,8 +197,8 @@ build over a WAN link waits on the network as little as possible.
 
 | Path | What |
 |---|---|
-| `crates/` | the Cargo workspace's crates: `acola` (the binary), `acola-proto`, `acola-link`, `acola-local`, `acola-remote`, `acola-tools` |
-| `docs/` | [usage](docs/usage.md) (install, use, limits, tests), [design](docs/DESIGN.md) (how acola works) and the generated [protocol](docs/protocol.md) |
+| `crates/` | the Cargo workspace's crates: `acola` (the binary), `cargo-acola` (`cargo acola`), `acola-proto`, `acola-link`, `acola-local`, `acola-remote`, `acola-tools` |
+| `docs/` | [usage](docs/usage.md) (install, use, limits, tests), [design](docs/DESIGN.md) (how acola works), [releasing](docs/releasing.md) and the generated [protocol](docs/protocol.md) |
 | `tests/smoke/` | the smoke suite: `smoke.sh` and its Cargo workspace |
 | `tests/fsx/` | file-system correctness: [FSX.md](tests/fsx/FSX.md), the issues by severity, and the run reports |
 | `tests/bench/` | the benchmark corpus and scripts; results in [BENCHMARKS.md](tests/bench/BENCHMARKS.md) |

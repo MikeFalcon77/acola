@@ -1,9 +1,13 @@
 [package]
 name = "acola-proto"
+description = "acola's wire format: frames and messages, no I/O"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [features]
 # `Arbitrary` for every message, for property tests and fuzzing.

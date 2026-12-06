@@ -19,8 +19,24 @@ below are relative to the repository root.
 Releases are on [GitHub](https://github.com/soylent-io/acola/releases): static Linux binaries
 for x86_64 and arm64 (aarch64) as .deb, .rpm and .tar.gz, and macOS .zip files. The .tar.gz and
 .zip archives carry the Linux agents as `acola-linux-x86_64` and `acola-linux-aarch64` beside
-`acola`, so `acola --install buildhost` works as it is for either kind of host. To build from
-source:
+`acola`, so `acola --install buildhost` works as it is for either kind of host.
+
+From crates.io, with a C compiler on this machine (for aws-lc-rs; on macOS the Xcode command line
+tools):
+
+```sh
+cargo install acola cargo-acola
+acola --install buildhost        # the agent from the GitHub release of the same version
+cargo acola build --release      # = acola HOST -- cargo build --release
+```
+
+A client with no Linux agent beside it takes the agent for the host's architecture from the
+GitHub release of its own version (with curl and tar), checks it against the release's
+`SHA256SUMS`, and keeps it in `~/.acola/agents/<version>/`. `cargo acola` takes the host from
+`--host HOST` before the cargo arguments, else `ACOLA_HOST`, else `host = "…"` in the tree's
+`.acola`; it runs acola's client itself, so it works without the `acola` binary.
+
+To build from source:
 
 acola builds itself: with an `acola` client on PATH and a Linux build host with rustup and the darwin targets, zig and
 cargo-zigbuild in `~/.acola/env/bin` (sourced from `~/.acola/env/profile`), both binaries are built on that host, the macOS one cross-built:

@@ -8,13 +8,17 @@ version = "26.12.0-rc0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/soylent-io/acola"
+readme = "README.md"
+keywords = ["build", "remote", "ssh", "fuse", "cargo"]
+categories = ["development-tools::build-utils", "command-line-utilities"]
 
 [workspace.dependencies]
-acola-proto = { path = "crates/acola-proto" }
-acola-link = { path = "crates/acola-link" }
-acola-local = { path = "crates/acola-local" }
-acola-remote = { path = "crates/acola-remote" }
-acola-tools = { path = "crates/acola-tools" }
+acola = { path = "crates/acola", version = "=26.12.0-rc0" }
+acola-proto = { path = "crates/acola-proto", version = "=26.12.0-rc0" }
+acola-link = { path = "crates/acola-link", version = "=26.12.0-rc0" }
+acola-local = { path = "crates/acola-local", version = "=26.12.0-rc0" }
+acola-remote = { path = "crates/acola-remote", version = "=26.12.0-rc0" }
+acola-tools = { path = "crates/acola-tools", version = "=26.12.0-rc0" }
 aws-lc-rs = "1.19"
 arbitrary = "1.4"
 blake3 = "1.8"
