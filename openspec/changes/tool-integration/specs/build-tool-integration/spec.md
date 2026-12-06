@@ -25,6 +25,27 @@ not. A shim SHALL NOT call itself.
 - **WHEN** `cargo build` runs in the same shell without `ACOLA_HOST`
 - **THEN** the local `cargo` runs, and no connection to a host is made
 
+### Requirement: Cargo subcommand
+`cargo acola <args>` SHALL run `cargo <args>` on the build host as `acola HOST -- cargo <args>`
+does, with HOST from `--host`, `ACOLA_HOST` or `host` in `.acola`, in that order, and SHALL fail
+before connecting, naming those three, when none is set. acola and `cargo-acola` SHALL be
+installable with `cargo install cargo-acola`.
+
+#### Scenario: Remote through the subcommand
+- **WHEN** `cargo acola build --release` runs in a Cargo project whose `.acola` sets `host`
+- **THEN** the build runs on that host, and the release binary is in the local `target/release/`
+
+#### Scenario: No host
+- **WHEN** `cargo acola build` runs with no `--host`, no `ACOLA_HOST` and no `host` in `.acola`
+- **THEN** it exits non-zero without connecting, and its message names the three ways to set a
+  host
+
+#### Scenario: Installed from crates.io
+- **WHEN** `cargo install cargo-acola` runs on a macOS client, and `cargo acola build` then runs
+  against a Linux build host that has no agent yet
+- **THEN** the client takes the agent of its own version from the GitHub release, checks its
+  checksum, and the build succeeds
+
 ### Requirement: Checks and scans offloaded
 Linters, type checkers and security scanners (such as golangci-lint, govulncheck, clippy, tsc,
 ESLint, mypy, clang-tidy, Trivy and Semgrep) SHALL run on the build host through the same switch as

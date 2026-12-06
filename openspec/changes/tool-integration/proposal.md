@@ -17,6 +17,8 @@ case, out-of-tree output directories, and tens of thousands of files read per bu
 - A switch like `CC=distcc`: shims for `cargo`, `go`, `make`, `cmake`, `ninja`, `mvn`, `gradle`,
   `npm`, `bun`, `dotnet`, `uv` and friends on PATH; with `ACOLA_HOST` set they build remotely, without it they run the
   local tool.
+- `cargo acola <args>`, a Cargo subcommand that runs the cargo command on the build host, and
+  every crate published to crates.io, so `cargo install cargo-acola` installs acola.
 - Presets per tool, detected from the tree: what stays on the host in output directories, which artifacts come
   back, which caches live in the host user's home.
 - A persistent output root per tree on the host (`$ACOLA_OUTPUT`), for in-tree output
@@ -40,7 +42,7 @@ case, out-of-tree output directories, and tens of thousands of files read per bu
 
 ### New Capabilities
 
-- `build-tool-integration`: unmodified builds of popular tools, the shim switch, presets, the
+- `build-tool-integration`: unmodified builds of popular tools, the shim switch, the Cargo subcommand, presets, the
   persistent output directories, artifact fetching, paths in outputs, unit tests on the build
   host, and large source trees.
 

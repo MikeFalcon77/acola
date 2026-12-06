@@ -483,6 +483,43 @@ tests beyond what builds need.
   - Without `target` as an output directory, `target/` would be written back to the client over
     the link. A test stage needs the Cargo preset's output directory as much as a build does.
 
+### T12. `cargo acola` and crates.io
+
+Rust users look for remote builds on crates.io (cargo-remote, cargo-offload, cargo-tess, all of
+which copy the tree first) and install with `cargo install`. acola is on neither crates.io nor
+lib.rs.
+
+- `cargo-acola` is a crate in the workspace whose binary Cargo runs as `cargo acola <args>`. It
+  runs `acola <host> -- cargo <args>` in the current directory and exits with acola's code. The
+  host comes from `--host HOST` (before the cargo arguments), else `ACOLA_HOST`, else `host` in
+  the tree's `.acola` (T3); with none it fails before connecting and names all three. `acola` is
+  found beside `cargo-acola`'s own binary first, then on PATH.
+- It has no logic of its own beyond that: presets, output directories and fetch rules are the
+  `acola` client's (T3), so `cargo acola build` and `acola HOST -- cargo build` do the same.
+- Unlike the `cargo` shim (T2), it needs no PATH change and no `ACOLA=1`: the subcommand itself
+  is the switch.
+- Every workspace crate is published to crates.io at each release tag, in dependency order
+  (`acola-proto`, `acola-link`, `acola-local`, `acola-tools`, `acola-remote`, `acola`,
+  `cargo-acola`), at the workspace version; `cargo-acola` depends on `acola`, so
+  `cargo install cargo-acola` installs both binaries. Publishing uses crates.io trusted
+  publishing from the release workflow (no stored token) and runs after the GitHub release is
+  drafted, so a failed publish leaves the binaries released.
+- crates.io configures trusted publishing only for a crate that exists, so the maintainer
+  publishes the first version of each crate by hand with an API token, then adds the
+  repository's release workflow as each crate's trusted publisher.
+- A client built by `cargo install` on macOS has no Linux agent beside it (`linux_agent` looks
+  only beside the client and in `dist/`). Such a client takes the agent for the host's
+  architecture from the GitHub release of its own version, checks it against that release's
+  `SHA256SUMS`, and keeps it in `~/.acola/agents/<version>/`. A client of an unreleased version
+  (a local build) still needs `--install HOST FILE` or a binary beside it, as now.
+- Rejected: `cargo acola` as an alias in each project's `.cargo/config.toml`. It needs a change
+  to every project (T1's goal) and is not listed on crates.io.
+- [v] (crates.io API, 2026-12-06): `cargo-acola`, `acola`, `acola-proto`, `acola-link`,
+  `acola-local`, `acola-remote` and `acola-tools` are free.
+- [?] (task 3.7): every crate packages with `cargo publish --dry-run` (path dependencies need a
+  version; `aws-lc-rs` needs a C compiler and CMake on the installing machine, which the crate's
+  README says).
+
 ## Risks / Trade-offs
 
 - [A preset guesses wrong (an artifact kept on the host, or a huge directory sent back)] →
