@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{self, LineWriter, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -143,8 +143,39 @@ struct Out {
     h: Handle,
     trace: Option<Arc<Trace>>,
     counts: Arc<Counts>,
+    room: Arc<Room>,
+}
+
+/// Whole READs waiting for room on the link.
+#[derive(Default)]
+struct Room {
     /// The session is ending: reads waiting for room give up.
-    closing: Arc<AtomicBool>,
+    closing: AtomicBool,
+    waiting: AtomicUsize,
+    /// At most this many wait at once, so LOOKUP and GETATTR always find a free worker.
+    max: usize,
+}
+
+impl Room {
+    fn new(workers: usize) -> Room {
+        Room {
+            max: (workers / 2).max(1),
+            ..Room::default()
+        }
+    }
+
+    /// Takes a waiting place; false when all are taken, and then the read sends on.
+    fn enter(&self) -> bool {
+        if self.waiting.fetch_add(1, Ordering::SeqCst) < self.max {
+            return true;
+        }
+        self.leave();
+        false
+    }
+
+    fn leave(&self) {
+        self.waiting.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Out {
@@ -175,17 +206,22 @@ impl Transport for Out {
     }
 
     fn wait_room(&self) -> io::Result<()> {
-        loop {
-            if self.h.stopped() || self.closing.load(Ordering::SeqCst) {
-                return Err(io::Error::other("the session is ending"));
+        if !self.room.enter() {
+            return Ok(());
+        }
+        let r = loop {
+            if self.h.stopped() || self.room.closing.load(Ordering::SeqCst) {
+                break Err(io::Error::other("the session is ending"));
             }
             if self
                 .h
                 .wait_below(Class::C2, DATA_ROOM, Duration::from_millis(50))
             {
-                return Ok(());
+                break Ok(());
             }
-        }
+        };
+        self.room.leave();
+        r
     }
 }
 
@@ -408,9 +444,10 @@ fn run_with(
     });
     let pool: Arc<Mutex<Option<Pool>>> = Arc::default();
     let counts = Arc::new(Counts::default());
-    let closing = Arc::new(AtomicBool::new(false));
+    let threads = Pool::default_threads();
+    let room = Arc::new(Room::new(threads));
     let (s, pl, tr, c) = (shared.clone(), pool.clone(), trace.clone(), counts.clone());
-    let cl = closing.clone();
+    let rm = room.clone();
     let link = Link::start(
         Config::new(true, codec::Config::default()),
         reader,
@@ -420,7 +457,7 @@ fn run_with(
                 h: h.clone(),
                 trace: tr.clone(),
                 counts: c.clone(),
-                closing: cl.clone(),
+                room: rm.clone(),
             };
             frame(&out, &s, &pl, ty, body)
         },
@@ -430,13 +467,9 @@ fn run_with(
         h: h.clone(),
         trace: trace.clone(),
         counts: counts.clone(),
-        closing: closing.clone(),
+        room: room.clone(),
     };
-    *lock(&pool) = Some(Pool::new(
-        p.tree.clone(),
-        Arc::new(out.clone()),
-        Pool::default_threads(),
-    )?);
+    *lock(&pool) = Some(Pool::new(p.tree.clone(), Arc::new(out.clone()), threads)?);
     let (s, o, applier) = (shared.clone(), out.clone(), Applier::new(p.tree.clone()));
     let stop_applying = applier.stopper();
     // Ends when the queue is closed and applied; `applied` disconnects then.
@@ -547,7 +580,9 @@ fn run_with(
     };
     // Answers still queued (readahead the build never used) are of no use now: the pool stops,
     // reads waiting for room give up, and what was queued goes.
-    closing.store(true, Ordering::SeqCst);
+    room.closing.store(true, Ordering::SeqCst);
+    // Wakes the reads waiting for room now; they see the session ending.
+    h.discard(Class::C2);
     let pool = lock(&pool).take();
     drop(pool);
     for &c in &Class::ALL[1..] {
@@ -914,6 +949,16 @@ mod tests {
             let _ = self.link.join();
             outcome
         }
+    }
+
+    #[test]
+    fn half_the_workers_at_most_wait_for_room() {
+        let room = Room::new(8);
+        assert!((0..4).all(|_| room.enter()));
+        assert!(!room.enter(), "the fifth sends on");
+        room.leave();
+        assert!(room.enter());
+        assert!(Room::new(1).enter(), "one worker may wait");
     }
 
     /// A tree with the working directory `sub`.
