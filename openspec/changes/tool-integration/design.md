@@ -494,12 +494,13 @@ lib.rs.
   does what `acola <host> -- cargo <args>` does in the current directory and exits with its code:
   it links the `acola` crate's client as a library and runs it in-process, so it needs no `acola`
   binary and cannot meet one of another version. The host comes from `--host HOST` (before the
-  cargo arguments), else `ACOLA_HOST`, else `host` in the tree's `.acola` (T3); with none it fails
-  before connecting and names all three.
+  cargo arguments), else `host` in the tree's `.acola` (T3); with neither it fails before
+  connecting and names both. `ACOLA_HOST` is the shims' switch (T2) and does not apply: the
+  subcommand itself is the switch.
   [v] (task 3.6, 2026-12-06: from the Intel Mac client with only `cargo-acola` installed, to a
   Linux build host: `cargo acola build --release` with `host` in `.acola` left the Linux binary
-  in the local `target/release/`; with no host it exited 255 naming the three; `--host` and
-  `ACOLA_HOST` worked, and cargo's exit code came back. The smoke workspace's checks through
+  in the local `target/release/`; with no host it exited 255 naming the ways to set one; `--host`
+  worked, and cargo's exit code came back. The smoke workspace's checks through
   `cargo acola`: cold build, `target/` stays remote, the incremental build compiles only the
   edited crate. smoke.sh's other checks run `make`, `go` and `sh`, which `cargo acola` cannot;
   smoke.sh itself passed with this change's client and agent.)

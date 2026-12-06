@@ -32,8 +32,8 @@ cargo acola build --release      # = acola HOST -- cargo build --release
 
 A client with no Linux agent beside it downloads and checks the agent of its own version from the
 GitHub release (with curl and tar), and keeps it in `~/.acola/agents/<version>/`. `cargo acola`
-takes the host from `--host HOST` before the cargo arguments, else `ACOLA_HOST`, else
-`host = "…"` in the tree's `.acola`; it runs acola's client itself, without the `acola` binary.
+takes the host from `--host HOST` before the cargo arguments, else `host = "…"` in the tree's
+`.acola`; it runs acola's client itself, without the `acola` binary.
 
 To build from source:
 

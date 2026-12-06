@@ -27,8 +27,8 @@ not. A shim SHALL NOT call itself.
 
 ### Requirement: Cargo subcommand
 `cargo acola <args>` SHALL run `cargo <args>` on the build host as `acola HOST -- cargo <args>`
-does, with HOST from `--host`, `ACOLA_HOST` or `host` in `.acola`, in that order, and SHALL fail
-before connecting, naming those three, when none is set. It SHALL need no `acola` binary, and
+does, with HOST from `--host`, else `host` in `.acola`, and SHALL fail before connecting, naming
+both, when neither is set. It SHALL need no `acola` binary, and
 acola and `cargo-acola` SHALL be installable from crates.io with `cargo install`.
 
 #### Scenario: Remote through the subcommand
@@ -36,9 +36,8 @@ acola and `cargo-acola` SHALL be installable from crates.io with `cargo install`
 - **THEN** the build runs on that host, and the release binary is in the local `target/release/`
 
 #### Scenario: No host
-- **WHEN** `cargo acola build` runs with no `--host`, no `ACOLA_HOST` and no `host` in `.acola`
-- **THEN** it exits non-zero without connecting, and its message names the three ways to set a
-  host
+- **WHEN** `cargo acola build` runs with no `--host` and no `host` in `.acola`
+- **THEN** it exits non-zero without connecting, and its message names both ways to set a host
 
 #### Scenario: Installed from crates.io
 - **WHEN** `cargo install acola cargo-acola` runs on a macOS client, `acola --install HOST` then

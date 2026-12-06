@@ -43,21 +43,18 @@ fn parse(mut args: &[OsString]) -> Option<Args> {
     })
 }
 
-/// The build host: `flag`, else `env` (`ACOLA_HOST`), else `host` in the tree's `.acola`.
+/// The build host: `flag`, else `host` in the tree's `.acola`.
 fn host(
     flag: Option<String>,
-    env: Option<String>,
     config: impl FnOnce() -> Result<Option<acola_tools::Config>, acola_tools::Error>,
 ) -> Result<String, String> {
-    if let Some(h) = flag.or(env.filter(|h| !h.is_empty())) {
+    if let Some(h) = flag {
         return Ok(h);
     }
     config()
         .map_err(|e| e.to_string())?
         .and_then(|c| c.host)
-        .ok_or_else(|| {
-            "no build host: pass --host HOST, set ACOLA_HOST, or set host in .acola".into()
-        })
+        .ok_or_else(|| "no build host: pass --host HOST, or set host in .acola".into())
 }
 
 /// The command for the host: `cargo ARGS`.
@@ -76,7 +73,7 @@ fn try_main() -> Result<ExitCode, String> {
         return Ok(ExitCode::from(64));
     };
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let host = host(args.host, std::env::var("ACOLA_HOST").ok(), || {
+    let host = host(args.host, || {
         acola_tools::Config::load(&acola_local::tree_root(&cwd))
     })?;
     Ok(acola::run_on(&host, &cargo_argv(args.cargo)))
@@ -124,28 +121,17 @@ mod tests {
     }
 
     #[test]
-    fn the_flag_then_acola_host_then_the_trees_acola() {
-        let tree = || config("host = \"tree\"");
-        let cases = [
-            (Some("flag"), Some("env"), "flag"),
-            (None, Some("env"), "env"),
-            (None, None, "tree"),
-            // An empty ACOLA_HOST is not set.
-            (None, Some(""), "tree"),
-        ];
-        for (flag, env, want) in cases {
-            let h = host(flag.map(Into::into), env.map(Into::into), tree);
-            assert_eq!(h.unwrap(), want, "{flag:?} {env:?}");
-        }
-        let unread = || panic!(".acola is not read");
-        assert_eq!(host(None, Some("env".into()), unread).unwrap(), "env");
+    fn the_flag_then_the_trees_acola() {
+        let h = host(Some("flag".into()), || panic!(".acola is not read"));
+        assert_eq!(h.unwrap(), "flag");
+        assert_eq!(host(None, || config("host = \"tree\"")).unwrap(), "tree");
     }
 
     #[test]
-    fn no_host_names_the_three_ways() {
+    fn no_host_names_both_ways() {
         for c in [config(""), Ok(None)] {
-            let e = host(None, None, || c).unwrap_err();
-            for way in ["--host", "ACOLA_HOST", ".acola"] {
+            let e = host(None, || c).unwrap_err();
+            for way in ["--host", ".acola"] {
                 assert!(e.contains(way), "{e}");
             }
         }
@@ -153,7 +139,7 @@ mod tests {
 
     #[test]
     fn a_broken_acola_is_reported() {
-        let e = host(None, None, || config("hots = 1")).unwrap_err();
+        let e = host(None, || config("hots = 1")).unwrap_err();
         assert!(e.starts_with(".acola: "), "{e}");
     }
 
