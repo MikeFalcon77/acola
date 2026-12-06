@@ -1,6 +1,6 @@
 # Naïve proof of concept (sshfs)
 
-This is not acola: it is a naïve proof-of-concept implementation of acola's
+This is a naïve proof-of-concept implementation of acola's
 idea in POSIX sh, with sftp-server and sshfs. It runs a build on a remote Linux
 host against the source tree on this machine, without copying the tree there,
 and outputs land back in the local tree. It showed the idea works and stays as
