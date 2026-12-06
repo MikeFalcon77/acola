@@ -849,9 +849,8 @@ impl State {
                         self.copied(up, ino, None);
                         return;
                     }
-                    // A client that streams a whole READ starts again from offset 0 at the
-                    // new version when the file changes while it reads; today's clients send
-                    // every piece at one version.
+                    // The client starts a whole READ again from offset 0 at the new version
+                    // when the file changes while it reads (D13).
                     (c.received, c.size) = (0, None);
                 }
                 c.version = Some(d.version);

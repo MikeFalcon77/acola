@@ -25,7 +25,10 @@ struct State {
 
 struct Shared {
     state: Mutex<State>,
+    /// Wakes the writer: a new job, an ACK, closing or stopping.
     cv: Condvar,
+    /// Wakes who waits for room in a class: the writer cut a frame, a discard, or the stop.
+    room: Condvar,
     start: Instant,
 }
 
@@ -41,6 +44,7 @@ impl Shared {
             s.error.get_or_insert_with(|| e.to_string());
         }
         self.cv.notify_all();
+        self.room.notify_all();
     }
 }
 
@@ -70,6 +74,7 @@ impl Handle {
     pub fn discard(&self, class: Class) {
         self.0.lock().out.discard(class);
         self.0.cv.notify_all();
+        self.0.room.notify_all();
     }
 
     /// Bytes queued in `class` and not cut into frames yet.
@@ -92,7 +97,7 @@ impl Handle {
             }
             s = self
                 .0
-                .cv
+                .room
                 .wait_timeout(s, left)
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
@@ -140,6 +145,7 @@ impl Link {
                 error: None,
             }),
             cv: Condvar::new(),
+            room: Condvar::new(),
             start: Instant::now(),
         });
         let handle = Handle(shared.clone());
@@ -242,18 +248,16 @@ fn write_loop<W: Write>(shared: &Shared, enc: &mut Encoder, writer: &mut W) -> R
             let now = shared.start.elapsed();
             buf.clear();
             s.out.poll_control(now, &mut buf);
-            let mut made = 0;
-            while let Some(c) = s.out.next(now, made) {
+            while let Some(c) = s.out.next(now) {
                 s.out.peer_rates_to(enc);
                 drop(s);
                 // The class shrank: wake who waits for room now, not after the batch's encoding.
-                shared.cv.notify_all();
+                shared.room.notify_all();
                 let e = enc.encode(c.piece.ty, &c.piece.body, c.raw, c.link, &mut buf)?;
-                made += c.piece.body.len();
                 s = shared.lock();
-                s.out.sent(now, c.piece.class, e);
+                s.out.sent(now, &c, e);
             }
-            let wake = s.out.finish(now, made);
+            let wake = s.out.finish(now);
             if !buf.is_empty() {
                 break;
             }

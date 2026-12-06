@@ -298,12 +298,11 @@ fn session(h: &Handle, s: &Arc<Shared>, opts: &Options) -> Result<()> {
                 while !stop.load(Ordering::SeqCst) {
                     let full = fs.upload_step(finishing.load(Ordering::SeqCst), UPLOAD_ROOM);
                     // A full class is refilled as soon as half of it has left, not at the next
-                    // tick: on a fast link 2 MiB leave in a few milliseconds. The wait ends at
-                    // once on a stopped lane, so the tick is slept then.
-                    if full {
+                    // tick: on a fast link 2 MiB leave in a few milliseconds. A stopped lane
+                    // ends the wait at once, so the tick is slept then.
+                    if full && !h.stopped() {
                         h.wait_below(Class::U4, UPLOAD_ROOM / 2, UPLOAD_TICK);
-                    }
-                    if !full || h.stopped() {
+                    } else {
                         thread::sleep(UPLOAD_TICK);
                     }
                 }
@@ -314,18 +313,19 @@ fn session(h: &Handle, s: &Arc<Shared>, opts: &Options) -> Result<()> {
 
     // Wait for the build; a signal kills it after KILL_AFTER, a lost link at once, and so does
     // the end of the FUSE session.
-    let (mut fuse, mut fuse_fd) = (Some(fuse), Some(build.fuse));
+    // The FUSE thread and its descriptor, until the session ends.
+    let mut fuse = Some((fuse, build.fuse));
     let mut fuse_ended: Option<Instant> = None;
     let status = loop {
         if let Some(st) = build.child.try_wait()? {
             break Some(st);
         }
-        if let Some(f) = fuse.take_if(|f| f.is_finished()) {
+        if let Some((f, fd)) = fuse.take_if(|(f, _)| f.is_finished()) {
             report(&fs, fuse_end(f.join()));
             // Nobody reads the kernel's requests now. With its last descriptor closed the
             // kernel aborts the connection, and the build's calls fail with ENOTCONN instead
             // of waiting forever.
-            drop(fuse_fd.take());
+            drop(fd);
             fuse_ended = Some(Instant::now());
         }
         if fuse_ended.is_some_and(|t| t.elapsed() >= platform::KILL_AFTER) {
@@ -355,8 +355,8 @@ fn session(h: &Handle, s: &Arc<Shared>, opts: &Options) -> Result<()> {
     };
     let _ = out.join();
     let _ = err.join();
-    drop(fuse_fd);
-    if let Some(f) = fuse {
+    if let Some((f, fd)) = fuse {
+        drop(fd);
         report(&fs, fuse_end(f.join()));
     }
     let Some(status) = status else {
