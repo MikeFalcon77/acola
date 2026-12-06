@@ -114,6 +114,8 @@ struct Batch {
     cut: usize,
     link: f64,
     raw_probe: bool,
+    /// Body bytes cut so far.
+    made: usize,
 }
 
 /// The sending direction of a lane. Its frames are encoded by an [`Encoder`] the caller owns.
@@ -144,6 +146,7 @@ impl Outbound {
                 cut: 0,
                 link: 0.0,
                 raw_probe: false,
+                made: 0,
             },
             ack: AckDue::default(),
             pongs: VecDeque::new(),
@@ -278,14 +281,12 @@ impl Outbound {
         out: &mut Vec<u8>,
     ) -> Result<Option<Duration>> {
         self.poll_control(now, out);
-        let mut made = 0;
-        while let Some(c) = self.next(now, made) {
+        while let Some(c) = self.next(now) {
             self.peer_rates_to(enc);
             let e = enc.encode(c.piece.ty, &c.piece.body, c.raw, c.link, out)?;
-            made += c.piece.body.len();
-            self.sent(now, c.piece.class, e);
+            self.sent(now, &c, e);
         }
-        Ok(self.finish(now, made))
+        Ok(self.finish(now))
     }
 
     /// Starts a batch at `now`: appends the ACK, PONG and PING due to `out`.
@@ -319,13 +320,14 @@ impl Outbound {
             // While making frames, not the path, is the limit, probe phases send raw: the
             // path's rate is learned only from frames that fill it (D6, D8).
             raw_probe: self.pacer.limit() == Limit::Cpu && self.pacer.probing(now),
+            made: 0,
         };
     }
 
-    /// The next body pacing lets go in this batch, after `made` body bytes of it; `None` when
-    /// the batch is full or nothing may go.
-    pub fn next(&mut self, now: Duration, made: usize) -> Option<Cut> {
-        if made >= MAX_BATCH {
+    /// The next body pacing lets go in this batch; `None` when the batch is full or nothing may
+    /// go.
+    pub fn next(&mut self, now: Duration) -> Option<Cut> {
+        if self.batch.made >= MAX_BATCH {
             return None;
         }
         let pacer = &self.pacer;
@@ -344,17 +346,19 @@ impl Outbound {
         })
     }
 
-    /// A body of `class` cut by [`Outbound::next`] went into the batch as `e`.
-    pub fn sent(&mut self, now: Duration, class: Class, e: Encoded) {
+    /// The body `cut` by [`Outbound::next`] went into the batch as `e`.
+    pub fn sent(&mut self, now: Duration, cut: &Cut, e: Encoded) {
+        self.batch.made += cut.piece.body.len();
         self.pacer.on_send(now, e.wire, true);
         if let Some(c) = e.codec {
             self.compressed.push_back((self.pacer.sent(), c));
         }
-        self.stats.count(class, e.wire, e.codec);
+        self.stats.count(cut.piece.class, e.wire, e.codec);
     }
 
-    /// Ends a batch of `made` body bytes; returns when to call again, as [`Outbound::poll`].
-    pub fn finish(&mut self, now: Duration, made: usize) -> Option<Duration> {
+    /// Ends a batch; returns when to call again, as [`Outbound::poll`].
+    pub fn finish(&mut self, now: Duration) -> Option<Duration> {
+        let made = self.batch.made;
         let mut wake = self.ack_due(now).into_iter().chain([self.ping_due()]).min();
         let limit = match self.sched.first_class() {
             None => Limit::Idle,
@@ -529,55 +533,6 @@ mod tests {
             data(3, source[..100_000].to_vec(), true),
             data(4, source[..2_000].to_vec(), false),
         ]
-    }
-
-    /// What the writer thread does: cut under the lock, encode without it, then account.
-    fn split_poll(o: &mut Outbound, enc: &mut Encoder, now: Duration, out: &mut Vec<u8>) {
-        o.poll_control(now, out);
-        let mut made = 0;
-        while let Some(c) = o.next(now, made) {
-            o.peer_rates_to(enc);
-            let e = enc
-                .encode(c.piece.ty, &c.piece.body, c.raw, c.link, out)
-                .unwrap();
-            made += c.piece.body.len();
-            o.sent(now, c.piece.class, e);
-        }
-        o.finish(now, made);
-    }
-
-    #[test]
-    fn split_poll_writes_the_same_bytes_as_poll() {
-        let (mut a, mut ea, _) = pair();
-        let (mut b, mut eb, _) = pair();
-        for j in jobs() {
-            a.send(j);
-        }
-        for j in jobs() {
-            b.send(j);
-        }
-        let (mut wa, mut wb) = (Vec::new(), Vec::new());
-        let ms = Duration::from_millis(1);
-        let mut now = Duration::ZERO;
-        while !(a.is_idle() && b.is_idle()) {
-            assert!(now < Duration::from_secs(10), "drains");
-            a.poll(&mut ea, now, &mut wa).unwrap();
-            split_poll(&mut b, &mut eb, now, &mut wb);
-            now += ms;
-            // Everything written arrives a millisecond later, as one ACK.
-            for (o, w) in [(&mut a, &wa), (&mut b, &wb)] {
-                let ack = Ack {
-                    lane: 0,
-                    received: w.len() as u64,
-                    decompress_rate: 1 << 30,
-                };
-                o.on_control(now, Control::Ack(ack));
-            }
-        }
-        assert_eq!(wa, wb);
-        assert_eq!(a.stats(), b.stats());
-        let s = a.stats();
-        assert!(s.zstd > 0 && s.raw > 0, "{s:?}");
     }
 
     fn fnv(h: &mut u64, bytes: &[u8]) {

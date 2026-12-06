@@ -866,11 +866,11 @@ Scheduling:
   its encoder through the lane state.
   - [v] Fixed 2026-12-06: the writer compressed a whole batch, up to 512 KiB of bodies, under
     the lane's lock, about 5 ms at zstd level 6. Meanwhile the session could not queue a reply,
-    the reader could not pass on an ACK, and nobody waiting for room was woken. Test: a writer
-    that cuts, encodes and accounts in turn writes the same bytes and statistics as one poll,
-    and poll writes what it wrote before the change, checked by a hash of its output with
-    starting, LZ4-favoured and zstd-favoured estimates (`acola-link` tests); the simulator's
-    runs with fixed codec estimates wrote the same bytes before and after.
+    the reader could not pass on an ACK, and nobody waiting for room was woken. Test: poll,
+    made of the steps the writer takes, writes what it wrote before the change, checked by a
+    hash of its output and statistics with starting, LZ4-favoured and zstd-favoured estimates
+    (`acola-link` tests); the simulator's runs with fixed codec estimates wrote the same bytes
+    before and after.
 - `fuser` [v] (crates.io and its changelog, 2026-12-04): 0.19.0 of 2026-11-20, maintained (last
   commit 2026-12-01), pure-Rust backends for Linux and the BSDs. It has what D10, D23 and D28 use:
   READDIRPLUS with separate entry and attribute timeouts, notify inval entry and inode, expire

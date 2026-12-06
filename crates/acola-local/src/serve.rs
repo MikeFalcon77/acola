@@ -422,7 +422,9 @@ fn read(
                 Whole::Fail => return Err(err(libc::EAGAIN).into()),
             }
         }
-        first = Some(read_at);
+        if whole {
+            first.get_or_insert(read_at);
+        }
         let msg = Data {
             req: Some(req),
             node,
